@@ -1,5 +1,5 @@
 operation	opc1	crn	crm	opc2	meaning	sites	first_sites
-mcr	0	c1	c0	0	control register	2	static:02000a20,static:02000ac4
+mcr	0	c1	c0	0	control register	4	static:02000a20,static:02000ac4,static:020806fc,static:0208070c
 mcr	0	c2	c0	0	data cachable bits	1	static:02000a9c
 mcr	0	c2	c0	1	instruction cachable bits	1	static:02000a94
 mcr	0	c3	c0	0	data write-buffer bits	1	static:02000aa4
@@ -18,13 +18,13 @@ mcr	0	c7	c5	0	invalidate instruction cache	1	static:02000a28
 mcr	0	c7	c5	1	invalidate instruction cache line	2	static:0200099c,static:02080270
 mcr	0	c7	c6	0	invalidate data cache	1	static:02000a2c
 mcr	0	c7	c6	1	invalidate data cache line	2	static:020801fc,static:02080244
-mcr	0	c7	c6	2		1	static:020801cc
+mcr	0	c7	c6	2	invalidate data cache line by index	1	static:020801cc
 mcr	0	c7	c10	1	clean data cache line	2	static:02080218,static:02080240
 mcr	0	c7	c10	2	clean data cache line by index	2	static:0208018c,static:020801c8
 mcr	0	c7	c10	4	drain write buffer	2	static:02000a30,static:02080260
 mcr	0	c7	c14	1	clean and invalidate data cache line	1	static:020009a0
 mcr	0	c9	c1	0	DTCM region	1	static:02000a8c
 mcr	0	c9	c1	1	ITCM region	1	static:02000a80
-mrc	0	c1	c0	0	control register	2	static:02000a14,static:02000ab8
+mrc	0	c1	c0	0	control register	4	static:02000a14,static:02000ab8,static:020806f4,static:02080704
 mrc	0	c6	c2	0	protection region	1	static:02080724
 mrc	0	c9	c1	0	DTCM region	1	static:020806e0

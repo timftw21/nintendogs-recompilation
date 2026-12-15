@@ -98,6 +98,12 @@ struct Insn {
     bool conditional() const { return cond < 14; }
 };
 
+// MOV LR, PC (ARM state): the first half of the ARMv4T indirect call, "MOV LR, PC; BX Rn". The
+// instruction after it is a call through Rn that returns to the instruction after that.
+inline bool links_from_pc(const Insn& i) {
+    return i.mode == Mode::arm && i.value.op == Alu::mov && i.value.rd == 14 && i.value.rm == 15 && i.value.shift == Shift::lsl && i.value.shift_amount == 0;
+}
+
 // Decodes the instruction at `address` from `bytes` (which start at `base`).
 // Thumb BL/BLX pairs read the second halfword when it is inside `bytes`.
 Insn decode(std::span<const u8> bytes, u32 base, u32 address, Mode mode, Isa isa);

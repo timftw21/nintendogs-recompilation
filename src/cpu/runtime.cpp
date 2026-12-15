@@ -1,0 +1,266 @@
+#include "cpu/runtime.h"
+
+#include <cstring>
+
+#include "cpu/dispatch.h"
+
+namespace ndogs {
+
+void context_init(Context& c, u32 cpu) {
+    std::memset(&c, 0, sizeof c);
+    c.cpu = cpu;
+    c.cpsr = kModeSvc | kCpsrI | kCpsrF;  // the state both cores leave reset in
+    c.pending = 0;
+    c.cp15 = Cp15State{};
+}
+
+// ---------------------------------------------------------------------------------------------
+// I/O
+// ---------------------------------------------------------------------------------------------
+
+void io_unhandled(Context& c, u32 address, u32 width, bool write, u32 value, u32 pc) {
+    StopDetail d;
+    d.pc = pc;
+    d.address = address;
+    d.width = width;
+    d.value = value;
+    d.text = write ? "write" : "read";
+    guest_stop(c, StopReason::UnimplementedIo, d);
+}
+
+u32 io_read(Context& c, u32 address, u32 width, u32 pc) { io_unhandled(c, address, width, false, 0, pc); }
+void io_write(Context& c, u32 address, u32 width, u32 value, u32 pc) { io_unhandled(c, address, width, true, value, pc); }
+
+// ---------------------------------------------------------------------------------------------
+// Interrupts and SWI
+// ---------------------------------------------------------------------------------------------
+
+const char* poll_kind_name(PollKind kind) {
+    switch (kind) {
+        case PollKind::memory: return "memory";
+        case PollKind::vcount: return "vcount";
+        case PollKind::dispstat: return "dispstat";
+        case PollKind::timer: return "timer";
+        case PollKind::ipcsync: return "ipcsync";
+        case PollKind::ipcfifo: return "ipcfifo";
+        case PollKind::gxstat: return "gxstat";
+        case PollKind::card: return "card";
+        case PollKind::spi: return "spi";
+        case PollKind::divsqrt: return "divsqrt";
+        case PollKind::io: return "io";
+    }
+    return "?";
+}
+
+void poll_wait(Context&, u32, u32, u32) {}  // step 3: wait for the event the loop polls for
+
+void irq_service(Context&, u32) {}  // step 3: the BIOS's dispatch to the handler the game installed
+
+void guest_swi(Context& c, u32 number, u32 comment, u32 pc) {
+    StopDetail d;
+    d.pc = pc;
+    d.value = number;
+    d.extra = comment;
+    guest_stop(c, StopReason::UnboundSwi, d);
+}
+
+// ---------------------------------------------------------------------------------------------
+// CP15 (ARM946E-S)
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr u32 kMainId = 0x41059461;      // ARM946E-S
+constexpr u32 kCacheType = 0x0F0D2112;   // as the DS reports it (GBATEK, ARM CP15)
+constexpr u32 kTcmSize = 0x00140180;     // ITCM 32 KiB, DTCM 16 KiB
+
+[[noreturn]] void unknown_cp15(Context& c, u32 op, u32 pc, bool read) {
+    StopDetail d;
+    d.pc = pc;
+    d.address = op;
+    d.text = read ? "MRC p15 operation (opc1 << 16 | crn << 12 | crm << 8 | opc2 << 4)" : "MCR p15 operation (opc1 << 16 | crn << 12 | crm << 8 | opc2 << 4)";
+    guest_stop(c, StopReason::UnimplementedCp15, d);
+}
+
+// The register a (crn, crm, opc2) names, as a pointer into the recorded state, or null.
+u32* cp15_register(Cp15State& s, u32 op) {
+    const u32 opc1 = (op >> 16) & 7, crn = (op >> 12) & 15, crm = (op >> 8) & 15, opc2 = (op >> 4) & 15;
+    if (opc1 != 0) return nullptr;
+    switch (crn) {
+        case 1: return crm == 0 && opc2 == 0 ? &s.control : nullptr;
+        case 2: return crm == 0 && opc2 == 0 ? &s.data_cachable : crm == 0 && opc2 == 1 ? &s.inst_cachable : nullptr;
+        case 3: return crm == 0 && opc2 == 0 ? &s.data_write_buffer : nullptr;
+        case 5:
+            if (crm != 0) return nullptr;
+            if (opc2 == 2) return &s.data_access;
+            if (opc2 == 3) return &s.inst_access;
+            return nullptr;
+        case 6: return crm < 8 && opc2 == 0 ? &s.region[crm] : nullptr;
+        case 9:
+            if (crm == 0) return opc2 == 0 ? &s.dcache_lockdown : opc2 == 1 ? &s.icache_lockdown : nullptr;
+            if (crm == 1) return opc2 == 0 ? &s.dtcm : opc2 == 1 ? &s.itcm : nullptr;
+            return nullptr;
+        case 13: return opc2 == 1 && (crm == 0 || crm == 1) ? &s.trace_process_id : nullptr;
+        default: return nullptr;
+    }
+}
+
+}  // namespace
+
+void cp15_mcr(Context& c, u32 op, u32 value, u32 pc) {
+    if (u32* reg = cp15_register(c.cp15, op)) {
+        *reg = value;  // step 3: the control, protection and TCM registers drive the memory views
+        return;
+    }
+    unknown_cp15(c, op, pc, false);
+}
+
+u32 cp15_mrc(Context& c, u32 op, u32 pc) {
+    const u32 opc1 = (op >> 16) & 7, crn = (op >> 12) & 15, crm = (op >> 8) & 15, opc2 = (op >> 4) & 15;
+    if (opc1 == 0 && crn == 0 && crm == 0) {
+        if (opc2 == 0) return kMainId;
+        if (opc2 == 1) return kCacheType;
+        if (opc2 == 2) return kTcmSize;
+    }
+    if (const u32* reg = cp15_register(c.cp15, op)) return *reg;
+    unknown_cp15(c, op, pc, true);
+}
+
+void cp15_wait(Context& c, u32 pc) {
+    StopDetail d;
+    d.pc = pc;
+    guest_stop(c, StopReason::WaitForInterrupt, d);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Modes
+// ---------------------------------------------------------------------------------------------
+
+void bank_switch(Context& c, u32 new_mode) {
+    const u32 old_mode = c.cpsr & kModeMask;
+    new_mode &= kModeMask;
+    if (old_mode == new_mode) return;
+    const int old_bank = bank_index(old_mode), new_bank = bank_index(new_mode);
+    if (old_bank != new_bank) {
+        c.bank_sp[old_bank] = c.r[13];
+        c.bank_lr[old_bank] = c.r[14];
+        c.r[13] = c.bank_sp[new_bank];
+        c.r[14] = c.bank_lr[new_bank];
+        c.bank_spsr[old_bank] = c.spsr;
+        c.spsr = c.bank_spsr[new_bank];
+    }
+    const bool was_fiq = old_mode == kModeFiq, now_fiq = new_mode == kModeFiq;
+    if (was_fiq != now_fiq) {
+        u32* current = c.r + 8;
+        u32* inactive = now_fiq ? c.fiq_r8_12 : c.usr_r8_12;
+        u32* parked = now_fiq ? c.usr_r8_12 : c.fiq_r8_12;
+        for (int i = 0; i < 5; ++i) {
+            parked[i] = current[i];
+            current[i] = inactive[i];
+        }
+    }
+    c.cpsr = (c.cpsr & ~kModeMask) | new_mode;
+}
+
+void msr_cpsr(Context& c, u32 mask, u32 value, u32 pc) {
+    if (mask & 8) c.flags = value & kFlagsMask;
+    if (mask & 1) {
+        const u32 mode = value & kModeMask;
+        if (bank_index(mode) == 0 && mode != kModeUsr && mode != kModeSys) {
+            const u32 valid[] = {kModeFiq, kModeIrq, kModeSvc, kModeAbt, kModeUnd};
+            bool ok = false;
+            for (u32 m : valid) ok |= m == mode;
+            if (!ok) {
+                StopDetail d;
+                d.pc = pc;
+                d.value = value;
+                d.text = "MSR selects an invalid processor mode";
+                guest_stop(c, StopReason::UnsupportedInstruction, d);
+            }
+        }
+        bank_switch(c, mode);
+        c.cpsr = (c.cpsr & ~(kCpsrI | kCpsrF)) | (value & (kCpsrI | kCpsrF));  // T is the running function's state; a write to it is unpredictable
+    }
+}
+
+u32 exception_return(Context& c, u32 target, u32 pc) {
+    (void)pc;
+    const u32 saved = c.spsr;
+    bank_switch(c, saved & kModeMask);
+    c.flags = saved & kFlagsMask;
+    c.cpsr = (c.cpsr & ~(kCpsrI | kCpsrF)) | (saved & (kCpsrI | kCpsrF));
+    return (saved & kCpsrT) ? (target | 1u) : (target & ~3u);
+}
+
+u32 user_reg_get(const Context& c, u32 n) {
+    const u32 mode = c.cpsr & kModeMask;
+    if (n >= 8 && n <= 12 && mode == kModeFiq) return c.usr_r8_12[n - 8];
+    if (n >= 13 && bank_index(mode) != 0) return n == 13 ? c.bank_sp[0] : c.bank_lr[0];
+    return c.r[n];
+}
+
+void user_reg_set(Context& c, u32 n, u32 value) {
+    const u32 mode = c.cpsr & kModeMask;
+    if (n >= 8 && n <= 12 && mode == kModeFiq) c.usr_r8_12[n - 8] = value;
+    else if (n >= 13 && bank_index(mode) != 0) (n == 13 ? c.bank_sp[0] : c.bank_lr[0]) = value;
+    else c.r[n] = value;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stops generated code names
+// ---------------------------------------------------------------------------------------------
+
+void stop_return_mismatch(Context& c, u32 got, u32 expected, u32 site) {
+    StopDetail d;
+    d.pc = site;
+    d.address = got;
+    d.extra = expected;
+    d.text = "address returned to, then the caller's return address in extra";
+    guest_stop(c, StopReason::ReturnMismatch, d);
+}
+
+void stop_not_entry(Context& c, u32 target, u32 site, const char* text) { guest_stop(c, StopReason::NotAnEntry, site, target, text); }
+void stop_flow_off_end(Context& c, u32 pc) { guest_stop(c, StopReason::FlowOffEnd, pc, pc); }
+
+void stop_jump_table(Context& c, u32 index, u32 size, u32 site) {
+    StopDetail d;
+    d.pc = site;
+    d.value = index;
+    d.extra = size;
+    guest_stop(c, StopReason::JumpTableRange, d);
+}
+
+void stop_overlay(Context& c, u32 target, u32 site) {
+    StopDetail d;
+    d.pc = site;
+    d.address = target;
+    d.value = resident_overlay();
+    d.text = "the resident overlay (value) defines no function at the target";
+    guest_stop(c, StopReason::OverlayNotResident, d);
+}
+
+void stop_undefined(Context& c, u32 pc, u32 word) {
+    StopDetail d;
+    d.pc = pc;
+    d.value = word;
+    guest_stop(c, StopReason::UndefinedInstruction, d);
+}
+
+void stop_unsupported(Context& c, u32 pc, u32 word, const char* text) {
+    StopDetail d;
+    d.pc = pc;
+    d.value = word;
+    d.text = text;
+    guest_stop(c, StopReason::UnsupportedInstruction, d);
+}
+
+void stop_breakpoint(Context& c, u32 pc) { guest_stop(c, StopReason::Breakpoint, pc, pc); }
+
+void stop_coprocessor(Context& c, u32 pc, u32 word) {
+    StopDetail d;
+    d.pc = pc;
+    d.value = word;
+    guest_stop(c, StopReason::UnboundCoprocessor, d);
+}
+
+}  // namespace ndogs

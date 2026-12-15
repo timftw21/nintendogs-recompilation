@@ -5,8 +5,10 @@
 #include <set>
 
 #include "install/assets.h"
+#include "recompiler/analysis.h"
 #include "recompiler/disasm.h"
 #include "recompiler/explore.h"
+#include "recompiler/gaps.h"
 #include "system/hardware_names.h"
 
 namespace ndogs {
@@ -64,6 +66,7 @@ std::string_view cp15_meaning(const Coprocessor& c) {
     if (k == std::tuple(7, 0, 5, 1)) return "invalidate instruction cache line";
     if (k == std::tuple(7, 0, 6, 0)) return "invalidate data cache";
     if (k == std::tuple(7, 0, 6, 1)) return "invalidate data cache line";
+    if (k == std::tuple(7, 0, 6, 2)) return "invalidate data cache line by index";
     if (k == std::tuple(7, 0, 8, 2)) return "wait for interrupt";
     if (k == std::tuple(7, 0, 10, 1)) return "clean data cache line";
     if (k == std::tuple(7, 0, 10, 2)) return "clean data cache line by index";
@@ -82,10 +85,9 @@ std::string_view cp15_meaning(const Coprocessor& c) {
 }  // namespace
 
 void write_code_census(const InstallPaths& paths, JsonWriter& summary) {
-    const ImageSet set = load_images(paths.local);
-    const Entries entries = load_entries(paths.local);
-    std::println(stderr, "exploring code in {} images", set.images.size());
-    const Explored x = explore(set, entries);
+    const CodeAnalysis analysis = analyze_code(paths);
+    const ImageSet& set = analysis.set;
+    const Explored& x = analysis.x;
 
     const Disassembler dis[2][2] = {{Disassembler(Isa::v5te, Mode::arm), Disassembler(Isa::v5te, Mode::thumb)},
                                     {Disassembler(Isa::v4t, Mode::arm), Disassembler(Isa::v4t, Mode::thumb)}};
@@ -223,6 +225,8 @@ void write_code_census(const InstallPaths& paths, JsonWriter& summary) {
                                 counts[4], counts[0], image.size ? 100.0 * static_cast<double>(counts[1] + counts[2]) / image.size : 0.0, nfunctions);
     }
     write_text(paths.knowledge / "code_coverage.tsv", coverage);
+    GapSummary gaps;
+    write_text(paths.knowledge / "code_gaps.tsv", gap_table(set, x, gaps));
 
     // I/O registers reached through constant addresses.
     struct IoStats {
@@ -296,13 +300,24 @@ void write_code_census(const InstallPaths& paths, JsonWriter& summary) {
     summary.key("other_coprocessor_instructions").begin_object();
     for (const auto& [k, n] : other_coprocessor) summary.field(std::format("{} p{}", cpu_name(static_cast<Cpu>(k.first)), k.second), n);
     summary.end_object();
-    summary.field("jump_tables", x.tables.size()).field("irq_handler_stores", x.irq_handlers.size());
+    summary.key("gaps").begin_object();
+    summary.field("runs", gaps.runs).field("bytes", gaps.bytes);
+    for (const auto& [kind, c] : gaps.by_kind) summary.key(kind).begin_object().field("runs", c.runs).field("bytes", c.bytes).end_object();
+    summary.end_object();
+    summary.key("jump_table_shapes").begin_object();
+    {
+        std::map<std::string, u64> shapes;
+        for (const auto& t : x.table_shapes) ++shapes[t.note];
+        for (const auto& [shape, n] : shapes) summary.field(shape, n);
+    }
+    summary.end_object();
+    summary.field("jump_tables", x.tables.size()).field("irq_handler_stores", x.irq_handlers.size()).field("return_points", x.return_points.size());
     summary.field("unresolved_transfers", x.unresolved.size()).field("undefined_reached", x.undefined.size()).field("conflicts", x.conflicts.size());
     summary.field("outside_targets", x.outside.size()).field("overlay_references_from_outside", x.overlay_calls.size());
     summary.field("rejected_pointers", x.rejected_pointers.size()).field("llvm_disagreements", llvm_disagreements);
     summary.field("llvm_multiply_fallbacks", multiply_fallbacks);
     summary.field("llvm_c", Disassembler::library_path());
-    summary.field("files", "instruction_mnemonics.tsv, instruction_forms.tsv, functions.tsv, code_coverage.tsv, swi_sites.tsv, io_registers.tsv, cp15_operations.tsv, jump_tables.tsv, overlay_references.tsv, unresolved_transfers.tsv, code_anomalies.tsv");
+    summary.field("files", "instruction_mnemonics.tsv, instruction_forms.tsv, functions.tsv, code_coverage.tsv, code_gaps.tsv, swi_sites.tsv, io_registers.tsv, cp15_operations.tsv, jump_tables.tsv, overlay_references.tsv, unresolved_transfers.tsv, code_anomalies.tsv");
     summary.end_object();
 }
 

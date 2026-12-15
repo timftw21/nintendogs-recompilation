@@ -1,0 +1,123 @@
+cpu	image	start	size	kind	detail
+arm9	static	0x02000000	204	data	
+arm9	static	0x020000d0	102	data	
+arm9	static	0x0200013a	1118	data	
+arm9	static	0x0200059c	192	data	
+arm9	static	0x02000660	416	data	
+arm9	static	0x02000b00	36	pointer table	7 of 9 words point into memory
+arm9	static	0x0205bf68	48	data	
+arm9	static	0x0205bfac	44	data	
+arm9	static	0x0205bfec	24	data	
+arm9	static	0x0205c024	24	data	
+arm9	static	0x0205c05c	20	data	
+arm9	static	0x0205c084	20	data	
+arm9	static	0x0205c0c0	20	data	
+arm9	static	0x0205c0fc	16	data	
+arm9	static	0x0205c170	20	data	
+arm9	static	0x0205c1ac	16	data	
+arm9	static	0x0205c1e4	24	data	
+arm9	static	0x0205c204	24	data	
+arm9	static	0x0205c250	28	data	
+arm9	static	0x0205c27c	28	data	
+arm9	static	0x0205c2ac	28	data	
+arm9	static	0x0205c2dc	28	data	
+arm9	static	0x0205c300	16	data	
+arm9	static	0x0205c318	8	data	
+arm9	static	0x0205c328	20	data	
+arm9	static	0x0205c384	48	data	
+arm9	static	0x0205c3b8	20	data	
+arm9	static	0x0205c414	48	data	
+arm9	static	0x0205c448	20	data	
+arm9	static	0x0205c49c	48	data	
+arm9	static	0x0205c558	20	data	
+arm9	static	0x0205c598	32	data	
+arm9	static	0x0205c644	20	data	
+arm9	static	0x0205c698	48	data	
+arm9	static	0x0205c6cc	20	data	
+arm9	static	0x0205c710	32	data	
+arm9	static	0x0205c734	20	data	
+arm9	static	0x0205c788	48	data	
+arm9	static	0x0205c7bc	20	data	
+arm9	static	0x0205c810	48	data	
+arm9	static	0x0205c844	20	data	
+arm9	static	0x0205c888	32	data	
+arm9	static	0x0205c8ac	20	data	
+arm9	static	0x0205c8c8	48	data	
+arm9	static	0x0205c8fc	20	data	
+arm9	static	0x0205c918	48	data	
+arm9	static	0x0205c980	32	data	
+arm9	static	0x0205c9b8	32	data	
+arm9	static	0x0205c9f4	32	data	
+arm9	static	0x0205ca68	48	data	
+arm9	static	0x0205cc24	256	data	
+arm9	static	0x0205dd90	16	data	
+arm9	static	0x0205df10	8	data	
+arm9	static	0x0205dfc0	4	data	
+arm9	static	0x0205e1b4	4	data	
+arm9	static	0x02067026	2	zero	
+arm9	static	0x0206cefe	2	zero	
+arm9	static	0x0208072c	52	data	
+arm9	static	0x02080768	12	data	
+arm9	static	0x0208079c	4	data	
+arm9	static	0x02124d2c	163508	data	
+arm9	itcm	0x01ff801e	2	zero	
+arm9	itcm	0x01ff803a	2	zero	
+arm9	itcm	0x01ff8056	2	zero	
+arm9	itcm	0x01ffeaf4	12	zero	
+arm7	static	0x02380158	24	pointer table	5 of 6 words point into memory
+arm7	wram	0x03803d94	4	data	
+arm7	wram	0x03803d9c	22	data	
+arm7	wram	0x03803dba	4	data	
+arm7	wram	0x03803dce	10	data	
+arm7	wram	0x03803ddc	8	data	
+arm7	wram	0x03803de8	32	data	
+arm7	wram	0x03806d70	8	data	
+arm7	wram	0x03806dac	16	data	
+arm7	wram	0x03806f2c	8	data	
+arm7	wram	0x03806fdc	4	data	
+arm7	wram	0x038071d0	4	data	
+arm7	wram	0x0380735c	568	data	
+arm7	wram	0x03807624	240	zero	
+arm7	wram	0x0380793c	332	data	
+arm7	main	0x027f6c44	1748	data	
+arm9	overlay_00	0x0215a630	16	zero	
+arm9	overlay_01	0x0215c1fc	188	data	
+arm9	overlay_01	0x0215c2bc	676	string	
+arm9	overlay_02	0x0215a818	232	string	
+arm9	overlay_03	0x021987e0	16	data	
+arm9	overlay_03	0x021987f4	140	data	
+arm9	overlay_04	0x0216dddc	232	data	
+arm9	overlay_04	0x0216dec8	1304	data	
+arm9	overlay_05	0x02165d08	384	small words	
+arm9	overlay_05	0x02165e8c	308	data	
+arm9	overlay_06	0x02163d7c	112	data	
+arm9	overlay_06	0x02163df4	80	data	
+arm9	overlay_06	0x02163e48	664	string	
+arm9	overlay_07	0x0215e390	80	data	
+arm9	overlay_07	0x0215e3e4	1052	string	
+arm9	overlay_08	0x0215a77c	36	data	
+arm9	overlay_09	0x0215ad38	104	string	
+arm9	overlay_10	0x0215ba88	24	zero	
+arm9	overlay_11	0x0215b348	112	data	
+arm9	overlay_11	0x0215b3bc	36	small words	
+arm9	overlay_12	0x0215a7b8	40	small words	
+arm9	overlay_13	0x0215a0cc	20	zero	
+arm9	overlay_14	0x0215a814	76	small words	
+arm9	overlay_15	0x0215ab48	16	data	
+arm9	overlay_15	0x0215ab5c	68	small words	
+arm9	overlay_16	0x0215ae64	1048	data	
+arm9	overlay_17	0x0215a0cc	20	zero	
+arm9	overlay_18	0x0215a0cc	20	zero	
+arm9	overlay_19	0x0215f270	1104	pointer table	228 of 276 words point into memory
+arm9	overlay_20	0x0215a5e4	60	small words	
+arm9	overlay_21	0x0215a714	76	data	
+arm9	overlay_22	0x0215a750	144	string	
+arm9	overlay_23	0x0215a0c4	28	zero	
+arm9	overlay_24	0x0215a414	12	zero	
+arm9	overlay_25	0x0215a7cc	52	string	
+arm9	overlay_26	0x0215a0cc	20	zero	
+arm9	overlay_27	0x0215a620	8	small words	
+arm9	overlay_27	0x0215a62c	84	small words	
+arm9	overlay_28	0x0215bf44	64	small words	
+arm9	overlay_28	0x0215bf88	56	small words	
+arm9	overlay_29	0x0215a55c	4	zero	

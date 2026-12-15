@@ -31,15 +31,29 @@ add_library(ndogs_core STATIC
     src/common/file.cpp
     src/common/json.cpp
     src/common/sha256.cpp
+    src/cpu/arena.cpp
+    src/cpu/dispatch.cpp
+    src/cpu/runtime.cpp
+    src/cpu/selftest.cpp
+    src/cpu/stop.cpp
     src/install/assets.cpp
     src/install/decompress.cpp
     src/install/install.cpp
     src/install/rom.cpp
+    src/recompiler/analysis.cpp
     src/recompiler/arm_decode.cpp
+    src/recompiler/arm_ops.cpp
     src/recompiler/census.cpp
     src/recompiler/disasm.cpp
+    src/recompiler/emit_function.cpp
+    src/recompiler/emit_insn.cpp
+    src/recompiler/emit_program.cpp
     src/recompiler/explore.cpp
+    src/recompiler/gaps.cpp
     src/recompiler/images.cpp
+    src/recompiler/ops_selftest.cpp
+    src/recompiler/program.cpp
+    src/recompiler/recompile.cpp
     src/system/hardware_names.cpp
 )
 target_include_directories(ndogs_core PUBLIC src)
@@ -54,4 +68,40 @@ target_compile_options(nintendogs-tool PRIVATE ${NDOGS_WARNINGS})
 if(WIN32 AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     # wmain: arguments arrive as UTF-16 and are converted to UTF-8 once.
     target_link_options(nintendogs-tool PRIVATE /ENTRY:wmainCRTStartup)
+endif()
+if(WIN32)
+    # The guest address spaces sit at fixed addresses (src/cpu/layout.h). High-entropy ASLR scatters heaps and
+    # stacks across the 47-bit address space and now and then lands inside them; without it they stay low.
+    target_link_options(nintendogs-tool PRIVATE /HIGHENTROPYVA:NO)
+endif()
+
+# The generated guest code (DESIGN.txt section 2): nintendogs-tool recompile writes the shards, the dispatch
+# tables and the I/O stubs to data/local/generated/ and lists them in sources.cmake. Without that file
+# nintendogs-tool still builds (without guest code), so generation can bootstrap.
+set(NDOGS_GUEST_SOURCES_FILE "${CMAKE_SOURCE_DIR}/data/local/generated/sources.cmake")
+
+# Generated code is built with plain host memory accesses and exact arithmetic: wrapping signed overflow, no
+# type-based aliasing, no exceptions or RTTI. The warnings switched off are the ones generated straight-line
+# code triggers by design: locals loaded for a register that a path never reads, and set but not read.
+function(ndogs_generated_code_options target)
+    target_include_directories(${target} PRIVATE src)
+    if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        target_compile_options(${target} PRIVATE /EHs- /EHc- /GR- /clang:-fwrapv /clang:-fno-strict-aliasing /clang:-fno-math-errno
+            /clang:-ffp-contract=off ${NDOGS_WARNINGS})
+    else()
+        target_compile_options(${target} PRIVATE -fno-exceptions -fno-rtti -fwrapv -fno-strict-aliasing -fno-math-errno
+            -ffp-contract=off ${NDOGS_WARNINGS})
+    endif()
+    target_compile_options(${target} PRIVATE -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-label)
+endfunction()
+
+if(EXISTS "${NDOGS_GUEST_SOURCES_FILE}")
+    include("${NDOGS_GUEST_SOURCES_FILE}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NDOGS_GUEST_SOURCES_FILE}")
+    add_library(ndogs_guest STATIC ${NDOGS_GUEST_SOURCES})
+    target_precompile_headers(ndogs_guest PRIVATE src/cpu/guest.h)
+    ndogs_generated_code_options(ndogs_guest)
+    target_link_libraries(ndogs_guest PUBLIC ndogs_core)
+    target_link_libraries(nintendogs-tool PRIVATE ndogs_guest)
+    target_compile_definitions(nintendogs-tool PRIVATE NDOGS_HAVE_GUEST=1)
 endif()

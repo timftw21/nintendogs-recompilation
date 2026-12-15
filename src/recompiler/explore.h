@@ -11,6 +11,7 @@
 // The same constant pass resolves the I/O registers each load and store
 // reaches. Nothing here executes guest code.
 
+#include <functional>
 #include <map>
 #include <set>
 
@@ -19,7 +20,7 @@
 
 namespace ndogs {
 
-enum class Source : u8 { entry, autoload_hook, sinit, call, tail, literal_branch, register_target, jump_table, irq_handler, pointer };
+enum class Source : u8 { entry, autoload_hook, sinit, call, tail, literal_branch, register_target, jump_table, irq_handler, pointer, gap };
 std::string_view source_name(Source s);
 
 struct FunctionEntry {
@@ -61,9 +62,26 @@ struct Explored {
     std::vector<Site> overlay_calls;   // targets in the overlay region from outside it
     std::vector<Site> irq_handlers;    // constants stored to an IRQ vector (value: the handler)
     std::vector<Site> tables;          // resolved jump tables (value: entries)
+    std::vector<Site> table_shapes;    // tables bounded by a shape other than a compare: "range" or "unrolled run" (value: entries)
+    std::vector<Site> return_points;   // register transfers whose LR is a proven constant other than the next instruction: the callee returns to `value`
     std::vector<Site> rejected_pointers;  // pointer candidates that failed validation
     int rounds = 0;
 };
+
+// Whether the bytes at `start` (ARM state, in a run of unreached bytes) are a function the exploration missed: they decode
+// without an undefined word, every path ends in a return or a branch to a known entry, calls go to known entries, literal
+// loads read bytes inside an image, nothing runs into marked bytes, and conditional instructions stay a minority (data that
+// decodes as code is conditional about as often as not). `marks` is Explored::marks; `is_entry(image, address)` says whether
+// a function starts there. `reason` names the first failed rule.
+struct GapVerdict {
+    bool ok = false;
+    std::string reason;
+    u32 instructions = 0, conditional = 0;
+    u32 last = 0;     // the highest address of the run
+    u32 missing = 0;  // the call or branch target in the same image that made it fail for being no known function (0: none)
+};
+using IsEntry = std::function<bool(int image, u32 address)>;
+GapVerdict judge_gap_code(const ImageSet& set, const std::vector<std::vector<u8>>& marks, const IsEntry& is_entry, int image, u32 start);
 
 struct Entries {
     std::vector<std::tuple<Cpu, Source, u32>> list;  // from data/local/rom/entries.tsv

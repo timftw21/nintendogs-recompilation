@@ -4,10 +4,11 @@ Facts about the supported build, Nintendogs: Best Friends (USA, game code
 AD5E, ROM version 0), read from the verified ROM. `nintendogs-tool extract`
 and `nintendogs-tool census` regenerate every data file here except `hints/`
 and `platform-bindings.tsv`; do not edit them by hand. The output is
-deterministic, so a diff shows exactly what changed. Two files are written by
+deterministic, so a diff shows exactly what changed. Three files are written by
 hand, each row with its evidence: `hints/recompiler_hints.tsv` (facts the
-recompiler cannot derive) and `platform-bindings.tsv` (hardware registers or
-SWIs that are ignored on purpose).
+recompiler cannot derive), `hints/sdk_functions.tsv` (SDK routines step 3 binds
+by address) and `platform-bindings.tsv` (hardware registers or SWIs that are
+ignored on purpose).
 
 | File | Contents |
 |---|---|
@@ -21,15 +22,20 @@ SWIs that are ignored on purpose).
 | `swi_sites.tsv` | every reachable SWI and the BIOS function it calls |
 | `io_registers.tsv` | I/O registers reached through constant addresses: loads, stores, widths, first site |
 | `cp15_operations.tsv` | the ARM9's CP15 operations and their meaning |
-| `jump_tables.tsv` | jump tables bounded by a compare |
+| `jump_tables.tsv` | jump tables, bounded by a compare or by the shape of the table (see phase 2) |
+| `code_gaps.tsv` | every run of bytes no function reaches and what it is (data, string, pointer table, zero, or code-like and unproven; none of the last remain) |
 | `overlay_references.tsv` | references into the shared overlay region from outside it, and which overlays they can mean |
 | `unresolved_transfers.tsv` | indirect calls and branches with no proven target: step 2's queue |
+| `recompile_summary.json` | what `recompile` emitted: functions per image, instructions per CPU and state, call, branch, indirect, jump-table and overlay-dispatch sites, I/O sites by class, SWI and CP15 sites, the overlay targets no overlay serves, and the `unsupported` list (empty) |
+| `transfer_classes.tsv` | every indirect call or branch dispatched at run time, with the class of its target (object field, static pointer, pointer table, ...) |
+| `polling_loops.tsv` | loops whose only exit depends on a hardware register or on memory another CPU writes, and the register polled; each back edge calls `poll_wait` |
 | `code_anomalies.tsv` | words reached that are not instructions, ARM/Thumb or code/data conflicts, targets outside every image, LLVM disagreements (all empty for this build) |
 | `asset_extensions.tsv`, `asset_directories.tsv`, `asset_magics.tsv` | NitroFS file types, sizes and magic numbers, inside NARC archives and LZ77 streams too |
 | `texture_formats.tsv` | texture formats and sizes in every NitroSystem model and texture file (standalone and in archives) |
 | `sound_archive.tsv` | the SDAT sound archive: records, wave formats and sample rates, archived sequences |
 | `messages.tsv` | the BMG message files: encoding and message counts |
 | `hints/recompiler_hints.tsv` | hand-written: facts the recompiler cannot derive, with evidence |
+| `hints/sdk_functions.tsv` | hand-written: SDK routines (interrupt dispatch, thread contexts, overlay loader, VBlank wait, PXI, microphone, backup chip, copy and fill) by address, with how each was proven |
 | `platform-bindings.tsv` | hand-written: registers or SWIs ignored on purpose, with evidence |
 
 ## How the code census works
@@ -46,6 +52,20 @@ meanwhile can rule them out. The instruction text comes from LLVM-C, an
 independent decoder, with one documented exception below; the recompiler's own
 decoder (`src/recompiler/arm_decode.cpp`) classifies control flow and must agree
 with it on every reached word. Nothing executes guest code.
+
+After the overlay references are decided, a gap pass looks at every run of bytes
+no function reaches: a 4-aligned word starts a function when it decodes cleanly
+as ARM, does not overlap known code, reaches only known entries (or other
+accepted gap code), ends every path in a return or a branch, and is not
+conditional before it has set the flags it tests (a data word that happens to
+decode as a conditional instruction fails here). Accepted words become
+`gap`-sourced entries; a call from one gap function into another that is code
+on its own enters the callee first. A pointer-table leaf with no `PUSH {LR}` is
+accepted the same way when its pointer sits in a run of at least three pointer
+words with two proven functions among them. Jump tables are bounded by the
+compare before them, or, for `ADDPL`/`ADDGE` after `SUBS idx, src, #C` or `CMP idx, #0`, by the earlier
+range check on `src`, or, for an `add pc, pc, Rn, lsl #2` followed by a NOP, by the run of
+straight-line instructions after it (the unrolled loops of the ARM9 and ARM7 division routines).
 
 ## Findings from step 1 (2026-12-14)
 
@@ -123,12 +143,74 @@ with it on every reached word. Nothing executes guest code.
   116 groups, no streams.
 - **Text:** 15 BMG files in UTF-16, one language (English), 2,206 messages.
 
-## Open items for step 2
+## Findings from step 2, phase 1 (2026-12-14)
 
-- Identify the SDK routines DESIGN.txt binds by address: the overlay loader,
-  the thread context switch, the IRQ dispatch, and the backup chip
-  identification (which gives the save type).
-- Resolve the 518 unresolved transfers and the 27 overlay addresses with two
-  candidates.
-- Find the polling loops (`knowledge/polling_loops.tsv`).
-- Confirm the game's VBlank cadence and every microphone use.
+- **The census gained three corrections** while the emitter was built, each visible in its diff: (1) `MOV LR, PC; BX Rn` is a
+  call that returns to the instruction after it (39 sites: 38 on the ARM7, one in ITCM), and `LDR LR, =K; BX Rn` is a call whose callee returns
+  to K, not to the next instruction (four sites: the ARM9 and ARM7 IRQ dispatch loops, and the two start-up jumps, whose LR is the BIOS): the exploration used to stop at the
+  `BX`, so the code that follows was never reached (+81 ARM9 and +179 ARM7 instructions, 525 unresolved transfers instead of
+  518, `return_points` in `census.json`). (2) Overlay references decided only by the weaker pass were never recorded when the
+  stronger pass had already decided others without finding a new function: 43 more references and seven more overlay
+  functions. (3) CP15 `c7, c6, 2` is "invalidate data cache line by index" (the open item below). 446,140 instructions are now
+  reached; every one is covered by a function body.
+- **Function bodies:** an entry's body is every instruction reachable without entering another entry; a branch to another
+  entry is a tail call. 1,551 instructions are held by more than one body (shared tails) and are emitted in each: 447,768
+  instructions emitted for 446,140 reached.
+- **Returns:** every generated function returns the guest address control goes back to (bit 0: Thumb); a caller compares it
+  with its own return address, so the IRQ loops' `LDR LR, =K; BX Rn` and any longjmp-like return are reported, not followed.
+- **Calls into the overlay region from outside it** go through 73 generated stubs on the resident overlay. 28 of the targets
+  (36 call sites, from static code) match no overlay function the exploration found: each stub stops with
+  `overlay_not_resident` when called. They are listed, ranked, in `recompile_summary.json`
+  (`overlay_targets_without_candidate`) with the overlays whose image covers the address.
+- **I/O:** 2,201 sites reach a proven constant I/O address (367 distinct handlers, all stopping), 103,950 sites carry the
+  inline range check, 12,688 constant sites are ordinary memory and 23,652 literal loads became immediates. The constant
+  pass forgets every register at a call, so it proves fewer sites than the census's block-local pass (which assumes R4-R11
+  survive a call).
+- **Hand-assembled checks:** the word-fill routine at 0x02000900 runs natively in `selftest`. The ARM7's WRAM image
+  (0x037F8000-0x03807D88) straddles a mirror boundary of its 64 KB WRAM; step 3's views must provide it.
+
+## Findings from step 2, phase 2 (2026-12-14)
+
+- **Unreached code.** The gap pass (above) entered 837 more functions (ARM9 268, overlays 497, ARM7 72, all `gap`),
+  and 443 more came through the pointer tables (the relaxed leaf rule and pointers inside the new code), 44 through calls and
+  2 through register targets: 8,364 functions became 9,690, 446,140 reached instructions
+  became 457,323, and the bytes no function reaches (`other_bytes` in `code_coverage.tsv`) fell from 230,714 to 182,122
+  (ARM9 static 201,348 to 167,216, ARM7 main 5,684 to 1,748, ARM7 WRAM 2,768 to 1,260, overlay 3 4,032 to 156, ITCM 370 to
+  18). What remains is 122 runs, 179,082 bytes (`code_gaps.tsv`): 173,692 bytes of data in 86 runs (163,508 of them one
+  block at 0x02124D2C: text, a pointer table and rodata, with no return or push-LR word), 2,924 of strings, 1,164 of
+  pointer tables, 876 of small words and 426 of zeros. None is code-like and unproven; an earlier version of the gap rule
+  accepted a pool of data words in overlay 4 as a function (a conditional ALU instruction was taken to set its own flags);
+  the rule now requires the first flag setter before any conditional instruction.
+- **Jump tables:** 822 (were 789). All 20 `add pc` tables that were unbounded are bounded: 34 by the shape `ADDPL/ADDGE`
+  after `SUBS`/`CMP #0` with an earlier range check, 4 by the straight-line run after an `add pc` and a NOP
+  (the Duff-device division loops at ARM9 0x0205DFBC and 0x0205E1B0, ARM7 0x03806FD8 and 0x038071CC, 102 entries each), and
+  one by a register compare against literals (0x020CC910, 13 entries). A compare bound is used only for the unsigned
+  conditions it proves; an `ADDGE` after `CMP idx, #0` is not an upper bound (its old 1-entry table was a mistake). There are
+  no Thumb tables: the whole image holds 115 ARM9 and 22 ARM7 Thumb instructions.
+- **Unresolved queue:** 509 in the census (was 525); the recompiler dispatches 510 sites at run time (503 calls, 5 branches,
+  2 calls with an explicit return address). `transfer_classes.tsv` classifies each by where the target comes from: object
+  field 206, static pointer 159, pointer table 78, computed 22, stack slot 15, argument 14, unknown 11, argument field 2,
+  load into PC 2 (`ldrbt pc, [r9]` forms in overlay 6), constant 1 (the ARM7 `bxeq r0` at 0x038065D0, whose r0 is a literal). Another 849 transfers are proven constant calls or tails and 822 are jump-table
+  switches. None of the 510 has a proven set of targets short of the whole function list; they dispatch by address and
+  `stop_dispatch_miss` on a miss.
+- **Overlay references:** the 28 targets without a candidate (36 call sites) were functions in overlays the exploration never
+  reached: all 28 are now entered by the gap rule (15 in overlay 4, 8 in overlay 6, 5 in overlay 5), each in exactly one overlay, and their callers are live
+  code; there are 75 stubs, none without a candidate. 45 target addresses are defined by exactly two overlays (one by
+  three, 0x0215A0C0 by 24: every scene overlay is entered at 0x0215A0C0, see `hints/sdk_functions.tsv`); none of the pairs
+  has identical first bytes. The resident overlay decides each at run time exactly as the hardware does, so there is no
+  static conflict; a call with no matching overlay resident stops with `overlay_not_resident`.
+- **Polling loops:** 137, in `polling_loops.tsv`: ARM7 SPI 78, ARM9 memory 23, ARM9 DIVCNT/SQRTCNT 17, ARM7 other I/O 6,
+  ARM9 GXSTAT 4, ARM7 memory 3, ARM7 card 2, ARM7 IPCSYNC 2, ARM9 card 1, ARM9 IPCSYNC 1. None waits on VCOUNT, DISPSTAT
+  or a timer: the game waits for VBlank through the SDK thread library. One loop (ARM7) also ends on a counter. A back edge of
+  each loop calls `poll_wait(c, kind, address, pc)` (a no-op in `runtime.cpp`) before it jumps.
+- **SDK routines:** `hints/sdk_functions.tsv` (40 rows). The cadence of the game's frame loop is `60/n` Hz with `n` read from
+  memory at the start of each frame (0x02003FA4); `n` is not a constant in the image, so 60 versus 30 Hz is open until the
+  first frame runs (step 3 or the Unicorn checks read it). The microphone requests 0x105D (4,189) timer clocks per sample,
+  8.0 kHz. The save chip identified by the game is type 0x1202: 256 KB.
+
+## Open items
+
+- Read the VBlank wait count `n` (halfword at `*0x0214CDB8`) at the first frame (above).
+- Decode how the ARM7 microphone handler (0x03805FC8) turns the requested rate into the timer 3 reload value.
+- The 510 run-time dispatches have no proven target set. A trace of a real run (step 3 or phase 3's CPU checks) will
+  show which are used; they stay in `transfer_classes.tsv`.

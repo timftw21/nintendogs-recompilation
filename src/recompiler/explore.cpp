@@ -99,7 +99,9 @@ public:
     // (the target saves LR), and exploration runs again before weaker references
     // (a call to code that only follows a return) are judged, so literal pools
     // found meanwhile rule them out.
-    void resolve_overlay_references() {
+    // Returns whether it decided any reference (a decision that seeds nothing new must not end the exploration while
+    // others wait for the weaker pass).
+    bool resolve_overlay_references() {
         decided_.resize(deferred_.size(), false);
         for (const bool strong : {true, false}) {
             bool any = false;
@@ -126,8 +128,9 @@ public:
                     result_.overlay_calls.push_back({d.from_image, d.site, d.site_mode, std::format("{}\t{}", source_name(d.source), candidates.empty() ? "none" : candidates),
                                                      d.target | (d.mode == Mode::thumb ? 1u : 0u)});
             }
-            if (any) return;
+            if (any) return true;
         }
+        return false;
     }
 
     void mark_data(int image, u32 address) { mark(image, address, 4, kMarkTable, address, Mode::arm); }
@@ -142,18 +145,22 @@ public:
             }
             const size_t before = result_.functions.size();
             propagate();
+            if (!pending_.empty()) continue;  // a return point to trace
             if (result_.functions.size() == before) {
                 pointer_scan();
                 if (result_.functions.size() == before) {
-                    resolve_overlay_references();
-                    if (result_.functions.size() == before) break;
+                    const bool decided = resolve_overlay_references();
+                    if (result_.functions.size() == before && !decided) {
+                        gap_scan();
+                        if (result_.functions.size() == before) break;
+                    }
                 }
             }
-            if (result_.rounds > 64) break;
+            if (result_.rounds > 512) break;
         }
         for (size_t i = 0; i < decoded_.size(); ++i)
             for (auto& [address, insn] : decoded_[i]) result_.code[i].emplace(address, std::move(insn));
-        for (auto* list : {&result_.outside, &result_.overlay_calls, &result_.conflicts, &result_.undefined}) {
+        for (auto* list : {&result_.outside, &result_.overlay_calls, &result_.conflicts, &result_.undefined, &result_.return_points}) {
             auto order = [](const Site& a, const Site& b) { return std::tie(a.image, a.address, a.value, a.note) < std::tie(b.image, b.address, b.value, b.note); };
             auto same = [](const Site& a, const Site& b) { return a.image == b.image && a.address == b.address && a.value == b.value && a.note == b.note; };
             std::sort(list->begin(), list->end(), order);
@@ -229,6 +236,11 @@ private:
                 result_.outside.push_back({start.image, address, mode, f.what(), address});
                 continue;
             }
+            // The ARMv4T indirect call: MOV LR, PC; BX Rn (or MOV PC / LDR PC through a register). Control returns to the
+            // instruction after the transfer, so it is a call, and that instruction is code.
+            if (mode == Mode::arm && insn.flow == Flow::indirect_branch && !insn.literal && insn.table == TableKind::none && address >= img.base + 4) {
+                if (const auto before = decoded.find(address - 4); before != decoded.end() && links_from_pc(before->second)) insn.flow = Flow::indirect_call;
+            }
             if (!mark(start.image, address, insn.size, mode == Mode::arm ? kMarkArm : kMarkThumb, address, mode)) continue;
             const Insn& i = decoded.emplace(address, insn).first->second;
             const u32 next = address + i.size;
@@ -281,28 +293,170 @@ private:
         seed_target(image, site, site_mode, target, mode, source);
     }
 
-    // Bounds a jump table by a CMP of its index register shortly before it.
-    void table(int image, const Insn& i, std::vector<std::pair<u32, Mode>>& stack) {
+    // How many entries a jump table has, from the shapes compilers and the SDK's assembly use:
+    //   1. a CMP of the index register within four instructions (ADDLS PC ... after CMP Rn, #N: N + 1 entries);
+    //   2. the same CMP further back, with nothing in between that sets flags, writes the index or is a branch target
+    //      (flags would reach the ADDLS from elsewhere);
+    //   3. SUBS Rd, Rs, #C; ADDPL PC, PC, Rd, LSL #2 after CMP Rs, #U; BGT/BHI/BGE/BHS default: the switch's range (U - C + 1 entries,
+    //      one fewer for BGE and BHS), which must also be a run of unconditional branches;
+    //   4. an unconditional ADD PC, PC, Rn, LSL #2 followed by a NOP (MOV Rm, Rm): a computed jump into a straight-line
+    //      run (the unrolled division loop), one entry per instruction of the run up to its end.
+    std::optional<u32> table_entries(int image, const Insn& i, std::string& shape) {
         const auto& decoded = decoded_[image];
-        std::optional<u32> bound;
+        auto previous = [&](u32 at) -> const Insn* {
+            const auto it = decoded.find(at - i.size);
+            return it == decoded.end() || it->second.mode != i.mode || !falls_through(it->second) ? nullptr : &it->second;
+        };
+        if (i.table != TableKind::arm_add_pc && i.table != TableKind::arm_ldr_pc) return std::nullopt;
+        // An unsigned upper bound: ADDLS after CMP Rn, #N is N + 1 entries, ADDLO N; unconditional after a BHI to the default as well.
+        // A signed condition (GE, PL) after CMP Rn, #0 only says the index is not negative: shape 3 finds its upper bound.
+        const bool unsigned_bound = i.cond == 14 || i.cond == 9 || i.cond == 3;
+        const u32 extra = i.cond == 3 ? 0 : 1;
+        // 1
         u32 at = i.address;
-        for (int back = 0; back < 4 && !bound; ++back) {
+        for (int back = 0; back < 4 && unsigned_bound; ++back) {
             at -= i.size;
             const auto it = decoded.find(at);
             if (it == decoded.end() || it->second.mode != i.mode) break;
-            if (it->second.compare_reg == i.table_index) bound = it->second.compare_imm;
-            else if (it->second.writes & (1u << i.table_index)) break;
+            if (it->second.compare_reg == i.table_index) {
+                shape = "compare";
+                return it->second.compare_imm > 1024 ? std::nullopt : std::optional<u32>(it->second.compare_imm + extra);
+            }
+            if (it->second.writes & (1u << i.table_index)) break;
         }
-        if (!bound || *bound > 1024) return;
-        // ARM: ADDLS/LDRLS PC ... (or unconditional after a BHI to the default).
+        // 2
+        at = i.address;
+        for (int back = 0; back < 24 && unsigned_bound; ++back) {
+            const Insn* p = previous(at);
+            if (!p) break;
+            at = p->address;
+            if (leaders_[image].contains(at + p->size)) break;
+            if (p->compare_reg == i.table_index) {
+                shape = "compare";
+                return p->compare_imm > 1024 ? std::nullopt : std::optional<u32>(p->compare_imm + extra);
+            }
+            if ((p->writes & (1u << i.table_index)) || p->sets_flags || p->flow == Flow::call || p->flow == Flow::indirect_call) break;
+        }
+        // 3: the bounds are immediates, or registers a literal load just set
+        auto literal_before = [&](u32 at, u32 reg) -> std::optional<u32> {
+            for (int back = 0; back < 3; ++back) {
+                const auto it = decoded.find(at - 4 * (back + 1));
+                if (it == decoded.end() || it->second.mode != Mode::arm) return std::nullopt;
+                if (it->second.literal && it->second.literal_width == 4 && it->second.memory.rt == reg && !it->second.memory.writeback) return word_seen(image, it->second.literal_address);
+                if (it->second.writes & (1u << reg)) return std::nullopt;
+            }
+            return std::nullopt;
+        };
+        if (i.table == TableKind::arm_add_pc && (i.cond == 5 || i.cond == 10)) {
+            const Insn* subs = previous(i.address);
+            std::optional<u32> low_bound;
+            u32 source = kNoReg;
+            if (subs && subs->compare_reg == i.table_index && subs->compare_imm == 0) {  // CMP Rn, #0; ADDGE PC, PC, Rn, LSL #2
+                source = i.table_index;
+                low_bound = 0u;
+            } else if (subs && subs->sets_flags && subs->value.op == Alu::sub && subs->value.rd == i.table_index && subs->value.rn != kNoReg) {
+                source = subs->value.rn;
+                if (subs->value.rm == kNoReg) low_bound = subs->value.imm;
+                else if (subs->value.shift_amount == 0 && (subs->word & 0x0FF00FF0) == 0x00500000) low_bound = literal_before(subs->address, subs->value.rm);  // SUBS Rd, Rn, Rm
+            }
+            if (low_bound) {
+                const u32 low = *low_bound;
+                u32 cursor = subs->address;
+                for (int back = 0; back < 10; ++back) {
+                    const auto it = decoded.find(cursor - 4);
+                    if (it == decoded.end() || it->second.mode != Mode::arm) break;
+                    cursor -= 4;
+                    std::optional<u32> high_bound;
+                    if (it->second.compare_reg == source) high_bound = it->second.compare_imm;
+                    else if ((it->second.word & 0x0FFFFFF0) == (0x01500000u | (source << 16)) && it->second.mode == Mode::arm) high_bound = literal_before(cursor, it->second.word & 15);  // CMP Rs, Rm
+                    if (!high_bound) {
+                        if (it->second.writes & (1u << source)) break;
+                        continue;
+                    }
+                    // The branch that sends out-of-range values to the default follows the CMP (instructions that leave the flags alone may sit between).
+                    auto next = decoded.find(cursor + 4);
+                    for (int skip = 0; skip < 3 && next != decoded.end() && next->second.flow != Flow::branch && !next->second.sets_flags; ++skip) next = decoded.find(next->first + 4);
+                    if (next == decoded.end() || next->second.flow != Flow::branch) break;
+                    const u8 c = next->second.cond;
+                    const u32 high = *high_bound;
+                    if (high < low || high - low > 1024) break;
+                    if (c == 12 || c == 8) {  // BGT, BHI: the index is at most `high`
+                        shape = "range";
+                        return high - low + 1;
+                    }
+                    if (c == 10 || c == 2) {  // BGE, BHS: below `high`
+                        shape = "range";
+                        return high - low;
+                    }
+                    break;
+                }
+            }
+        }
+        // 4
+        if (i.table == TableKind::arm_add_pc && i.cond == 14 && i.mode == Mode::arm) {
+            const Image& image_ref = set_.images[image];
+            Insn nop_insn;
+            bool have_nop = false;
+            if (image_ref.contains(i.address + 4)) {
+                try {
+                    nop_insn = decode(image_ref.bytes, image_ref.base, i.address + 4, Mode::arm, image_ref.isa());
+                    have_nop = true;
+                } catch (const Failure&) {
+                }
+            }
+            if (have_nop && nop_insn.value.op == Alu::mov && nop_insn.value.rd == nop_insn.value.rm && nop_insn.value.rm != kNoReg && nop_insn.value.shift_amount == 0 && nop_insn.cond == 14) {
+                u32 count = 0;
+                const Image& img = set_.images[image];
+                for (u32 a = i.address + 8; img.contains(a) && count < 1024; a += 4) {
+                    ++count;
+                    Insn j;
+                    try {
+                        j = decode(img.bytes, img.base, a, Mode::arm, img.isa());
+                    } catch (const Failure&) {
+                        return std::nullopt;
+                    }
+                    if (j.flow == Flow::undefined || j.unusual) return std::nullopt;
+                    if (!falls_through(j)) break;
+                }
+                shape = "unrolled run";
+                return count;
+            }
+        }
+        return std::nullopt;
+    }
+
+    void table(int image, const Insn& i, std::vector<std::pair<u32, Mode>>& stack) {
+        std::string shape;
+        const std::optional<u32> counted = table_entries(image, i, shape);
+        if (!counted || *counted == 0) return;
+        u32 entries = *counted;
         const u32 table = i.address + 8;
+        // A table bounded by a range is a run of unconditional branches: a shorter run bounds it.
+        if (i.table == TableKind::arm_add_pc && shape == "range") {
+            const Image& img = set_.images[image];
+            u32 run = 0;
+            for (; run < entries; ++run) {
+                if (!img.contains(table + 4 * run)) break;
+                Insn j;
+                try {
+                    j = decode(img.bytes, img.base, table + 4 * run, Mode::arm, img.isa());
+                } catch (const Failure&) {
+                    break;
+                }
+                if (j.flow != Flow::branch || j.cond != 14) break;
+            }
+            if (run != entries) entries = run;
+            if (entries == 0) return;
+        }
+        // ARM: ADDLS/LDRLS PC ... (or unconditional after a BHI to the default).
+        const u32 bound_last = entries - 1;
         if (i.table == TableKind::arm_add_pc) {
-            for (u32 k = 0; k <= *bound; ++k) {
+            for (u32 k = 0; k <= bound_last; ++k) {
                 leaders_[image].insert(table + 4 * k);
                 stack.push_back({table + 4 * k, Mode::arm});
             }
         } else if (i.table == TableKind::arm_ldr_pc) {
-            for (u32 k = 0; k <= *bound; ++k) {
+            for (u32 k = 0; k <= bound_last; ++k) {
                 const auto value = word_at(image, table + 4 * k);
                 if (!value) return;
                 mark(image, table + 4 * k, 4, kMarkTable, i.address, i.mode);
@@ -312,7 +466,8 @@ private:
             return;  // Thumb tables: resolved once their shape is known
         }
         resolved_.insert(key(image, i.address));
-        result_.tables.push_back({image, i.address, i.mode, i.table == TableKind::arm_add_pc ? "add pc" : "ldr pc", *bound + 1});
+        result_.tables.push_back({image, i.address, i.mode, i.table == TableKind::arm_add_pc ? "add pc" : "ldr pc", entries});
+        if (shape != "compare") result_.table_shapes.push_back({image, i.address, i.mode, shape, entries});
     }
 
     // Block-local constants: I/O addresses, register branch targets, IRQ vectors.
@@ -401,6 +556,26 @@ private:
                     }
                 }
 
+                // LDR LR, =K; BX Rn: a call whose callee returns to K, not to the next instruction. K is code
+                // that follows this transfer in the same function, or another function.
+                if (i.flow == Flow::indirect_branch && !i.literal && i.table == TableKind::none) {
+                    if (const auto lr = value(14); lr && (*lr & ~1u) != address + i.size) {
+                        const Mode return_mode = (*lr & 1) ? Mode::thumb : Mode::arm;
+                        const u32 return_to = *lr & ~1u;
+                        if (return_points_seen_.insert(key(static_cast<int>(image), address)).second) {
+                            bool overlay_region = false;
+                            const int holder = set_.find(img.cpu, return_to, static_cast<int>(image), &overlay_region);
+                            if (holder == static_cast<int>(image)) {
+                                leaders_[image].insert(return_to);
+                                pending_.push_back({holder, return_to, return_mode});
+                            } else if (holder >= 0 || overlay_region) {
+                                seed_target(static_cast<int>(image), address, i.mode, return_to, return_mode, Source::register_target);
+                            }  // else: a return into the BIOS (the boot code's LR), which is never translated
+                            result_.return_points.push_back({static_cast<int>(image), address, i.mode, "LR is a constant", return_to | (return_mode == Mode::thumb ? 1u : 0u)});
+                        }
+                    }
+                }
+
                 for (int r = 0; r < 16; ++r)
                     if (i.writes & (1u << r)) regs[r].reset();
                 const u8 rd = i.literal ? i.memory.rt : i.value.rd;
@@ -473,6 +648,84 @@ private:
         return stack.empty();
     }
 
+    // Runs of unreached bytes that are functions: see judge_gap_code. A candidate starts at the first word of a gap, or after
+    // a word that ends a function (a return or an unconditional branch) inside it. Accepted candidates become entries with
+    // the source `gap`; the scan repeats until nothing new is accepted, since a call to an accepted function validates its callers.
+    bool gap_scan() {
+        bool any = false;
+        const IsEntry is_entry = [&](int image, u32 address) { return entries_.contains(key(image, address)); };
+        for (bool progress = true; progress;) {
+            progress = false;
+            for (size_t index = 0; index < set_.images.size(); ++index) {
+                const Image& img = set_.images[index];
+                if (!img.code()) continue;
+                const auto& marks = result_.marks[index];
+                const size_t n = marks.size();
+                for (size_t h = 0; h < n;) {
+                    if (marks[h] != kMarkNone) {
+                        ++h;
+                        continue;
+                    }
+                    size_t end = h;
+                    while (end < n && marks[end] == kMarkNone) ++end;
+                    const u32 gap_begin = img.base + static_cast<u32>(h) * 2, gap_end = img.base + static_cast<u32>(end) * 2;
+                    u32 skip_to = 0;
+                    for (u32 a = (gap_begin + 3) & ~3u; a + 4 <= gap_end; a += 4) {
+                        if (a <= skip_to) continue;
+                        // Every word of a gap may start a function: a run of unreached bytes can begin with the literal pool of the
+                        // function before it, and the judge's rules (an unconditional start, no conditional before the flags are set,
+                        // every path ending in a return or a branch to a known entry) keep data out.
+                        if (entries_.contains(key(static_cast<int>(index), a))) continue;
+                        const GapVerdict verdict = judge_gap_code(set_, result_.marks, is_entry, static_cast<int>(index), a);
+                        if (!verdict.ok) {
+                            // A call into another run of unreached code: that run is a function if it is code on its own.
+                            if (verdict.missing && !entries_.contains(key(static_cast<int>(index), verdict.missing)) && judge_gap_code(set_, result_.marks, is_entry, static_cast<int>(index), verdict.missing).ok) {
+                                seed(static_cast<int>(index), verdict.missing, Mode::arm, Source::gap, -1, 0);
+                                any = progress = true;
+                            }
+                            continue;
+                        }
+                        seed(static_cast<int>(index), a, Mode::arm, Source::gap, -1, 0);
+                        skip_to = verdict.last;
+                        any = progress = true;
+                    }
+                    h = end;
+                }
+            }
+            while (!pending_.empty()) {
+                const Work w = pending_.back();
+                pending_.pop_back();
+                trace(w);
+            }
+        }
+        return any;
+    }
+
+    // A pointer in a table of proven function pointers (a vtable, a callback array) may name a leaf function that never saves LR.
+    bool in_pointer_table(size_t source, u32 offset) const {
+        const Image& img = set_.images[source];
+        auto pointer_at = [&](long long o, bool& proven) {
+            proven = false;
+            if (o < 0 || o + 4 > static_cast<long long>(img.size)) return false;
+            const u32 value = load<u32>(img.bytes.data() + o);
+            if (value & 1) return false;
+            const int target = set_.find(img.cpu, value, static_cast<int>(source));
+            if (target < 0 || !set_.images[target].code() || set_.images[target].overlay >= 0) return false;
+            proven = entries_.contains(key(target, value));
+            return true;
+        };
+        u32 run = 1, proven_count = 0;
+        for (const int direction : {-1, 1}) {
+            for (int step = 1; step <= 8; ++step) {
+                bool proven;
+                if (!pointer_at(static_cast<long long>(offset) + 4LL * direction * step, proven)) break;
+                ++run;
+                proven_count += proven;
+            }
+        }
+        return run >= 3 && proven_count >= 2;
+    }
+
     void pointer_scan() {
         for (size_t source = 0; source < set_.images.size(); ++source) {
             const Image& img = set_.images[source];
@@ -494,7 +747,14 @@ private:
                 if (entries_.contains(key(image, target))) continue;
                 const u8 there = result_.marks[image][(target - set_.images[image].base) / 2];
                 if (there != kMarkNone) continue;  // inside known code or data
-                if (!has_prologue(image, target, mode)) continue;
+                if (!has_prologue(image, target, mode)) {
+                    // A leaf in a table of other proven function pointers.
+                    if (mode != Mode::arm || !in_pointer_table(source, off)) continue;
+                    const IsEntry is_entry = [&](int im, u32 address) { return entries_.contains(key(im, address)); };
+                    if (!judge_gap_code(set_, result_.marks, is_entry, image, target).ok) continue;
+                    seed(image, target, mode, Source::pointer, static_cast<int>(source), img.base + off);
+                    continue;
+                }
                 if (!decodes_cleanly(image, target, mode)) {
                     if (checked_.insert(key(image, value)).second)
                         result_.rejected_pointers.push_back({static_cast<int>(source), img.base + off, mode, "starts with a push of LR but does not decode cleanly", value});
@@ -509,7 +769,7 @@ private:
     Explored result_;
     std::vector<std::unordered_map<u32, Insn>> decoded_;
     std::vector<std::unordered_set<u32>> leaders_;
-    std::unordered_set<u64> entries_, resolved_, checked_, pointers_seen_;
+    std::unordered_set<u64> entries_, resolved_, checked_, pointers_seen_, return_points_seen_;
     std::vector<Work> pending_;
     struct Deferred {
         int from_image;
@@ -526,6 +786,89 @@ private:
 
 }  // namespace
 
+GapVerdict judge_gap_code(const ImageSet& set, const std::vector<std::vector<u8>>& marks, const IsEntry& is_entry, int image_index, u32 start) {
+    GapVerdict v;
+    auto reject = [&](std::string reason) {
+        v.ok = false;
+        v.reason = std::move(reason);
+        return v;
+    };
+    const Image& img = set.images[image_index];
+    if (start & 3) return reject("misaligned");
+    std::vector<u32> stack{start};
+    std::unordered_set<u32> seen;
+    u32 first_flag_setter = 0xFFFFFFFFu, first_conditional = 0xFFFFFFFFu;
+    while (!stack.empty()) {
+        const u32 a = stack.back();
+        stack.pop_back();
+        if (!seen.insert(a).second) continue;
+        if (!img.contains(a) || a + 4 > img.base + img.size) return reject("runs past the image");
+        const size_t half = (a - img.base) / 2;
+        if (marks[image_index][half] != kMarkNone || marks[image_index][half + 1] != kMarkNone) {
+            if (a != start && is_entry(image_index, a) && marks[image_index][half] == kMarkArm) continue;  // a tail call into a known function
+            return reject("runs into code, a literal or a table that is already marked");
+        }
+        Insn i;
+        try {
+            i = decode(img.bytes, img.base, a, Mode::arm, img.isa());
+        } catch (const Failure&) {
+            return reject("undecodable");
+        }
+        if (i.flow == Flow::undefined) return reject("undefined word");
+        if (i.flow == Flow::trap || i.unusual) return reject("trap or lone Thumb half");
+        if (i.coprocessor.valid && !(i.coprocessor.cp == 15 && i.coprocessor.transfer)) return reject("coprocessor instruction");
+        ++v.instructions;
+        if (i.cond != 14) {
+            ++v.conditional;
+            first_conditional = std::min(first_conditional, a);
+        }
+        if (i.sets_flags) first_flag_setter = std::min(first_flag_setter, a);
+        v.last = std::max(v.last, a);
+        if (v.instructions > 4000) return reject("longer than any function");
+        if (i.literal) {
+            const int holder = set.find(img.cpu, i.literal_address & ~1u, image_index);
+            if (holder < 0) return reject("a literal outside every image");
+            const u8 lm = marks[holder][(i.literal_address - set.images[holder].base) / 2];
+            if (lm == kMarkArm || lm == kMarkThumb) return reject("a literal on code");
+        }
+        switch (i.flow) {
+            case Flow::branch: {
+                const int t = set.find(img.cpu, i.target, image_index);
+                if (t == image_index) {
+                    const size_t th = (i.target - img.base) / 2;
+                    if (i.target_mode != Mode::arm) return reject("branch to Thumb state");
+                    if (marks[image_index][th] == kMarkNone) stack.push_back(i.target);
+                    else if (!(is_entry(image_index, i.target) && marks[image_index][th] == kMarkArm)) return reject("branch into the middle of code");
+                } else if (t < 0 || !is_entry(t, i.target)) {
+                    bool overlay_region = false;
+                    set.find(img.cpu, i.target, image_index, &overlay_region);
+                    if (!overlay_region) return reject("branch to no known function");
+                }
+                break;
+            }
+            case Flow::call: {
+                bool overlay_region = false;
+                const int t = set.find(img.cpu, i.target, image_index, &overlay_region);
+                if (!overlay_region && (t < 0 || !is_entry(t, i.target))) {
+                    if (t == image_index && !(i.target & 3) && i.target_mode == Mode::arm) v.missing = i.target;
+                    return reject("call to something that is not a known function");
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        const bool falls = i.flow == Flow::normal || i.flow == Flow::call || i.flow == Flow::indirect_call || i.flow == Flow::swi || ((i.flow == Flow::branch || i.flow == Flow::indirect_branch || i.flow == Flow::ret || i.flow == Flow::exception_return) && i.conditional());
+        if (falls) stack.push_back(a + 4);
+    }
+    if (v.instructions == 0) return reject("empty");
+    // Compiler output is conditional only after something set the flags; data that decodes as code is conditional anywhere.
+    if (v.conditional && first_conditional <= first_flag_setter) return reject("a conditional instruction before any sets the flags");
+    if (v.conditional * 10 > v.instructions * 6) return reject("too many conditional instructions for compiler output");
+    v.ok = true;
+    return v;
+}
+
 std::string_view source_name(Source s) {
     switch (s) {
         case Source::entry: return "entry";
@@ -538,6 +881,7 @@ std::string_view source_name(Source s) {
         case Source::jump_table: return "jump_table";
         case Source::irq_handler: return "irq_handler";
         case Source::pointer: return "pointer";
+        case Source::gap: return "gap";
     }
     return "?";
 }

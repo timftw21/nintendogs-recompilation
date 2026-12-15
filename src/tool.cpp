@@ -8,9 +8,13 @@
 #include <print>
 
 #include "common/cpu.h"
+#include "cpu/arena.h"
+#include "cpu/dispatch.h"
+#include "cpu/runtime.h"
 #include "common/crc.h"
 #include "common/file.h"
 #include "common/json.h"
+#include "common/selftest.h"
 #include "common/sha256.h"
 #include "install/decompress.h"
 #include "install/install.h"
@@ -19,6 +23,7 @@
 #include "recompiler/census.h"
 #include "recompiler/disasm.h"
 #include "recompiler/images.h"
+#include "recompiler/recompile.h"
 #include "system/hardware_names.h"
 
 using namespace ndogs;
@@ -35,6 +40,9 @@ commands:
              into knowledge (needs extract)
   inspect    <arm9|arm7> <address-hex> [--mode arm|thumb] [--count n] [--overlay n]
              the image holding an address, its region or register, and LLVM's disassembly (needs extract)
+  recompile  [--stage analysis|generate|all] [--shard-window bytes]
+             translate every instruction the exploration reaches into C++ in data/local/generated, and write the
+             reports data/local/reports/recompile.json and knowledge/recompile_summary.json (needs extract)
 
 options:
   --rom <file>        use this ROM instead of searching "Nintendogs - Best Friends/"
@@ -155,6 +163,52 @@ int command_selftest(JsonWriter& result) {
     check("instruction form", instruction_form("ldr r0, [pc, #0x10]", 14) == "ldr r, [pc, #]" && instruction_form("bne #-0x8", 1) == "b<c> #" &&
                                   instruction_form("push {r4, r5, lr}", 14) == "push {list,lr}");
 
+    cpu_selftests(check);
+    recompiler_selftests(check);
+#ifdef NDOGS_HAVE_GUEST
+    {
+        // The generated tables: every table sorted by address with no duplicates, and every entry a function.
+        tables_install(&guest_tables());
+        const GuestTables& t = guest_tables();
+        auto sorted = [](const DispatchTable& table) {
+            for (u32 i = 0; i < table.count; ++i) {
+                if (!table.entries[i].fn) return false;
+                if (i && table.entries[i - 1].address >= table.entries[i].address) return false;
+            }
+            return true;
+        };
+        bool all = sorted(t.arm9) && sorted(t.arm7);
+        u64 entries = static_cast<u64>(t.arm9.count) + t.arm7.count;
+        for (const DispatchTable& o : t.overlays) {
+            all = all && sorted(o);
+            entries += o.count;
+        }
+        check(std::format("generated dispatch tables are sorted and complete ({} functions)", entries), all && entries > 0);
+        // A generated routine runs natively: 0x02000900 fills r2 bytes at r1 with the word in r0 (MI_CpuFill32-like: ADD, CMP, STMLT, BLT, BX LR).
+        bool ran = false, correct = false;
+        try {
+            arena_reserve(Cpu::arm9);
+            arena_commit_defaults(Cpu::arm9);
+            if (const GuestFn fn = dispatch_lookup(t.arm9, 0x02000900)) {
+                Context c;
+                context_init(c, 9);
+                c.r[0] = 0xDEADBEEF;
+                c.r[1] = 0x02001000;
+                c.r[2] = 16;
+                c.r[14] = 0x02000004;
+                const u32 returned = fn(c);
+                u32 words[5];
+                std::memcpy(words, arena_ptr(Cpu::arm9, 0x02001000), sizeof words);
+                ran = true;
+                correct = returned == 0x02000004 && words[0] == 0xDEADBEEF && words[3] == 0xDEADBEEF && words[4] == 0 && c.r[1] == 0x02001010;
+            }
+            arena_release(Cpu::arm9);
+        } catch (const Failure&) {
+        }
+        check("generated code runs natively: the word-fill routine at 0x02000900 fills four words, advances r1 and returns to LR", ran && correct);
+        tables_install(nullptr);
+    }
+#endif
     result.end_array();
     result.field("ok", failures == 0).field("failures", failures);
     std::println(stderr, "selftest: {}", failures ? std::format("{} failed", failures) : std::string("all passed"));
@@ -165,6 +219,10 @@ struct InspectOptions {
     std::string cpu, address;
     std::string mode;
     int count = 8, overlay = -1;
+};
+
+struct RecompileArgs {
+    RecompileOptions options;
 };
 
 int command_inspect(const InstallPaths& paths, const InspectOptions& o, JsonWriter& result) {
@@ -231,6 +289,7 @@ int main(int argc, char** argv) {
     const std::string command = argv[1];
     InstallPaths paths{fs::path(std::string(kGameFolder)), {}, "data/local", "knowledge"};
     InspectOptions inspect;
+    RecompileArgs recompile;
     std::vector<std::string> positional;
     for (int i = 2; i < argc; ++i) {
         const std::string_view arg = argv[i];
@@ -248,6 +307,8 @@ int main(int argc, char** argv) {
         else if (arg == "--mode") inspect.mode = value;
         else if (arg == "--count") inspect.count = std::max(1, std::atoi(value.c_str()));
         else if (arg == "--overlay") inspect.overlay = std::atoi(value.c_str());
+        else if (arg == "--stage") recompile.options.stage = value;
+        else if (arg == "--shard-window") recompile.options.shard_window = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
         else {
             std::print(stderr, "unknown option {}\n{}", arg, kUsage);
             return 2;
@@ -274,6 +335,7 @@ int main(int argc, char** argv) {
         else if (command == "extract") code = command_extract(paths, result);
         else if (command == "census") code = command_census(paths, result);
         else if (command == "inspect") code = command_inspect(paths, inspect, result);
+        else if (command == "recompile") code = command_recompile(paths, recompile.options, result);
         else {
             std::print(stderr, "unknown command {}\n{}", command, kUsage);
             return 2;

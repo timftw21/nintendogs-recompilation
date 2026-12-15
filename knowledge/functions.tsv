@@ -1,6 +1,8 @@
 cpu	image	address	mode	found_by	from
 arm9	static	0x020000cc	thumb	call	static:0200104c
 arm9	static	0x02000136	thumb	call	static:02000e08
+arm9	static	0x02000598	arm	gap	
+arm9	static	0x0200065c	arm	gap	
 arm9	static	0x02000800	arm	entry	
 arm9	static	0x02000900	arm	call	static:02000858
 arm9	static	0x02000914	arm	call	static:02000884
@@ -12,6 +14,7 @@ arm9	static	0x02000b24	arm	register_target	static:020008d8
 arm9	static	0x02000b48	arm	call	static:02001030
 arm9	static	0x02000bac	arm	call	static:02000fbc
 arm9	static	0x02000bd4	arm	call	static:02000f50
+arm9	static	0x02000c44	arm	gap	
 arm9	static	0x02000c54	arm	call	static:02000fac
 arm9	static	0x02000c88	arm	call	static:02000f68
 arm9	static	0x02000cd0	arm	call	static:020024e4
@@ -34,6 +37,7 @@ arm9	static	0x02001830	arm	call	static:020070cc
 arm9	static	0x020018dc	arm	call	static:020070c4
 arm9	static	0x0200196c	arm	pointer	static:02001968
 arm9	static	0x02001c2c	arm	call	static:02001f28
+arm9	static	0x02001c44	arm	gap	
 arm9	static	0x02001c54	arm	call	static:02001f98
 arm9	static	0x02001c88	arm	call	static:0200214c
 arm9	static	0x02001db4	arm	pointer	static:020021f4
@@ -74,6 +78,7 @@ arm9	static	0x02002b14	arm	call	static:020025b4
 arm9	static	0x02002bcc	arm	pointer	static:02002d68
 arm9	static	0x02002cb8	arm	call	static:020031f8
 arm9	static	0x02002d7c	arm	call	static:02002be0
+arm9	static	0x02002dd0	arm	gap	
 arm9	static	0x02002dd8	arm	call	static:02002954
 arm9	static	0x02002df0	arm	call	static:02002984
 arm9	static	0x02002e40	arm	call	static:020067e8
@@ -91,6 +96,7 @@ arm9	static	0x02003110	arm	call	static:02003064
 arm9	static	0x0200313c	arm	call	static:02003040
 arm9	static	0x02003250	arm	pointer	static:02003238
 arm9	static	0x020033f8	arm	pointer	static:02003248
+arm9	static	0x0200347c	arm	gap	
 arm9	static	0x02003498	arm	call	static:020d7624
 arm9	static	0x020034ac	arm	call	static:020d70e0
 arm9	static	0x020034bc	arm	call	static:020d7b90
@@ -154,7 +160,10 @@ arm9	static	0x020059f8	arm	call	static:02003d60
 arm9	static	0x02005a68	arm	pointer	static:020059ec
 arm9	static	0x02005c84	arm	pointer	static:02003c44
 arm9	static	0x02005d68	arm	call	static:02005938
+arm9	static	0x02005dc0	arm	gap	
+arm9	static	0x02005de4	arm	gap	
 arm9	static	0x02005e08	arm	call	static:020eca38
+arm9	static	0x02005e64	arm	gap	
 arm9	static	0x02005e68	arm	call	overlay_07:0215d120
 arm9	static	0x02005f74	arm	call	static:02006958
 arm9	static	0x02005fc0	arm	call	static:02004370
@@ -178,6 +187,8 @@ arm9	static	0x020066c0	arm	call	overlay_09:0215ad10
 arm9	static	0x020066f0	arm	call	static:020eca18
 arm9	static	0x02006724	arm	pointer	static:020d73a4
 arm9	static	0x020067c8	arm	pointer	static:020d73a0
+arm9	static	0x0200688c	arm	pointer	static:020d7398
+arm9	static	0x02006890	arm	pointer	static:020dae40
 arm9	static	0x02006894	arm	call	static:020ecad4
 arm9	static	0x020068a8	arm	call	static:020d68ec
 arm9	static	0x020068ac	arm	call	static:020d68c0
@@ -191,7 +202,15 @@ arm9	static	0x02006bd0	arm	call	static:020e3118
 arm9	static	0x02006c04	arm	call	overlay_21:0215a3b8
 arm9	static	0x02006c64	arm	call	static:02115c34
 arm9	static	0x02006cb4	arm	call	static:020d7fd4
+arm9	static	0x02006d24	arm	gap	
+arm9	static	0x02006db4	arm	gap	
 arm9	static	0x02006dfc	arm	pointer	static:02134fb4
+arm9	static	0x02006e3c	arm	gap	
+arm9	static	0x02006e70	arm	gap	
+arm9	static	0x02006ed8	arm	gap	
+arm9	static	0x02006f44	arm	gap	
+arm9	static	0x02006f88	arm	gap	
+arm9	static	0x02006fc0	arm	gap	
 arm9	static	0x02006fd8	arm	call	static:0200659c
 arm9	static	0x02007040	arm	call	static:020d5c98
 arm9	static	0x020070b0	arm	call	static:020d5b20
@@ -213,6 +232,7 @@ arm9	static	0x020078e4	arm	pointer	static:02007748
 arm9	static	0x02007a74	arm	pointer	static:020078c0
 arm9	static	0x02007c00	arm	call	static:02005948
 arm9	static	0x02007c18	arm	register_target	static:02007c0c
+arm9	static	0x02007c78	arm	pointer	static:020078c4
 arm9	static	0x02007d14	arm	pointer	static:02007768
 arm9	static	0x02007d78	arm	pointer	static:020078c8
 arm9	static	0x02007de4	arm	pointer	static:0213846c
@@ -221,13 +241,40 @@ arm9	static	0x02007efc	arm	pointer	static:02138464
 arm9	static	0x02007f88	arm	pointer	static:02138478
 arm9	static	0x02008028	arm	pointer	static:02138474
 arm9	static	0x020080c8	arm	pointer	static:02138470
+arm9	static	0x02008168	arm	pointer	static:02138484
+arm9	static	0x02008180	arm	pointer	static:02138480
+arm9	static	0x02008198	arm	pointer	static:0213847c
+arm9	static	0x020081b0	arm	pointer	static:02138490
+arm9	static	0x020081c8	arm	pointer	static:0213848c
+arm9	static	0x020081e0	arm	pointer	static:02138488
+arm9	static	0x020081f8	arm	pointer	static:0213849c
+arm9	static	0x02008210	arm	pointer	static:02138498
+arm9	static	0x02008228	arm	pointer	static:02138494
 arm9	static	0x02008240	arm	pointer	static:0200817c
+arm9	static	0x02008438	arm	pointer	static:021384a8
+arm9	static	0x02008450	arm	pointer	static:021384a4
+arm9	static	0x02008468	arm	pointer	static:021384a0
+arm9	static	0x02008480	arm	pointer	static:021384b4
+arm9	static	0x02008498	arm	pointer	static:021384b0
+arm9	static	0x020084b0	arm	pointer	static:021384ac
+arm9	static	0x020084c8	arm	pointer	static:021384c0
+arm9	static	0x020084e0	arm	pointer	static:021384bc
+arm9	static	0x020084f8	arm	pointer	static:021384b8
 arm9	static	0x02008510	arm	pointer	static:0200844c
 arm9	static	0x020086cc	arm	pointer	static:021384cc
 arm9	static	0x020087e8	arm	pointer	static:021384c8
 arm9	static	0x02008904	arm	pointer	static:021384c4
+arm9	static	0x02008a20	arm	pointer	static:021384d8
+arm9	static	0x02008a34	arm	pointer	static:021384d4
+arm9	static	0x02008a48	arm	pointer	static:021384d0
 arm9	static	0x02008a5c	arm	pointer	static:02008a30
+arm9	static	0x02008aac	arm	gap	
+arm9	static	0x02008ac0	arm	gap	
+arm9	static	0x02008ad4	arm	gap	
 arm9	static	0x02008ae8	arm	pointer	static:02008abc
+arm9	static	0x02008b38	arm	gap	
+arm9	static	0x02008b4c	arm	gap	
+arm9	static	0x02008b60	arm	gap	
 arm9	static	0x02008b74	arm	pointer	static:02008b48
 arm9	static	0x02008bc4	arm	pointer	static:02138520
 arm9	static	0x02008c54	arm	pointer	static:0213851c
@@ -290,6 +337,10 @@ arm9	static	0x0200d7d0	arm	pointer	static:0213826c
 arm9	static	0x0200d930	arm	pointer	static:02138268
 arm9	static	0x0200d9c0	arm	pointer	static:02138264
 arm9	static	0x0200da50	arm	call	static:0200d60c
+arm9	static	0x0200db0c	arm	pointer	static:02138260
+arm9	static	0x0200db18	arm	pointer	static:0213825c
+arm9	static	0x0200db24	arm	pointer	static:02138258
+arm9	static	0x0200db30	arm	pointer	static:02138254
 arm9	static	0x0200db3c	arm	pointer	static:0200db14
 arm9	static	0x0200ddd8	arm	pointer	static:02138250
 arm9	static	0x0200dec0	arm	pointer	static:021380ec
@@ -322,6 +373,8 @@ arm9	static	0x0200f5a8	arm	pointer	static:02137a0c
 arm9	static	0x0200f6b8	arm	pointer	static:02137a08
 arm9	static	0x0200f7cc	arm	pointer	static:02137a04
 arm9	static	0x0200f8d0	arm	call	overlay_03:0217c0a0
+arm9	static	0x0200f968	arm	pointer	static:02137a00
+arm9	static	0x0200f978	arm	pointer	static:021379fc
 arm9	static	0x0200f988	arm	pointer	static:021379f8
 arm9	static	0x0200faec	arm	pointer	static:0200f974
 arm9	static	0x0200fd80	arm	pointer	static:0213730c
@@ -507,6 +560,7 @@ arm9	static	0x0201d0ec	arm	pointer	static:021371e0
 arm9	static	0x0201d128	arm	pointer	static:021371dc
 arm9	static	0x0201d164	arm	pointer	static:021371d8
 arm9	static	0x0201d1a0	arm	pointer	static:021371d4
+arm9	static	0x0201d1dc	arm	pointer	static:02139a44
 arm9	static	0x0201d1e0	arm	call	static:020173ec
 arm9	static	0x0201d370	arm	pointer	static:02136ee0
 arm9	static	0x0201d3f0	arm	pointer	static:02136edc
@@ -779,6 +833,7 @@ arm9	static	0x0202405c	arm	pointer	static:02024100
 arm9	static	0x020240d0	arm	call	static:020a41f8
 arm9	static	0x02024104	arm	call	static:020142b8
 arm9	static	0x02024130	arm	call	static:02107894
+arm9	static	0x02024144	arm	gap	
 arm9	static	0x02024148	arm	pointer	static:02042114
 arm9	static	0x02024d30	arm	call	overlay_03:02183784
 arm9	static	0x02024e30	arm	call	static:0200e228
@@ -983,6 +1038,8 @@ arm9	static	0x0202afa0	arm	call	overlay_04:02162eb8
 arm9	static	0x0202afd4	arm	call	static:0202aa84
 arm9	static	0x0202b090	arm	pointer	static:0213a1d8
 arm9	static	0x0202b904	arm	pointer	static:0213a1d4
+arm9	static	0x0202b9ec	arm	pointer	static:0213a1d0
+arm9	static	0x0202ba40	arm	pointer	static:0213a1cc
 arm9	static	0x0202ba94	arm	pointer	static:0213a1c8
 arm9	static	0x0202bbd4	arm	pointer	static:0213a224
 arm9	static	0x0202bbf0	arm	pointer	static:0213a220
@@ -1009,7 +1066,7 @@ arm9	static	0x0202c2b8	arm	call	overlay_03:02187604
 arm9	static	0x0202c55c	arm	call	overlay_03:02188d9c
 arm9	static	0x0202c9f0	arm	call	static:02014c68
 arm9	static	0x0202cde8	arm	call	overlay_03:0217c8e4
-arm9	static	0x0202d3cc	arm	call	overlay_03:0217c894
+arm9	static	0x0202d3cc	arm	call	static:0202c600
 arm9	static	0x0202d6c0	arm	call	overlay_03:0218ce48
 arm9	static	0x0202d6e0	arm	call	overlay_03:0215a224
 arm9	static	0x0202d804	arm	call	overlay_03:02189b20
@@ -1169,6 +1226,7 @@ arm9	static	0x0203b0ac	arm	call	overlay_04:0216a31c
 arm9	static	0x0203b0dc	arm	call	itcm:01ffd244
 arm9	static	0x0203b384	arm	pointer	static:02139ed4
 arm9	static	0x0203b3c4	arm	pointer	static:02139ed0
+arm9	static	0x0203b40c	arm	pointer	static:02139ec8
 arm9	static	0x0203b458	arm	call	static:020450f4
 arm9	static	0x0203b474	arm	call	itcm:01ffb634
 arm9	static	0x0203b8e8	arm	call	static:020e6dac
@@ -1214,6 +1272,7 @@ arm9	static	0x0204262c	arm	call	static:020e97dc
 arm9	static	0x020426b8	arm	call	static:0200d1d0
 arm9	static	0x020426ec	arm	call	static:020df1a0
 arm9	static	0x020427d4	arm	call	overlay_04:02166020
+arm9	static	0x02042834	arm	call	static:020dd394
 arm9	static	0x02042864	arm	call	static:0200d3e8
 arm9	static	0x020428cc	arm	call	static:0200fcdc
 arm9	static	0x020429a4	arm	call	static:020e961c
@@ -1284,6 +1343,8 @@ arm9	static	0x02045c84	arm	pointer	static:02137c6c
 arm9	static	0x02045cd0	arm	pointer	static:02137c68
 arm9	static	0x02045d1c	arm	pointer	static:02137c64
 arm9	static	0x02045da4	arm	call	static:02045b0c
+arm9	static	0x02045f94	arm	pointer	static:02137c60
+arm9	static	0x02045fa4	arm	pointer	static:02137c5c
 arm9	static	0x02045fb4	arm	pointer	static:02045fa0
 arm9	static	0x02046150	arm	pointer	static:02137c58
 arm9	static	0x020461a0	arm	pointer	static:02137c54
@@ -1298,6 +1359,16 @@ arm9	static	0x02046618	arm	pointer	static:02137c38
 arm9	static	0x02046664	arm	pointer	static:02137c34
 arm9	static	0x020466b0	arm	call	static:02045f4c
 arm9	static	0x020467fc	arm	pointer	static:02137c30
+arm9	static	0x02046908	arm	pointer	static:02137c2c
+arm9	static	0x02046924	arm	pointer	static:02137c28
+arm9	static	0x0204693c	arm	pointer	static:02137c24
+arm9	static	0x02046954	arm	pointer	static:02137c20
+arm9	static	0x0204696c	arm	pointer	static:02137c1c
+arm9	static	0x02046988	arm	pointer	static:02137c18
+arm9	static	0x020469a0	arm	pointer	static:02137c14
+arm9	static	0x020469bc	arm	pointer	static:02137c10
+arm9	static	0x020469d4	arm	pointer	static:02137c0c
+arm9	static	0x020469ec	arm	pointer	static:02137c08
 arm9	static	0x02046a04	arm	pointer	static:0204691c
 arm9	static	0x02046bfc	arm	pointer	static:02137c04
 arm9	static	0x02046c6c	arm	pointer	static:02137c00
@@ -1312,20 +1383,29 @@ arm9	static	0x02047024	arm	pointer	static:02137be0
 arm9	static	0x0204709c	arm	pointer	static:02137bdc
 arm9	static	0x020471e4	arm	pointer	static:02137bd8
 arm9	static	0x0204722c	arm	call	static:02046c78
+arm9	static	0x0204754c	arm	pointer	static:02137bd4
+arm9	static	0x0204755c	arm	pointer	static:02137bd0
 arm9	static	0x0204756c	arm	pointer	static:02137bcc
 arm9	static	0x02047610	arm	pointer	static:02137bc8
 arm9	static	0x02047674	arm	pointer	static:02137bc4
+arm9	static	0x020476d8	arm	pointer	static:02137bc0
+arm9	static	0x020476e8	arm	pointer	static:02137bbc
 arm9	static	0x020476f8	arm	pointer	static:02137bb8
 arm9	static	0x020477a4	arm	pointer	static:02137bb4
 arm9	static	0x02047808	arm	pointer	static:02137bb0
+arm9	static	0x0204786c	arm	pointer	static:02137bac
+arm9	static	0x0204787c	arm	pointer	static:02137ba8
+arm9	static	0x0204788c	arm	pointer	static:02137ba4
 arm9	static	0x0204789c	arm	pointer	static:02137ba0
 arm9	static	0x0204795c	arm	pointer	static:02137b9c
 arm9	static	0x020479c0	arm	pointer	static:02137b98
 arm9	static	0x02047a24	arm	pointer	static:02137b94
 arm9	static	0x02047a88	arm	pointer	static:02137b90
 arm9	static	0x02047aec	arm	pointer	static:02137b8c
+arm9	static	0x02047b50	arm	pointer	static:02137b88
 arm9	static	0x02047b60	arm	pointer	static:02137b84
 arm9	static	0x02047c0c	arm	pointer	static:02137b80
+arm9	static	0x02047cb0	arm	pointer	static:02137b7c
 arm9	static	0x02047cc0	arm	pointer	static:02137b78
 arm9	static	0x02047d80	arm	pointer	static:02137b74
 arm9	static	0x02047de4	arm	pointer	static:02137b70
@@ -1334,6 +1414,8 @@ arm9	static	0x02047eac	arm	pointer	static:02137b68
 arm9	static	0x02047f10	arm	pointer	static:02137b64
 arm9	static	0x02047f78	arm	pointer	static:02137b60
 arm9	static	0x02047fdc	arm	pointer	static:02137b5c
+arm9	static	0x02048040	arm	pointer	static:02137b58
+arm9	static	0x02048050	arm	pointer	static:02137b54
 arm9	static	0x02048060	arm	pointer	static:02137b50
 arm9	static	0x020480cc	arm	pointer	static:02137b4c
 arm9	static	0x020480f0	arm	pointer	static:02137b48
@@ -1344,6 +1426,7 @@ arm9	static	0x020481c4	arm	pointer	static:02137b38
 arm9	static	0x02048228	arm	pointer	static:02137b34
 arm9	static	0x0204828c	arm	pointer	static:02137b30
 arm9	static	0x020482ec	arm	pointer	static:02137b2c
+arm9	static	0x02048350	arm	pointer	static:02137b28
 arm9	static	0x02048360	arm	call	static:0204765c
 arm9	static	0x020485c4	arm	pointer	static:02047558
 arm9	static	0x020487f8	arm	pointer	static:02137b24
@@ -1390,10 +1473,20 @@ arm9	static	0x0204bec0	arm	pointer	static:02137a8c
 arm9	static	0x0204c060	arm	pointer	static:02137a88
 arm9	static	0x0204c084	arm	pointer	static:02137a84
 arm9	static	0x0204c0a8	arm	call	static:0204c078
+arm9	static	0x0204c234	arm	pointer	static:02137a80
+arm9	static	0x0204c240	arm	pointer	static:02137a7c
+arm9	static	0x0204c24c	arm	pointer	static:02137a78
+arm9	static	0x0204c258	arm	pointer	static:02137a74
 arm9	static	0x0204c264	arm	pointer	static:0204c23c
 arm9	static	0x0204c3dc	arm	pointer	static:02137a70
+arm9	static	0x0204c40c	arm	pointer	static:02137a6c
+arm9	static	0x0204c420	arm	pointer	static:02137a68
+arm9	static	0x0204c434	arm	pointer	static:02137a64
 arm9	static	0x0204c448	arm	pointer	static:0204c41c
 arm9	static	0x0204c8a8	arm	pointer	static:02137a60
+arm9	static	0x0204c8d4	arm	pointer	static:02137a5c
+arm9	static	0x0204c8e4	arm	pointer	static:02137a58
+arm9	static	0x0204c8f4	arm	pointer	static:02137a54
 arm9	static	0x0204c904	arm	pointer	static:0204c8e0
 arm9	static	0x0204cc30	arm	call	static:0204c3e4
 arm9	static	0x0204cd9c	arm	call	static:02049fdc
@@ -1615,23 +1708,78 @@ arm9	static	0x0205a750	arm	pointer	static:02136694
 arm9	static	0x0205a790	arm	call	static:02062544
 arm9	static	0x0205ad2c	arm	call	static:02062aec
 arm9	static	0x0205ae98	arm	call	static:020624dc
+arm9	static	0x0205b588	arm	gap	
 arm9	static	0x0205b5a0	arm	call	static:02062a74
 arm9	static	0x0205bb08	arm	call	static:0211ea8c
+arm9	static	0x0205bf98	arm	gap	
+arm9	static	0x0205bfd8	arm	gap	
+arm9	static	0x0205c004	arm	gap	
+arm9	static	0x0205c03c	arm	gap	
+arm9	static	0x0205c070	arm	gap	
+arm9	static	0x0205c098	arm	gap	
+arm9	static	0x0205c0d4	arm	gap	
+arm9	static	0x0205c10c	arm	gap	
 arm9	static	0x0205c134	arm	call	static:0211eaa0
+arm9	static	0x0205c184	arm	gap	
+arm9	static	0x0205c1bc	arm	gap	
+arm9	static	0x0205c1fc	arm	gap	
+arm9	static	0x0205c21c	arm	gap	
+arm9	static	0x0205c26c	arm	gap	
+arm9	static	0x0205c298	arm	gap	
+arm9	static	0x0205c2c8	arm	gap	
+arm9	static	0x0205c2f8	arm	gap	
+arm9	static	0x0205c310	arm	gap	
+arm9	static	0x0205c320	arm	gap	
+arm9	static	0x0205c358	arm	gap	
+arm9	static	0x0205c35c	arm	gap	
+arm9	static	0x0205c3b4	arm	gap	
+arm9	static	0x0205c3e8	arm	gap	
+arm9	static	0x0205c3ec	arm	gap	
+arm9	static	0x0205c444	arm	gap	
+arm9	static	0x0205c45c	arm	gap	
+arm9	static	0x0205c4cc	arm	gap	
 arm9	static	0x0205c4d0	arm	call	static:020603e4
+arm9	static	0x0205c56c	arm	gap	
+arm9	static	0x0205c5b8	arm	gap	
+arm9	static	0x0205c5bc	arm	call	static:0205f898
+arm9	static	0x0205c658	arm	gap	
+arm9	static	0x0205c6c8	arm	gap	
+arm9	static	0x0205c6e0	arm	gap	
+arm9	static	0x0205c730	arm	gap	
+arm9	static	0x0205c748	arm	gap	
+arm9	static	0x0205c7b8	arm	gap	
+arm9	static	0x0205c7d0	arm	gap	
+arm9	static	0x0205c840	arm	gap	
+arm9	static	0x0205c858	arm	gap	
+arm9	static	0x0205c8a8	arm	gap	
+arm9	static	0x0205c8c0	arm	gap	
+arm9	static	0x0205c8f8	arm	gap	
+arm9	static	0x0205c910	arm	gap	
+arm9	static	0x0205c948	arm	gap	
+arm9	static	0x0205c9a0	arm	gap	
+arm9	static	0x0205c9d8	arm	gap	
+arm9	static	0x0205ca14	arm	gap	
+arm9	static	0x0205ca98	arm	gap	
+arm9	static	0x0205cad4	arm	gap	
 arm9	static	0x0205cae0	arm	call	static:0211ea80
 arm9	static	0x0205d1d0	arm	call	static:0211eadc
+arm9	static	0x0205d2cc	arm	gap	
 arm9	static	0x0205d348	arm	call	static:0211ea78
+arm9	static	0x0205d3c4	arm	gap	
+arm9	static	0x0205d3e4	arm	gap	
 arm9	static	0x0205d414	arm	call	static:0211eab4
+arm9	static	0x0205d8f4	arm	gap	
 arm9	static	0x0205d900	arm	call	static:0211ead8
+arm9	static	0x0205dc44	arm	gap	
 arm9	static	0x0205dd48	arm	call	static:021076b8
-arm9	static	0x0205dd54	arm	call	static:020633a0
+arm9	static	0x0205dd54	arm	call	static:02060b78
 arm9	static	0x0205dda0	arm	call	static:0206addc
 arm9	static	0x0205df50	arm	call	static:02121af4
 arm9	static	0x0205e15c	arm	call	static:0207cfbc
 arm9	static	0x0205e164	arm	call	static:0205dd78
 arm9	static	0x0205e340	arm	call	static:020008c4
 arm9	static	0x0205e374	arm	call	static:0205e734
+arm9	static	0x0205e39c	arm	gap	
 arm9	static	0x0205e3e8	arm	call	static:0205e55c
 arm9	static	0x0205e51c	arm	call	static:02061ed0
 arm9	static	0x0205e570	arm	call	static:0205cabc
@@ -1646,13 +1794,20 @@ arm9	static	0x0205e884	arm	call	static:0205ea10
 arm9	static	0x0205e920	arm	call	static:0205e90c
 arm9	static	0x0205e954	arm	call	static:0205e8c0
 arm9	static	0x0205e958	arm	call	static:0205e4ec
+arm9	static	0x0205ea7c	arm	call	static:0205f3b8
+arm9	static	0x0205eb38	arm	call	static:0205eaf8
+arm9	static	0x0205eb60	arm	gap	
+arm9	static	0x0205eb98	arm	gap	
 arm9	static	0x0205ebd4	arm	call	overlay_07:0215c818
+arm9	static	0x0205ec24	arm	call	static:0205f430
 arm9	static	0x0205ec54	arm	call	static:0205ee14
 arm9	static	0x0205ecb4	arm	call	overlay_25:0215a46c
 arm9	static	0x0205ece8	arm	call	static:02119198
 arm9	static	0x0205ed18	arm	call	static:0205ed04
 arm9	static	0x0205ede4	arm	pointer	static:0205ede0
 arm9	static	0x0205ee34	arm	call	static:0205ed40
+arm9	static	0x0205f76c	arm	call	static:0205f2f8
+arm9	static	0x02060124	arm	call	static:0205fad4
 arm9	static	0x0206033c	arm	call	static:0205f36c
 arm9	static	0x020609e8	arm	call	static:0205f258
 arm9	static	0x02060e2c	arm	call	static:0205f284
@@ -1661,6 +1816,7 @@ arm9	static	0x02061d7c	arm	call	overlay_05:02161570
 arm9	static	0x02061db0	arm	call	static:0205e7c8
 arm9	static	0x02061f00	arm	call	static:0205eed0
 arm9	static	0x02061f3c	arm	call	static:020c8414
+arm9	static	0x02062088	arm	call	static:0205eb18
 arm9	static	0x02062130	arm	call	static:020603fc
 arm9	static	0x02062294	arm	call	static:0205eee4
 arm9	static	0x020622b0	arm	call	static:0210c588
@@ -1676,11 +1832,13 @@ arm9	static	0x0206306c	arm	call	static:02062b10
 arm9	static	0x020632e8	arm	call	static:02062b00
 arm9	static	0x02063494	arm	call	static:020626fc
 arm9	static	0x02063520	arm	call	static:02063510
+arm9	static	0x020635ec	arm	gap	
 arm9	static	0x020635f8	arm	call	static:020634cc
 arm9	static	0x02063674	arm	call	static:02062ab0
 arm9	static	0x0206373c	arm	call	static:02063798
 arm9	static	0x02063750	arm	call	static:020637d4
 arm9	static	0x02063764	arm	register_target	static:020638ec
+arm9	static	0x02063774	arm	pointer	static:0213c770
 arm9	static	0x0206377c	arm	pointer	static:0213c76c
 arm9	static	0x020637b4	arm	pointer	static:0213c768
 arm9	static	0x02063840	arm	call	static:0205e534
@@ -1713,6 +1871,7 @@ arm9	static	0x02064698	arm	call	overlay_07:0215b008
 arm9	static	0x020647a0	arm	call	static:020bff98
 arm9	static	0x02064870	arm	pointer	static:020c004c
 arm9	static	0x020648b8	arm	call	static:020c0120
+arm9	static	0x020649bc	arm	gap	
 arm9	static	0x020649cc	arm	pointer	static:020649c8
 arm9	static	0x02064a28	arm	call	static:02064b2c
 arm9	static	0x02064a78	arm	call	static:020bfc70
@@ -2015,11 +2174,13 @@ arm9	static	0x0206cfe0	arm	call	static:02066190
 arm9	static	0x0206d06c	arm	call	static:020802a4
 arm9	static	0x0206d090	arm	call	static:020665fc
 arm9	static	0x0206d09c	arm	pointer	static:0206d40c
+arm9	static	0x0206d1a8	arm	gap	
 arm9	static	0x0206d1c0	arm	call	static:02000b60
 arm9	static	0x0206d274	arm	call	static:0206db7c
 arm9	static	0x0206d29c	arm	call	static:02066608
 arm9	static	0x0206d308	arm	register_target	static:0206d094
 arm9	static	0x0206d414	arm	call	static:0206da74
+arm9	static	0x0206d42c	arm	gap	
 arm9	static	0x0206d43c	arm	call	static:0206d7a4
 arm9	static	0x0206d4c0	arm	pointer	static:0206dba8
 arm9	static	0x0206da50	arm	call	static:020071c8
@@ -2092,6 +2253,7 @@ arm9	static	0x02070154	arm	call	static:0206eba0
 arm9	static	0x02070164	arm	call	static:0206f8f4
 arm9	static	0x02070178	arm	call	static:0206dc48
 arm9	static	0x020701a0	arm	call	static:0206dc4c
+arm9	static	0x020701b0	arm	gap	
 arm9	static	0x020701bc	arm	pointer	static:020702bc
 arm9	static	0x020701f8	arm	call	static:020893e8
 arm9	static	0x0207022c	arm	call	static:02089a78
@@ -2160,6 +2322,9 @@ arm9	static	0x020718b8	arm	call	static:02070214
 arm9	static	0x02071968	arm	call	static:0207028c
 arm9	static	0x02071988	arm	call	static:02089674
 arm9	static	0x020719e8	arm	call	static:020897cc
+arm9	static	0x02071aa4	arm	gap	
+arm9	static	0x02071ab0	arm	gap	
+arm9	static	0x02071abc	arm	gap	
 arm9	static	0x02071ac8	arm	call	static:02072b04
 arm9	static	0x02071ae4	arm	call	static:02072ed4
 arm9	static	0x02071b0c	arm	call	static:02072b9c
@@ -2295,6 +2460,7 @@ arm9	static	0x02077618	arm	call	itcm:01ffe138
 arm9	static	0x0207782c	arm	call	static:02074924
 arm9	static	0x02077928	arm	call	static:02075800
 arm9	static	0x020779f4	arm	call	static:020d5b60
+arm9	static	0x02077a04	arm	gap	
 arm9	static	0x02077a10	arm	call	static:02077a40
 arm9	static	0x02077a28	arm	call	overlay_09:0215a330
 arm9	static	0x02077aa8	arm	call	static:020c9338
@@ -2355,10 +2521,15 @@ arm9	static	0x0207a728	arm	call	static:0207a718
 arm9	static	0x0207a780	arm	call	static:0207a6ec
 arm9	static	0x0207a86c	arm	pointer	static:0213cb44
 arm9	static	0x0207a92c	arm	pointer	static:0213cb18
+arm9	static	0x0207a970	arm	gap	
+arm9	static	0x0207a9bc	arm	pointer	static:0213cb94
 arm9	static	0x0207a9f8	arm	pointer	static:0213cb88
 arm9	static	0x0207aa7c	arm	pointer	static:0213cba0
+arm9	static	0x0207abc8	arm	pointer	static:0213cd4c
+arm9	static	0x0207abec	arm	pointer	static:0213cd48
 arm9	static	0x0207ac30	arm	pointer	static:0213cd44
 arm9	static	0x0207acf4	arm	pointer	static:0213cd40
+arm9	static	0x0207ade0	arm	pointer	static:0213cd3c
 arm9	static	0x0207ae28	arm	pointer	static:0213cd38
 arm9	static	0x0207aea8	arm	pointer	static:0213cd34
 arm9	static	0x0207af84	arm	pointer	static:0213cd30
@@ -2368,25 +2539,36 @@ arm9	static	0x0207b2cc	arm	pointer	static:0213cba4
 arm9	static	0x0207b494	arm	pointer	static:0213cb9c
 arm9	static	0x0207b6cc	arm	pointer	static:0213cb90
 arm9	static	0x0207b804	arm	pointer	static:0213cba8
+arm9	static	0x0207b950	arm	pointer	static:0213cd6c
+arm9	static	0x0207b974	arm	pointer	static:0213cd68
 arm9	static	0x0207b9c4	arm	pointer	static:0213cd64
 arm9	static	0x0207baa8	arm	pointer	static:0213cd60
+arm9	static	0x0207bbac	arm	pointer	static:0213cd5c
 arm9	static	0x0207bbf4	arm	pointer	static:0213cd58
 arm9	static	0x0207bc7c	arm	pointer	static:0213cd54
 arm9	static	0x0207bd74	arm	pointer	static:0213cd50
 arm9	static	0x0207be8c	arm	pointer	static:0213cbac
+arm9	static	0x0207c01c	arm	pointer	static:0213cd8c
+arm9	static	0x0207c040	arm	pointer	static:0213cd88
 arm9	static	0x0207c080	arm	pointer	static:0213cd84
 arm9	static	0x0207c130	arm	pointer	static:0213cd80
 arm9	static	0x0207c208	arm	pointer	static:0213cd7c
 arm9	static	0x0207c268	arm	pointer	static:0213cd78
 arm9	static	0x0207c2f0	arm	pointer	static:0213cd74
 arm9	static	0x0207c3dc	arm	pointer	static:0213cd70
+arm9	static	0x0207c53c	arm	pointer	static:0213cd94
+arm9	static	0x0207c544	arm	pointer	static:0213cd90
+arm9	static	0x0207c54c	arm	pointer	static:0213cd9c
+arm9	static	0x0207c554	arm	pointer	static:0213cd98
 arm9	static	0x0207c55c	arm	call	static:020c9380
+arm9	static	0x0207c5ac	arm	gap	
 arm9	static	0x0207c5b4	arm	pointer	static:0207c860
 arm9	static	0x0207c748	arm	call	static:0207c824
 arm9	static	0x0207c7c8	arm	call	static:020c9370
 arm9	static	0x0207c870	arm	call	static:0207c7f8
 arm9	static	0x0207c8c4	arm	call	static:0207ca54
 arm9	static	0x0207c8e0	arm	call	static:020c939c
+arm9	static	0x0207c8fc	arm	gap	
 arm9	static	0x0207c904	arm	pointer	static:0207ca88
 arm9	static	0x0207ca44	arm	call	static:020c938c
 arm9	static	0x0207ca98	arm	call	static:0211b888
@@ -2398,10 +2580,38 @@ arm9	static	0x0207cbf8	arm	call	static:0207cb24
 arm9	static	0x0207cc08	arm	call	static:0207caf0
 arm9	static	0x0207cc4c	arm	register_target	static:0207cb98
 arm9	static	0x0207cc68	arm	call	static:0207cb48
+arm9	static	0x0207ccac	arm	pointer	static:02129314
+arm9	static	0x0207ccb8	arm	pointer	static:02129310
 arm9	static	0x0207ccc4	arm	pointer	static:0212930c
 arm9	static	0x0207ccf4	arm	pointer	static:02129308
+arm9	static	0x0207cd24	arm	pointer	static:02129304
+arm9	static	0x0207cd30	arm	pointer	static:02129300
+arm9	static	0x0207cd3c	arm	pointer	static:021292fc
+arm9	static	0x0207cd48	arm	pointer	static:021292f8
+arm9	static	0x0207cd54	arm	pointer	static:021292f4
+arm9	static	0x0207cd60	arm	pointer	static:021292f0
+arm9	static	0x0207cd6c	arm	pointer	static:021292ec
+arm9	static	0x0207cd78	arm	pointer	static:021292e8
+arm9	static	0x0207cd84	arm	pointer	static:021292e4
+arm9	static	0x0207cd90	arm	pointer	static:021292e0
+arm9	static	0x0207cd9c	arm	pointer	static:021292dc
+arm9	static	0x0207cda8	arm	pointer	static:021292d8
+arm9	static	0x0207cdb4	arm	pointer	static:021292d4
+arm9	static	0x0207cdc0	arm	pointer	static:021292d0
 arm9	static	0x0207cdcc	arm	pointer	static:021292cc
 arm9	static	0x0207cdfc	arm	pointer	static:021292c8
+arm9	static	0x0207ce2c	arm	pointer	static:021292c4
+arm9	static	0x0207ce38	arm	pointer	static:021292c0
+arm9	static	0x0207ce44	arm	pointer	static:021292bc
+arm9	static	0x0207ce50	arm	pointer	static:021292b8
+arm9	static	0x0207ce5c	arm	pointer	static:021292b4
+arm9	static	0x0207ce68	arm	pointer	static:021292b0
+arm9	static	0x0207ce74	arm	pointer	static:021292ac
+arm9	static	0x0207ce80	arm	pointer	static:021292a8
+arm9	static	0x0207ce8c	arm	pointer	static:021292a4
+arm9	static	0x0207ce98	arm	pointer	static:021292a0
+arm9	static	0x0207cea4	arm	pointer	static:0212929c
+arm9	static	0x0207ceb0	arm	pointer	static:02129298
 arm9	static	0x0207cebc	arm	pointer	static:02129294
 arm9	static	0x0207ceec	arm	pointer	static:02129290
 arm9	static	0x0207cf1c	arm	pointer	static:0212928c
@@ -2464,6 +2674,10 @@ arm9	static	0x0207e2b0	arm	call	static:0207e178
 arm9	static	0x0207e2f4	arm	call	static:02003948
 arm9	static	0x0207e314	arm	call	static:02003938
 arm9	static	0x0207e334	arm	pointer	static:02077f30
+arm9	static	0x0207e354	arm	pointer	static:0212931c
+arm9	static	0x0207e358	arm	pointer	static:02129318
+arm9	static	0x0207e370	arm	pointer	static:02129324
+arm9	static	0x0207e380	arm	pointer	static:02129320
 arm9	static	0x0207e398	arm	call	static:02088a38
 arm9	static	0x0207e524	arm	call	static:0207eaac
 arm9	static	0x0207e670	arm	call	static:0207e584
@@ -2471,7 +2685,16 @@ arm9	static	0x0207e970	arm	call	static:0207e420
 arm9	static	0x0207ea5c	arm	call	static:0207e42c
 arm9	static	0x0207eb18	arm	call	static:0207e410
 arm9	static	0x0207eb80	arm	call	static:0200407c
+arm9	static	0x0207ec00	arm	gap	
+arm9	static	0x0207ec10	arm	gap	
+arm9	static	0x0207ec20	arm	gap	
+arm9	static	0x0207ec30	arm	gap	
+arm9	static	0x0207ec40	arm	gap	
+arm9	static	0x0207ec50	arm	gap	
+arm9	static	0x0207ec60	arm	gap	
+arm9	static	0x0207ec70	arm	gap	
 arm9	static	0x0207ec80	arm	pointer	static:0207ec0c
+arm9	static	0x0207ed1c	arm	gap	
 arm9	static	0x0207ed20	arm	call	static:0206d364
 arm9	static	0x0207ed54	arm	call	static:02080b8c
 arm9	static	0x0207ed9c	arm	call	static:020031c8
@@ -2485,8 +2708,12 @@ arm9	static	0x0207efd0	arm	call	static:02000bc0
 arm9	static	0x0207efdc	arm	call	static:02088478
 arm9	static	0x0207f034	arm	call	static:0207f2f8
 arm9	static	0x0207f044	arm	call	static:02000bf8
+arm9	static	0x0207f04c	arm	gap	
+arm9	static	0x0207f064	arm	gap	
 arm9	static	0x0207f07c	arm	call	static:0206515c
 arm9	static	0x0207f098	arm	call	static:02065188
+arm9	static	0x0207f0b4	arm	gap	
+arm9	static	0x0207f0cc	arm	gap	
 arm9	static	0x0207f0e4	arm	call	static:02000c1c
 arm9	static	0x0207f104	arm	call	static:0207fc60
 arm9	static	0x0207f124	arm	register_target	static:0207f0f4
@@ -2547,9 +2774,19 @@ arm9	static	0x02080520	arm	call	static:02003078
 arm9	static	0x02080534	arm	call	static:02080298
 arm9	static	0x020805c8	arm	call	static:0208028c
 arm9	static	0x020806e0	arm	call	static:02065ff0
+arm9	static	0x020806f4	arm	gap	
+arm9	static	0x02080704	arm	gap	
 arm9	static	0x02080714	arm	call	static:020805a0
 arm9	static	0x0208071c	arm	call	static:02065304
 arm9	static	0x02080724	arm	call	static:020652f8
+arm9	static	0x02080760	arm	gap	
+arm9	static	0x02080764	arm	gap	
+arm9	static	0x0208078c	arm	gap	
+arm9	static	0x020807a0	arm	gap	
+arm9	static	0x020807b4	arm	gap	
+arm9	static	0x020807b8	arm	gap	
+arm9	static	0x02080844	arm	gap	
+arm9	static	0x02080848	arm	gap	
 arm9	static	0x020808b0	arm	call	static:02003174
 arm9	static	0x020808cc	arm	call	static:020802a0
 arm9	static	0x0208095c	arm	call	static:02080b74
@@ -2600,6 +2837,7 @@ arm9	static	0x02081ce0	arm	call	static:02081c8c
 arm9	static	0x02081da4	arm	call	static:02081cac
 arm9	static	0x02081e6c	arm	call	static:020813f0
 arm9	static	0x02082690	arm	call	static:020812d8
+arm9	static	0x020827f8	arm	pointer	static:02081e68
 arm9	static	0x020827fc	arm	pointer	static:02081e64
 arm9	static	0x020828e8	arm	pointer	static:02081d98
 arm9	static	0x02082b78	arm	pointer	static:02081e58
@@ -2607,6 +2845,7 @@ arm9	static	0x02082e08	arm	pointer	static:02081da0
 arm9	static	0x02083238	arm	pointer	static:02081e60
 arm9	static	0x02083668	arm	pointer	static:02081d9c
 arm9	static	0x02083954	arm	pointer	static:02081e5c
+arm9	static	0x02083c40	arm	pointer	static:0213ce60
 arm9	static	0x02083c80	arm	pointer	static:0213ce64
 arm9	static	0x02083d2c	arm	pointer	static:0213ce5c
 arm9	static	0x02083de4	arm	pointer	static:0213ce58
@@ -2621,9 +2860,11 @@ arm9	static	0x02085390	arm	pointer	static:02082680
 arm9	static	0x0208546c	arm	pointer	static:0208267c
 arm9	static	0x02085618	arm	pointer	static:02082678
 arm9	static	0x020856a8	arm	pointer	static:02081970
+arm9	static	0x0208573c	arm	pointer	static:0208196c
 arm9	static	0x02085840	arm	pointer	static:02081968
 arm9	static	0x02085918	arm	pointer	static:02081964
 arm9	static	0x0208599c	arm	pointer	static:02081960
+arm9	static	0x02085a64	arm	pointer	static:0208195c
 arm9	static	0x02085a98	arm	call	static:0208145c
 arm9	static	0x02085b04	arm	call	static:02083efc
 arm9	static	0x02085b48	arm	call	static:02081468
@@ -2657,6 +2898,8 @@ arm9	static	0x02086528	arm	call	static:0210bf88
 arm9	static	0x02086548	arm	call	static:020d2be4
 arm9	static	0x0208666c	arm	call	static:020cae98
 arm9	static	0x020866b4	arm	call	static:020cae7c
+arm9	static	0x020866fc	arm	pointer	static:0212934c
+arm9	static	0x02086704	arm	pointer	static:02129348
 arm9	static	0x0208672c	arm	pointer	static:02129344
 arm9	static	0x020867a8	arm	pointer	static:02129340
 arm9	static	0x02086b68	arm	pointer	static:0212933c
@@ -2707,12 +2950,17 @@ arm9	static	0x020883c8	arm	call	static:0208728c
 arm9	static	0x020883f4	arm	call	static:020c75fc
 arm9	static	0x02088414	arm	call	static:0200321c
 arm9	static	0x02088468	arm	call	static:0208836c
+arm9	static	0x02088608	arm	gap	
+arm9	static	0x02088610	arm	gap	
 arm9	static	0x02088618	arm	pointer	static:020885f8
+arm9	static	0x020886a8	arm	gap	
 arm9	static	0x020886b0	arm	pointer	static:02088604
+arm9	static	0x020886fc	arm	gap	
 arm9	static	0x0208870c	arm	call	static:02002f2c
 arm9	static	0x02088760	arm	call	static:02002f04
 arm9	static	0x020887bc	arm	call	static:02088734
 arm9	static	0x020887d8	arm	call	static:020887c4
+arm9	static	0x020888d0	arm	gap	
 arm9	static	0x020888e0	arm	call	static:020887a8
 arm9	static	0x020889e0	arm	call	static:0208894c
 arm9	static	0x02088a84	arm	call	static:02088788
@@ -2910,8 +3158,10 @@ arm9	static	0x02093f10	arm	call	static:02094114
 arm9	static	0x020940a0	arm	call	static:02094838
 arm9	static	0x0209417c	arm	call	static:02094cd8
 arm9	static	0x0209419c	arm	call	static:02094d80
+arm9	static	0x020941f8	arm	gap	
 arm9	static	0x02094204	arm	call	static:02093f40
 arm9	static	0x0209464c	arm	call	static:02096fac
+arm9	static	0x020946c4	arm	gap	
 arm9	static	0x020946d0	arm	register_target	static:02094da8
 arm9	static	0x02094740	arm	call	static:02094e28
 arm9	static	0x02094814	arm	call	static:020965f0
@@ -3021,17 +3271,25 @@ arm9	static	0x0209ab74	arm	call	static:0209e280
 arm9	static	0x0209ac14	arm	call	static:0209cc80
 arm9	static	0x0209afe4	arm	call	static:0210db30
 arm9	static	0x0209b034	arm	call	static:0209bbfc
+arm9	static	0x0209b114	arm	pointer	static:0213d220
+arm9	static	0x0209b15c	arm	pointer	static:0213d21c
 arm9	static	0x0209b160	arm	pointer	static:0213d218
 arm9	static	0x0209b2cc	arm	pointer	static:0213d214
+arm9	static	0x0209b3e8	arm	pointer	static:0213d210
 arm9	static	0x0209b3ec	arm	pointer	static:0213d20c
 arm9	static	0x0209b43c	arm	pointer	static:0213d208
 arm9	static	0x0209b724	arm	pointer	static:0213d204
+arm9	static	0x0209b744	arm	pointer	static:0213d200
 arm9	static	0x0209b748	arm	pointer	static:0213d1fc
 arm9	static	0x0209b8b4	arm	pointer	static:0213db24
 arm9	static	0x0209b97c	arm	pointer	static:0213db20
 arm9	static	0x0209b9b8	arm	pointer	static:0213db1c
 arm9	static	0x0209b9fc	arm	pointer	static:0213db18
+arm9	static	0x0209ba6c	arm	pointer	static:0213db14
+arm9	static	0x0209ba70	arm	pointer	static:0213db10
 arm9	static	0x0209ba74	arm	pointer	static:0213db0c
+arm9	static	0x0209be34	arm	pointer	static:0213db08
+arm9	static	0x0209be4c	arm	pointer	static:0213db04
 arm9	static	0x0209be50	arm	pointer	static:0213db00
 arm9	static	0x0209c42c	arm	call	static:0209bad4
 arm9	static	0x0209cd9c	arm	call	static:0209bab8
@@ -3044,21 +3302,32 @@ arm9	static	0x0209d90c	arm	pointer	static:0213dddc
 arm9	static	0x0209da34	arm	pointer	static:0213ddd8
 arm9	static	0x0209da90	arm	pointer	static:0213ddd4
 arm9	static	0x0209db9c	arm	pointer	static:0213ddd0
+arm9	static	0x0209dc14	arm	pointer	static:0213ddcc
 arm9	static	0x0209dc18	arm	pointer	static:0213ddc8
 arm9	static	0x0209dc90	arm	pointer	static:0213ddc4
+arm9	static	0x0209e134	arm	pointer	static:0213ddc0
+arm9	static	0x0209e178	arm	pointer	static:0213ddbc
 arm9	static	0x0209e17c	arm	pointer	static:0213ddb8
 arm9	static	0x0209ea14	arm	pointer	static:0209e9fc
 arm9	static	0x0209edb0	arm	pointer	static:0213dec8
 arm9	static	0x0209ee40	arm	pointer	static:0213dec4
 arm9	static	0x0209ee7c	arm	pointer	static:0213dec0
 arm9	static	0x0209eec0	arm	pointer	static:0213debc
+arm9	static	0x0209ef30	arm	pointer	static:0213deb8
+arm9	static	0x0209ef34	arm	pointer	static:0213deb4
 arm9	static	0x0209ef38	arm	pointer	static:0213deb0
 arm9	static	0x0209f2e0	arm	pointer	static:0213deac
+arm9	static	0x0209f300	arm	pointer	static:0213dea8
 arm9	static	0x0209f304	arm	pointer	static:0213dea4
+arm9	static	0x0209f674	arm	pointer	static:0213e000
+arm9	static	0x0209f6a0	arm	pointer	static:0213dffc
 arm9	static	0x0209f6b4	arm	pointer	static:0213dff8
 arm9	static	0x0209f70c	arm	pointer	static:0213dff4
+arm9	static	0x0209f754	arm	pointer	static:0213dff0
+arm9	static	0x0209f758	arm	pointer	static:0213dfec
 arm9	static	0x0209f75c	arm	pointer	static:0213dfe8
 arm9	static	0x0209f998	arm	pointer	static:0213dfe4
+arm9	static	0x0209f9bc	arm	pointer	static:0213dfe0
 arm9	static	0x0209f9c0	arm	pointer	static:0213dfdc
 arm9	static	0x0209fc40	arm	call	static:020a4254
 arm9	static	0x0209fe30	arm	call	static:02119510
@@ -3073,31 +3342,52 @@ arm9	static	0x020a0e0c	arm	call	static:0209fed8
 arm9	static	0x020a139c	arm	call	static:020a0bfc
 arm9	static	0x020a147c	arm	call	static:020a0784
 arm9	static	0x020a1514	arm	call	static:020a0c2c
+arm9	static	0x020a166c	arm	pointer	static:0213e14c
+arm9	static	0x020a16b4	arm	pointer	static:0213e148
 arm9	static	0x020a16b8	arm	pointer	static:0213e144
 arm9	static	0x020a18e0	arm	pointer	static:0213e140
+arm9	static	0x020a19c8	arm	pointer	static:0213e13c
 arm9	static	0x020a19cc	arm	pointer	static:0213e138
 arm9	static	0x020a1a3c	arm	pointer	static:0213e134
 arm9	static	0x020a1e54	arm	pointer	static:0213e130
+arm9	static	0x020a1e84	arm	pointer	static:0213e12c
 arm9	static	0x020a1e88	arm	pointer	static:0213e128
+arm9	static	0x020a2184	arm	pointer	static:0213e2bc
+arm9	static	0x020a21b0	arm	pointer	static:0213e2b8
 arm9	static	0x020a21bc	arm	pointer	static:0213e2b4
 arm9	static	0x020a237c	arm	pointer	static:0213e2b0
+arm9	static	0x020a2420	arm	pointer	static:0213e2ac
+arm9	static	0x020a2424	arm	pointer	static:0213e2a8
 arm9	static	0x020a2428	arm	pointer	static:0213e2a4
 arm9	static	0x020a31f4	arm	pointer	static:0213e2a0
+arm9	static	0x020a3228	arm	pointer	static:0213e29c
 arm9	static	0x020a322c	arm	pointer	static:0213e298
 arm9	static	0x020a3908	arm	call	static:020a2c14
 arm9	static	0x020a3b78	arm	call	static:020a268c
 arm9	static	0x020a3c0c	arm	call	static:020a2678
+arm9	static	0x020a3c68	arm	gap	
+arm9	static	0x020a3cac	arm	gap	
 arm9	static	0x020a3d38	arm	pointer	static:0213e544
 arm9	static	0x020a3d6c	arm	pointer	static:0213e540
 arm9	static	0x020a3d8c	arm	pointer	static:0213e53c
+arm9	static	0x020a3db8	arm	pointer	static:0213e538
+arm9	static	0x020a3dc8	arm	pointer	static:0213e534
 arm9	static	0x020a3dcc	arm	pointer	static:0213e530
 arm9	static	0x020a3e2c	arm	pointer	static:0213e52c
 arm9	static	0x020a42c0	arm	pointer	static:0213e528
+arm9	static	0x020a42e0	arm	pointer	static:0213e524
 arm9	static	0x020a42e4	arm	pointer	static:0213e520
 arm9	static	0x020a4680	arm	pointer	static:020a4678
 arm9	static	0x020a4704	arm	pointer	static:020a42b0
+arm9	static	0x020a479c	arm	pointer	static:0213e660
+arm9	static	0x020a47b8	arm	pointer	static:0213e65c
+arm9	static	0x020a47bc	arm	pointer	static:0213e658
+arm9	static	0x020a47c8	arm	pointer	static:0213e654
+arm9	static	0x020a47cc	arm	pointer	static:0213e650
 arm9	static	0x020a47d0	arm	pointer	static:0213e64c
 arm9	static	0x020a4964	arm	pointer	static:0213e648
+arm9	static	0x020a4f9c	arm	pointer	static:0213e644
+arm9	static	0x020a4fb8	arm	pointer	static:0213e640
 arm9	static	0x020a4fbc	arm	pointer	static:0213e63c
 arm9	static	0x020a5334	arm	pointer	static:020a5330
 arm9	static	0x020a54c0	arm	pointer	static:020a5fc8
@@ -3150,7 +3440,7 @@ arm9	static	0x020a6d60	arm	call	static:020f0884
 arm9	static	0x020a6d78	arm	call	static:020dc0b8
 arm9	static	0x020a6df8	arm	call	static:020a696c
 arm9	static	0x020a6ff8	arm	call	static:020a6f48
-arm9	static	0x020a7108	arm	register_target	static:020f07e8
+arm9	static	0x020a7108	arm	register_target	static:020abb5c
 arm9	static	0x020a7124	arm	call	static:020a6070
 arm9	static	0x020a7150	arm	call	static:020e04ec
 arm9	static	0x020a71f0	arm	call	overlay_03:02196970
@@ -3211,6 +3501,7 @@ arm9	static	0x020aa380	arm	call	static:020a9b9c
 arm9	static	0x020aa550	arm	call	static:020a9b34
 arm9	static	0x020aa73c	arm	call	static:020a9b80
 arm9	static	0x020aa940	arm	pointer	static:020aabd0
+arm9	static	0x020aaa7c	arm	pointer	static:020aabd8
 arm9	static	0x020aaa80	arm	pointer	static:0213e7fc
 arm9	static	0x020aac10	arm	pointer	static:020aac04
 arm9	static	0x020aad04	arm	pointer	static:020aabfc
@@ -3226,23 +3517,28 @@ arm9	static	0x020ab784	arm	call	static:020ab56c
 arm9	static	0x020ab798	arm	call	static:020ab53c
 arm9	static	0x020ab7a8	arm	pointer	static:020aba84
 arm9	static	0x020ab804	arm	call	static:020ab7f4
+arm9	static	0x020ab948	arm	pointer	static:020aba8c
 arm9	static	0x020ab968	arm	call	static:020abb90
 arm9	static	0x020aba98	arm	call	overlay_03:02197084
 arm9	static	0x020abaa4	arm	call	overlay_03:0218e958
 arm9	static	0x020abb3c	arm	call	overlay_04:02167d1c
+arm9	static	0x020abb48	arm	call	static:020a6260
 arm9	static	0x020abb70	arm	pointer	static:020abb68
 arm9	static	0x020abbcc	arm	pointer	static:020abb6c
+arm9	static	0x020abcf0	arm	pointer	static:020ad77c
 arm9	static	0x020abcfc	arm	pointer	static:020ad774
 arm9	static	0x020abf28	arm	pointer	static:020abf24
 arm9	static	0x020ac014	arm	call	static:020abe9c
 arm9	static	0x020ac754	arm	pointer	static:020abf14
 arm9	static	0x020ac82c	arm	pointer	static:020abf10
 arm9	static	0x020ac8bc	arm	pointer	static:020abf0c
+arm9	static	0x020ac96c	arm	pointer	static:020ac004
 arm9	static	0x020ac97c	arm	call	static:020abd80
 arm9	static	0x020acc6c	arm	call	static:020abd8c
 arm9	static	0x020acf4c	arm	call	static:020abd74
 arm9	static	0x020ad4c8	arm	pointer	static:020ad770
 arm9	static	0x020ad578	arm	call	static:020ad564
+arm9	static	0x020ad6f8	arm	pointer	static:020ad778
 arm9	static	0x020ad6fc	arm	pointer	static:0213e7f8
 arm9	static	0x020ad784	arm	pointer	static:0213e7f4
 arm9	static	0x020ad80c	arm	pointer	static:0213e7f0
@@ -3274,8 +3570,19 @@ arm9	static	0x020aef68	arm	call	static:020ae728
 arm9	static	0x020af02c	arm	call	static:020ae720
 arm9	static	0x020af22c	arm	pointer	static:020af5e8
 arm9	static	0x020af294	arm	call	static:020af270
+arm9	static	0x020af38c	arm	pointer	static:020af5f0
 arm9	static	0x020af390	arm	pointer	static:0213e874
 arm9	static	0x020af650	arm	call	overlay_03:0218d67c
+arm9	static	0x020af668	arm	gap	
+arm9	static	0x020af678	arm	gap	
+arm9	static	0x020af688	arm	gap	
+arm9	static	0x020af698	arm	gap	
+arm9	static	0x020af6a8	arm	gap	
+arm9	static	0x020af6b8	arm	gap	
+arm9	static	0x020af6c8	arm	gap	
+arm9	static	0x020af6d8	arm	gap	
+arm9	static	0x020af6e8	arm	gap	
+arm9	static	0x020af6f8	arm	gap	
 arm9	static	0x020af708	arm	pointer	static:020af674
 arm9	static	0x020af930	arm	call	static:020aa6fc
 arm9	static	0x020af9d8	arm	call	static:020aa6c8
@@ -3496,6 +3803,7 @@ arm9	static	0x020be218	arm	pointer	static:020be514
 arm9	static	0x020be4cc	arm	pointer	static:020be6c0
 arm9	static	0x020be518	arm	pointer	static:020bde28
 arm9	static	0x020be6c4	arm	pointer	static:020bf3d8
+arm9	static	0x020be91c	arm	pointer	static:020bec58
 arm9	static	0x020be920	arm	pointer	static:020bde24
 arm9	static	0x020be950	arm	pointer	static:020bf144
 arm9	static	0x020bec64	arm	pointer	static:020becc8
@@ -3523,6 +3831,7 @@ arm9	static	0x020bf6a8	arm	call	static:020e4710
 arm9	static	0x020bf6c4	arm	call	static:020e48c4
 arm9	static	0x020bf820	arm	pointer	static:020bf814
 arm9	static	0x020bf854	arm	pointer	static:020bf81c
+arm9	static	0x020bf888	arm	pointer	static:020bf818
 arm9	static	0x020bf8c0	arm	call	overlay_28:0215b888
 arm9	static	0x020bf8cc	arm	call	overlay_07:0215a164
 arm9	static	0x020bf8e8	arm	pointer	static:020bf8c8
@@ -3591,6 +3900,7 @@ arm9	static	0x020c0e70	arm	pointer	static:020c1cec
 arm9	static	0x020c0ec0	arm	call	static:020c0eac
 arm9	static	0x020c0f74	arm	call	static:020c0e9c
 arm9	static	0x020c1028	arm	pointer	static:020c1360
+arm9	static	0x020c136c	arm	pointer	static:020c1b08
 arm9	static	0x020c1388	arm	pointer	static:020c1b00
 arm9	static	0x020c16b0	arm	pointer	static:020c1b04
 arm9	static	0x020c1750	arm	call	overlay_25:0215a274
@@ -3610,6 +3920,7 @@ arm9	static	0x020c1b0c	arm	call	overlay_25:0215a4a4
 arm9	static	0x020c1b28	arm	call	overlay_25:0215a494
 arm9	static	0x020c1b3c	arm	call	static:020d5710
 arm9	static	0x020c1b80	arm	call	static:020d59c4
+arm9	static	0x020c1ce0	arm	gap	
 arm9	static	0x020c1cf0	arm	call	static:020a55d8
 arm9	static	0x020c1d04	arm	call	static:020a57f4
 arm9	static	0x020c1de0	arm	call	static:020a5708
@@ -3633,6 +3944,9 @@ arm9	static	0x020c2648	arm	call	static:020e9754
 arm9	static	0x020c26bc	arm	pointer	static:020c2af8
 arm9	static	0x020c27d0	arm	pointer	static:020c2af4
 arm9	static	0x020c2890	arm	call	static:020c27fc
+arm9	static	0x020c2a38	arm	pointer	static:020c2afc
+arm9	static	0x020c2a3c	arm	pointer	static:0213e900
+arm9	static	0x020c2a4c	arm	pointer	static:0213e8fc
 arm9	static	0x020c2a5c	arm	pointer	static:020c2a48
 arm9	static	0x020c2b08	arm	call	overlay_05:0216512c
 arm9	static	0x020c2b8c	arm	call	overlay_05:02165118
@@ -3650,9 +3964,13 @@ arm9	static	0x020c36b8	arm	call	static:020a5be0
 arm9	static	0x020c36c0	arm	call	static:020a58d0
 arm9	static	0x020c38e4	arm	pointer	static:020c42a4
 arm9	static	0x020c39f8	arm	call	static:020c3910
+arm9	static	0x020c3b54	arm	gap	
+arm9	static	0x020c3b60	arm	gap	
 arm9	static	0x020c3b7c	arm	pointer	static:020c39e8
+arm9	static	0x020c3f04	arm	gap	
 arm9	static	0x020c3f1c	arm	pointer	static:020c42a0
 arm9	static	0x020c4038	arm	call	static:020c4014
+arm9	static	0x020c4234	arm	pointer	static:020c42a8
 arm9	static	0x020c4238	arm	pointer	static:0213e7bc
 arm9	static	0x020c42ac	arm	pointer	static:0213e7b8
 arm9	static	0x020c4320	arm	pointer	static:0213e7b4
@@ -3661,8 +3979,12 @@ arm9	static	0x020c4408	arm	pointer	static:020c4bd4
 arm9	static	0x020c454c	arm	pointer	static:020c4548
 arm9	static	0x020c45c0	arm	call	static:020c44d0
 arm9	static	0x020c471c	arm	call	static:020c44c0
+arm9	static	0x020c48c4	arm	gap	
+arm9	static	0x020c48d0	arm	gap	
 arm9	static	0x020c48ec	arm	pointer	static:020c45b4
+arm9	static	0x020c4920	arm	gap	
 arm9	static	0x020c4938	arm	pointer	static:020c4bd0
+arm9	static	0x020c4ab0	arm	pointer	static:020c4bd8
 arm9	static	0x020c4abc	arm	pointer	static:0213e870
 arm9	static	0x020c4be4	arm	call	static:020b8ad4
 arm9	static	0x020c4c88	arm	call	static:020b8a5c
@@ -3742,6 +4064,7 @@ arm9	static	0x020c669c	arm	call	overlay_10:0215a218
 arm9	static	0x020c66a8	arm	call	static:020d5ca0
 arm9	static	0x020c67e4	arm	call	static:020d5b38
 arm9	static	0x020c6858	arm	call	static:020d8340
+arm9	static	0x020c69a0	arm	call	static:020d80ec
 arm9	static	0x020c6a7c	arm	call	static:02105798
 arm9	static	0x020c6c18	arm	call	static:02104684
 arm9	static	0x020c6d78	arm	call	static:020d7734
@@ -3783,6 +4106,7 @@ arm9	static	0x020c8050	arm	call	static:02043704
 arm9	static	0x020c8068	arm	call	static:02043ae8
 arm9	static	0x020c81a4	arm	call	static:020d749c
 arm9	static	0x020c81b8	arm	call	static:020d77dc
+arm9	static	0x020c829c	arm	gap	
 arm9	static	0x020c82a0	arm	call	static:020da5f8
 arm9	static	0x020c8354	arm	call	static:020a6e48
 arm9	static	0x020c8380	arm	call	static:020fbd8c
@@ -3947,6 +4271,7 @@ arm9	static	0x020ce674	arm	call	static:020ec0e4
 arm9	static	0x020ce6b4	arm	call	static:021214bc
 arm9	static	0x020ce6d0	arm	call	static:020ec0ec
 arm9	static	0x020ce710	arm	call	static:020df274
+arm9	static	0x020ce72c	arm	gap	
 arm9	static	0x020ce748	arm	call	static:020e81a0
 arm9	static	0x020ce7cc	arm	call	static:020df560
 arm9	static	0x020ce7e8	arm	call	static:020e82a4
@@ -3961,6 +4286,7 @@ arm9	static	0x020ceb98	arm	call	static:021087e0
 arm9	static	0x020cec44	arm	call	static:020db17c
 arm9	static	0x020cec60	arm	call	static:020db084
 arm9	static	0x020cec94	arm	call	static:0210d3e8
+arm9	static	0x020cecb0	arm	call	static:020e029c
 arm9	static	0x020cecdc	arm	call	overlay_07:0215d46c
 arm9	static	0x020cece0	arm	call	overlay_07:0215ddcc
 arm9	static	0x020cece8	arm	call	static:0209a5b4
@@ -3981,6 +4307,7 @@ arm9	static	0x020cf19c	arm	call	static:020d2030
 arm9	static	0x020cf4e4	arm	call	static:0209a360
 arm9	static	0x020cf504	arm	call	static:020e4238
 arm9	static	0x020cf588	arm	call	static:020dc220
+arm9	static	0x020cf600	arm	call	static:020e0e14
 arm9	static	0x020cf6d4	arm	call	static:020e8af8
 arm9	static	0x020cf760	arm	call	static:020d5f60
 arm9	static	0x020cf7bc	arm	call	static:02041fb0
@@ -4003,7 +4330,7 @@ arm9	static	0x020d0010	arm	call	static:020e1af8
 arm9	static	0x020d00dc	arm	call	static:020e1a80
 arm9	static	0x020d0108	arm	call	static:020ea7c8
 arm9	static	0x020d0174	arm	call	static:020eb7e4
-arm9	static	0x020d01e0	arm	call	static:020c6910
+arm9	static	0x020d01e0	arm	call	static:020c6a5c
 arm9	static	0x020d01f8	arm	call	static:0209e6fc
 arm9	static	0x020d0248	arm	call	static:020d5fa0
 arm9	static	0x020d0298	arm	call	static:02120890
@@ -4090,6 +4417,7 @@ arm9	static	0x020d5068	arm	call	static:02042f40
 arm9	static	0x020d50a4	arm	pointer	static:020d5bf8
 arm9	static	0x020d5430	arm	call	static:020d5398
 arm9	static	0x020d5610	arm	call	static:020d5b30
+arm9	static	0x020d5698	arm	pointer	static:020d73ac
 arm9	static	0x020d569c	arm	call	static:020e4880
 arm9	static	0x020d56f0	arm	call	static:020d7610
 arm9	static	0x020d5730	arm	call	static:020d5c28
@@ -4098,8 +4426,10 @@ arm9	static	0x020d57f4	arm	call	static:020d5760
 arm9	static	0x020d5978	arm	call	static:020d6c5c
 arm9	static	0x020d59e0	arm	pointer	static:02000b44
 arm9	static	0x020d5a70	arm	call	static:020d59e8
+arm9	static	0x020d5bfc	arm	pointer	static:020d5bf4
 arm9	static	0x020d5c08	arm	pointer	static:020d5bf0
 arm9	static	0x020d5c40	arm	pointer	static:020d5bec
+arm9	static	0x020d5cb0	arm	pointer	static:020d5be8
 arm9	static	0x020d5cb8	arm	call	static:020a3128
 arm9	static	0x020d5d28	arm	call	static:020a30bc
 arm9	static	0x020d5d94	arm	call	static:020a30a4
@@ -4173,7 +4503,9 @@ arm9	static	0x020d9d10	arm	pointer	static:020d5a68
 arm9	static	0x020da228	arm	call	static:020d9eb0
 arm9	static	0x020da2f8	arm	call	static:020d9e9c
 arm9	static	0x020da3c8	arm	call	static:020d9e88
+arm9	static	0x020da498	arm	pointer	static:020d5a6c
 arm9	static	0x020da4a0	arm	pointer	static:020d5a60
+arm9	static	0x020da54c	arm	gap	
 arm9	static	0x020da558	arm	pointer	static:020da544
 arm9	static	0x020dac24	arm	call	static:020da4ac
 arm9	static	0x020dae68	arm	call	static:020dacb8
@@ -4220,9 +4552,14 @@ arm9	static	0x020dcbd0	arm	call	static:02118f04
 arm9	static	0x020dcbdc	arm	call	static:020d7494
 arm9	static	0x020dcbf0	arm	call	static:02042134
 arm9	static	0x020dd924	arm	pointer	static:020dd884
+arm9	static	0x020de5c8	arm	gap	
+arm9	static	0x020de614	arm	gap	
+arm9	static	0x020de628	arm	gap	
 arm9	static	0x020de630	arm	pointer	static:020dd8ac
+arm9	static	0x020de734	arm	pointer	static:020dd88c
 arm9	static	0x020de73c	arm	call	static:020ddfe0
 arm9	static	0x020de854	arm	call	static:020ddca0
+arm9	static	0x020deb00	arm	gap	
 arm9	static	0x020deb3c	arm	pointer	static:020dd888
 arm9	static	0x020deb98	arm	call	static:020e9954
 arm9	static	0x020dec04	arm	call	static:020e63f8
@@ -4236,6 +4573,7 @@ arm9	static	0x020df894	arm	pointer	static:020df7c4
 arm9	static	0x020df8dc	arm	pointer	static:020dcbcc
 arm9	static	0x020df9f4	arm	pointer	static:020dcae4
 arm9	static	0x020dfa74	arm	pointer	static:020deaf4
+arm9	static	0x020dfaf8	arm	gap	
 arm9	static	0x020dfb04	arm	call	static:020db16c
 arm9	static	0x020dfb18	arm	call	static:020d7378
 arm9	static	0x020dfb2c	arm	call	static:020d7240
@@ -4251,23 +4589,32 @@ arm9	static	0x020e0abc	arm	call	static:020e02f4
 arm9	static	0x020e0af4	arm	call	static:020dede4
 arm9	static	0x020e0c00	arm	call	static:020e024c
 arm9	static	0x020e0c84	arm	call	static:02106320
-arm9	static	0x020e0cb0	arm	call	static:020e02d0
+arm9	static	0x020e0cb0	arm	call	static:020e02ac
 arm9	static	0x020e0cd8	arm	call	static:020ddef4
 arm9	static	0x020e0de4	arm	call	static:020e17e4
+arm9	static	0x020e0dfc	arm	call	static:020dd5a4
 arm9	static	0x020e0e38	arm	call	static:020dbed4
 arm9	static	0x020e0e90	arm	pointer	static:020e0e88
 arm9	static	0x020e10cc	arm	call	static:020e1014
 arm9	static	0x020e11cc	arm	call	static:020e1168
+arm9	static	0x020e1324	arm	gap	
+arm9	static	0x020e1328	arm	call	static:020dbf04
+arm9	static	0x020e1398	arm	call	static:020e1380
+arm9	static	0x020e1628	arm	call	static:020e3320
 arm9	static	0x020e16d8	arm	pointer	static:020e1390
 arm9	static	0x020e198c	arm	call	static:020e6bbc
 arm9	static	0x020e1be0	arm	call	static:020e1914
 arm9	static	0x020e1c8c	arm	call	static:02110a88
+arm9	static	0x020e1d1c	arm	gap	
 arm9	static	0x020e1d20	arm	call	static:020dbee4
 arm9	static	0x020e1d68	arm	pointer	static:020e1d64
 arm9	static	0x020e1dbc	arm	call	static:020e1dac
+arm9	static	0x020e202c	arm	gap	
+arm9	static	0x020e2030	arm	call	static:020dbf3c
 arm9	static	0x020e2080	arm	call	static:020e2360
 arm9	static	0x020e20ec	arm	pointer	static:020e207c
 arm9	static	0x020e2140	arm	call	static:020e2130
+arm9	static	0x020e221c	arm	gap	
 arm9	static	0x020e2220	arm	call	static:020ddf48
 arm9	static	0x020e2284	arm	call	static:020e2258
 arm9	static	0x020e251c	arm	call	static:020e230c
@@ -4275,34 +4622,50 @@ arm9	static	0x020e279c	arm	pointer	static:020e250c
 arm9	static	0x020e27d8	arm	call	static:020dbf48
 arm9	static	0x020e2820	arm	pointer	static:020e2818
 arm9	static	0x020e2924	arm	call	static:020e28f8
+arm9	static	0x020e2a90	arm	gap	
 arm9	static	0x020e2a94	arm	call	static:020ddf54
 arm9	static	0x020e2b64	arm	call	static:020dbf74
 arm9	static	0x020e2ba4	arm	pointer	static:020e2b9c
+arm9	static	0x020e2db4	arm	gap	
 arm9	static	0x020e2db8	arm	call	static:020d74d8
 arm9	static	0x020e2dcc	arm	call	static:020e2874
 arm9	static	0x020e2df4	arm	call	static:020d66e8
 arm9	static	0x020e3018	arm	call	static:020d6fbc
 arm9	static	0x020e3078	arm	call	static:020d6dd0
+arm9	static	0x020e328c	arm	call	static:020dbf18
+arm9	static	0x020e32fc	arm	call	static:020e32e4
+arm9	static	0x020e3474	arm	call	static:020e3364
 arm9	static	0x020e3708	arm	pointer	static:020e32f4
 arm9	static	0x020e3a7c	arm	call	static:020e39e4
+arm9	static	0x020e3c2c	arm	gap	
 arm9	static	0x020e3c30	arm	call	static:020d665c
 arm9	static	0x020e3c5c	arm	call	static:020d7618
 arm9	static	0x020e3c70	arm	call	static:020d6c64
 arm9	static	0x020e3d00	arm	pointer	static:020e3c58
+arm9	static	0x020e410c	arm	gap	
 arm9	static	0x020e4110	arm	call	static:020dde58
 arm9	static	0x020e42f4	arm	call	static:020dde4c
+arm9	static	0x020e44d8	arm	call	static:020dbf68
 arm9	static	0x020e4538	arm	pointer	static:020e4534
 arm9	static	0x020e477c	arm	call	static:020e45a4
 arm9	static	0x020e4a84	arm	call	static:020e4a1c
 arm9	static	0x020e4c84	arm	pointer	static:020e476c
+arm9	static	0x020e4d00	arm	gap	
 arm9	static	0x020e4d04	arm	call	static:020ddf60
+arm9	static	0x020e4d5c	arm	call	static:020dbf84
 arm9	static	0x020e4db4	arm	pointer	static:020e4db0
 arm9	static	0x020e4e08	arm	call	static:020e4df8
+arm9	static	0x020e4ec4	arm	gap	
+arm9	static	0x020e4ec8	arm	call	static:020dbf90
 arm9	static	0x020e4f08	arm	pointer	static:020e4f04
 arm9	static	0x020e4f5c	arm	call	static:020e4f4c
+arm9	static	0x020e5184	arm	gap	
 arm9	static	0x020e5188	arm	call	static:020ddf78
 arm9	static	0x020e5300	arm	call	static:020ddf6c
 arm9	static	0x020e54bc	arm	pointer	static:020e52f4
+arm9	static	0x020e5504	arm	call	static:020dbf9c
+arm9	static	0x020e5544	arm	gap	
+arm9	static	0x020e5598	arm	gap	
 arm9	static	0x020e559c	arm	call	static:020e8ad4
 arm9	static	0x020e55fc	arm	call	static:020e4b68
 arm9	static	0x020e5624	arm	call	static:020e4ba4
@@ -4324,6 +4687,8 @@ arm9	static	0x020e6180	arm	call	static:020e60e4
 arm9	static	0x020e6320	arm	call	static:020ddf18
 arm9	static	0x020e6378	arm	call	static:020ddf00
 arm9	static	0x020e63d4	arm	call	static:020e38cc
+arm9	static	0x020e6438	arm	call	static:020dbf2c
+arm9	static	0x020e6568	arm	call	static:020e6488
 arm9	static	0x020e67e4	arm	pointer	static:020e6564
 arm9	static	0x020e6a44	arm	call	static:020e69f8
 arm9	static	0x020e6be8	arm	call	static:020e6bb0
@@ -4337,22 +4702,32 @@ arm9	static	0x020e76f8	arm	call	static:020e69e8
 arm9	static	0x020e78a4	arm	call	static:020e77ec
 arm9	static	0x020e79d4	arm	call	static:020e77c8
 arm9	static	0x020e7b6c	arm	pointer	static:020da218
+arm9	static	0x020e7d70	arm	gap	
 arm9	static	0x020e7d7c	arm	pointer	static:020e7d68
 arm9	static	0x020e7f0c	arm	call	static:020e7b74
 arm9	static	0x020e807c	arm	call	static:020e7fa0
 arm9	static	0x020e814c	arm	call	static:020dde40
 arm9	static	0x020e81fc	arm	call	static:020dde34
+arm9	static	0x020e8318	arm	gap	
 arm9	static	0x020e8324	arm	call	static:020dde28
 arm9	static	0x020e8424	arm	call	static:020dde1c
+arm9	static	0x020e8504	arm	call	static:020dbef0
+arm9	static	0x020e8544	arm	gap	
+arm9	static	0x020e8598	arm	gap	
+arm9	static	0x020e859c	arm	call	static:020dbf58
 arm9	static	0x020e85f4	arm	pointer	static:020e85ec
+arm9	static	0x020e86b0	arm	gap	
 arm9	static	0x020e86b4	arm	call	static:020ddfcc
 arm9	static	0x020e88d4	arm	call	static:020ddfc0
 arm9	static	0x020e8a10	arm	pointer	static:020e88c4
 arm9	static	0x020e8aac	arm	pointer	static:020da220
+arm9	static	0x020e8bd4	arm	call	static:020dd354
 arm9	static	0x020e8bfc	arm	call	static:020e4afc
 arm9	static	0x020e8c40	arm	call	static:020ddfb4
 arm9	static	0x020e90bc	arm	pointer	static:020e9088
+arm9	static	0x020e91bc	arm	call	static:020dbfa8
 arm9	static	0x020e9204	arm	pointer	static:020e91fc
+arm9	static	0x020e93d8	arm	gap	
 arm9	static	0x020e93dc	arm	call	static:020dde88
 arm9	static	0x020e9510	arm	pointer	static:020df7f0
 arm9	static	0x020e9558	arm	call	static:020dde7c
@@ -4375,7 +4750,9 @@ arm9	static	0x020eaac4	arm	call	static:020ddeb8
 arm9	static	0x020eabdc	arm	call	overlay_03:0216f870
 arm9	static	0x020eac04	arm	pointer	static:020df810
 arm9	static	0x020eacb8	arm	pointer	static:020d5a64
+arm9	static	0x020ead7c	arm	call	static:020dbfb4
 arm9	static	0x020eadcc	arm	pointer	static:020eadc4
+arm9	static	0x020eae54	arm	gap	
 arm9	static	0x020eae58	arm	call	overlay_03:021729b4
 arm9	static	0x020eae70	arm	call	static:020ddeac
 arm9	static	0x020eaef0	arm	call	static:020ddea0
@@ -4384,7 +4761,9 @@ arm9	static	0x020eb0d8	arm	call	static:020eb08c
 arm9	static	0x020ec1ec	arm	call	static:020ec120
 arm9	static	0x020ec3a4	arm	call	static:020e9bf8
 arm9	static	0x020ec628	arm	pointer	static:020df7f8
+arm9	static	0x020ec748	arm	call	static:020dbfc0
 arm9	static	0x020ec790	arm	pointer	static:020ec788
+arm9	static	0x020ec800	arm	gap	
 arm9	static	0x020ec804	arm	call	static:020ddf30
 arm9	static	0x020ec85c	arm	call	static:020ddf3c
 arm9	static	0x020ec8b4	arm	call	static:020ddf24
@@ -4392,6 +4771,7 @@ arm9	static	0x020ec910	arm	call	static:020dde10
 arm9	static	0x020ec9d4	arm	pointer	static:020e8bd0
 arm9	static	0x020ecaf4	arm	call	static:020dbfcc
 arm9	static	0x020ecb40	arm	pointer	static:020ecb38
+arm9	static	0x020ecc0c	arm	gap	
 arm9	static	0x020ecc10	arm	call	static:020ed994
 arm9	static	0x020ecc6c	arm	call	static:020ecc50
 arm9	static	0x020ece50	arm	call	static:020ecc5c
@@ -4403,10 +4783,13 @@ arm9	static	0x020ed5fc	arm	call	static:020ed3bc
 arm9	static	0x020ed8e4	arm	call	static:020ed3b4
 arm9	static	0x020edc30	arm	call	static:020ed7e8
 arm9	static	0x020edd84	arm	pointer	static:020ed5f8
+arm9	static	0x020edda4	arm	pointer	static:020ed8dc
 arm9	static	0x020eddc0	arm	pointer	static:020ed5f0
+arm9	static	0x020ede28	arm	pointer	static:020ed8d4
 arm9	static	0x020ede38	arm	pointer	static:020ee1a4
 arm9	static	0x020edef0	arm	call	static:020edec4
 arm9	static	0x020edfcc	arm	call	static:020edeb8
+arm9	static	0x020ee060	arm	pointer	static:020ee1ac
 arm9	static	0x020ee06c	arm	pointer	static:0213e868
 arm9	static	0x020ee1bc	arm	pointer	static:020ef698
 arm9	static	0x020ee208	arm	pointer	static:020ef690
@@ -4421,8 +4804,10 @@ arm9	static	0x020eeeac	arm	pointer	static:020ee614
 arm9	static	0x020eef58	arm	pointer	static:020ee610
 arm9	static	0x020ef058	arm	call	static:020ee34c
 arm9	static	0x020ef2b8	arm	call	static:020eeb98
+arm9	static	0x020ef3b0	arm	gap	
 arm9	static	0x020ef41c	arm	pointer	static:020ef68c
 arm9	static	0x020ef484	arm	call	static:020ef454
+arm9	static	0x020ef5f8	arm	pointer	static:020ef694
 arm9	static	0x020ef604	arm	pointer	static:0213e800
 arm9	static	0x020ef6a0	arm	pointer	static:020f07d8
 arm9	static	0x020ef6dc	arm	pointer	static:020f07d0
@@ -4443,18 +4828,27 @@ arm9	static	0x020f0874	arm	pointer	static:020f07f4
 arm9	static	0x020f0964	arm	call	static:020b35f8
 arm9	static	0x020f097c	arm	pointer	static:020f18b0
 arm9	static	0x020f09d0	arm	call	static:020f09c0
+arm9	static	0x020f1018	arm	pointer	static:020f1014
 arm9	static	0x020f101c	arm	pointer	static:020f1010
+arm9	static	0x020f11c8	arm	pointer	static:020f100c
 arm9	static	0x020f11d4	arm	pointer	static:020f1008
 arm9	static	0x020f15c4	arm	call	static:020f0a1c
 arm9	static	0x020f16d8	arm	pointer	static:020f18ac
+arm9	static	0x020f1730	arm	gap	
+arm9	static	0x020f1740	arm	gap	
+arm9	static	0x020f1750	arm	gap	
 arm9	static	0x020f1760	arm	pointer	static:020f173c
 arm9	static	0x020f18c0	arm	pointer	static:020f2374
 arm9	static	0x020f1928	arm	pointer	static:020f2370
 arm9	static	0x020f1990	arm	pointer	static:020f2364
 arm9	static	0x020f19d4	arm	call	static:020f19c4
+arm9	static	0x020f205c	arm	pointer	static:020f2054
+arm9	static	0x020f2084	arm	pointer	static:020f2050
 arm9	static	0x020f2098	arm	pointer	static:020f204c
 arm9	static	0x020f2188	arm	pointer	static:020f2048
 arm9	static	0x020f21ac	arm	pointer	static:020f2360
+arm9	static	0x020f2210	arm	gap	
+arm9	static	0x020f2220	arm	gap	
 arm9	static	0x020f2230	arm	pointer	static:020f221c
 arm9	static	0x020f238c	arm	pointer	static:020f3218
 arm9	static	0x020f2bb8	arm	pointer	static:020f320c
@@ -4463,14 +4857,21 @@ arm9	static	0x020f2d00	arm	call	static:020f2c18
 arm9	static	0x020f2e5c	arm	call	static:020f2c08
 arm9	static	0x020f2f08	arm	call	static:020f2bf8
 arm9	static	0x020f2f24	arm	call	static:020f2f18
+arm9	static	0x020f2ff4	arm	gap	
+arm9	static	0x020f3000	arm	gap	
 arm9	static	0x020f301c	arm	pointer	static:020f2cf4
+arm9	static	0x020f3050	arm	gap	
 arm9	static	0x020f3068	arm	pointer	static:020f3208
+arm9	static	0x020f3108	arm	pointer	static:020f3210
 arm9	static	0x020f3114	arm	pointer	static:0213e804
 arm9	static	0x020f321c	arm	pointer	static:020f36f0
 arm9	static	0x020f3300	arm	call	static:020f3248
 arm9	static	0x020f345c	arm	pointer	static:020f32fc
+arm9	static	0x020f34bc	arm	pointer	static:020f3454
 arm9	static	0x020f34d8	arm	pointer	static:020f32f4
+arm9	static	0x020f350c	arm	pointer	static:020f344c
 arm9	static	0x020f3524	arm	pointer	static:020f36ec
+arm9	static	0x020f3678	arm	pointer	static:020f36f4
 arm9	static	0x020f367c	arm	pointer	static:0213e828
 arm9	static	0x020f36f8	arm	pointer	static:0213e824
 arm9	static	0x020f3774	arm	call	static:020d7070
@@ -4480,6 +4881,7 @@ arm9	static	0x020f3860	arm	call	static:020d73fc
 arm9	static	0x020f3894	arm	call	static:020d7068
 arm9	static	0x020f39a0	arm	pointer	static:020f37e8
 arm9	static	0x020f39d8	arm	pointer	static:020f37e4
+arm9	static	0x020f3a10	arm	gap	
 arm9	static	0x020f3a30	arm	call	static:020d87cc
 arm9	static	0x020f3a40	arm	call	static:020d7934
 arm9	static	0x020f3a50	arm	pointer	static:020d7d0c
@@ -4494,28 +4896,40 @@ arm9	static	0x020f457c	arm	pointer	static:020f4bdc
 arm9	static	0x020f46a0	arm	pointer	static:020f4698
 arm9	static	0x020f4714	arm	call	static:020f45c0
 arm9	static	0x020f4888	arm	pointer	static:020f4710
+arm9	static	0x020f4900	arm	pointer	static:020f470c
 arm9	static	0x020f4918	arm	pointer	static:020f4708
 arm9	static	0x020f4944	arm	pointer	static:020f4704
 arm9	static	0x020f4980	arm	pointer	static:020f4bd8
 arm9	static	0x020f49f4	arm	pointer	static:020f4be0
+arm9	static	0x020f4a54	arm	gap	
+arm9	static	0x020f4a64	arm	gap	
+arm9	static	0x020f4a74	arm	gap	
 arm9	static	0x020f4a84	arm	pointer	static:020f4a60
 arm9	static	0x020f4c04	arm	pointer	static:020f5000
 arm9	static	0x020f4cf0	arm	call	static:020f4c40
+arm9	static	0x020f4e3c	arm	pointer	static:020f4cec
 arm9	static	0x020f4e40	arm	pointer	static:020f4ce8
 arm9	static	0x020f4e84	arm	pointer	static:020f4ce4
 arm9	static	0x020f4eec	arm	pointer	static:020f4ce0
 arm9	static	0x020f4f70	arm	pointer	static:0213e740
 arm9	static	0x020f5010	arm	call	static:020bb3e4
+arm9	static	0x020f501c	arm	pointer	static:020f58f8
 arm9	static	0x020f5030	arm	pointer	static:020f58f4
 arm9	static	0x020f50bc	arm	pointer	static:020f58f0
 arm9	static	0x020f5110	arm	pointer	static:020f58e8
 arm9	static	0x020f5208	arm	call	static:020f51f8
+arm9	static	0x020f56d4	arm	pointer	static:020f58e4
+arm9	static	0x020f5710	arm	pointer	static:020f58ec
 arm9	static	0x020f5714	arm	pointer	static:0213e878
 arm9	static	0x020f5918	arm	pointer	static:020f5e94
 arm9	static	0x020f5a68	arm	pointer	static:020f5a64
 arm9	static	0x020f5ad8	arm	call	static:020f59e4
+arm9	static	0x020f5c24	arm	pointer	static:020f5a5c
+arm9	static	0x020f5c30	arm	pointer	static:020f5a58
 arm9	static	0x020f5c44	arm	pointer	static:020f5a54
+arm9	static	0x020f5ca8	arm	pointer	static:020f5a50
 arm9	static	0x020f5cb8	arm	pointer	static:020f4ffc
+arm9	static	0x020f5df8	arm	pointer	static:020f5004
 arm9	static	0x020f5e04	arm	pointer	static:0213e744
 arm9	static	0x020f5ea4	arm	pointer	static:0213e73c
 arm9	static	0x020f5f44	arm	call	static:020f7008
@@ -4546,12 +4960,15 @@ arm9	static	0x020f6fb0	arm	pointer	static:020f6f9c
 arm9	static	0x020f703c	arm	pointer	static:020f74d4
 arm9	static	0x020f73d4	arm	call	static:020f6d44
 arm9	static	0x020f7408	arm	call	static:020f7000
+arm9	static	0x020f74d8	arm	pointer	static:020f9120
 arm9	static	0x020f74ec	arm	pointer	static:020f911c
 arm9	static	0x020f76d4	arm	pointer	static:020f9118
 arm9	static	0x020f7728	arm	pointer	static:020f9110
 arm9	static	0x020f7770	arm	call	static:020f7760
 arm9	static	0x020f84b0	arm	call	static:020f7750
 arm9	static	0x020f8640	arm	call	static:020f7968
+arm9	static	0x020f8794	arm	pointer	static:020f910c
+arm9	static	0x020f8798	arm	pointer	static:020f9114
 arm9	static	0x020f879c	arm	pointer	static:0213e8cc
 arm9	static	0x020f87d0	arm	pointer	static:0213e8c8
 arm9	static	0x020f8804	arm	pointer	static:0213e8c4
@@ -4574,12 +4991,14 @@ arm9	static	0x020f8b44	arm	pointer	static:0213e884
 arm9	static	0x020f8b78	arm	pointer	static:0213e880
 arm9	static	0x020f8bac	arm	pointer	static:0213e87c
 arm9	static	0x020f8be0	arm	call	static:020f87c0
+arm9	static	0x020f916c	arm	pointer	static:020f9a68
 arm9	static	0x020f9180	arm	pointer	static:020f9a60
 arm9	static	0x020f91d8	arm	call	static:020f91c8
 arm9	static	0x020f93c4	arm	call	static:020f91b8
 arm9	static	0x020f9530	arm	call	static:020f9490
 arm9	static	0x020f96d8	arm	call	static:020f9360
 arm9	static	0x020f9784	arm	pointer	static:020f9a5c
+arm9	static	0x020f97e0	arm	pointer	static:020f9a64
 arm9	static	0x020f97ec	arm	pointer	static:0213e864
 arm9	static	0x020f981c	arm	pointer	static:0213e860
 arm9	static	0x020f984c	arm	pointer	static:0213e85c
@@ -4590,8 +5009,12 @@ arm9	static	0x020f9a7c	arm	pointer	static:020fa8bc
 arm9	static	0x020fa300	arm	pointer	static:020fa8b0
 arm9	static	0x020fa45c	arm	pointer	static:020fa458
 arm9	static	0x020fa4d0	arm	call	static:020fa3d8
+arm9	static	0x020fa62c	arm	pointer	static:020fa450
+arm9	static	0x020fa638	arm	pointer	static:020fa44c
 arm9	static	0x020fa654	arm	pointer	static:020fa448
+arm9	static	0x020fa688	arm	pointer	static:020fa444
 arm9	static	0x020fa6a0	arm	pointer	static:020fa8ac
+arm9	static	0x020fa740	arm	pointer	static:020fa8b4
 arm9	static	0x020fa74c	arm	pointer	static:0213e80c
 arm9	static	0x020fa774	arm	pointer	static:0213e808
 arm9	static	0x020fa79c	arm	call	static:020fa764
@@ -4626,8 +5049,12 @@ arm9	static	0x020fb560	arm	call	static:020fb478
 arm9	static	0x020fb6bc	arm	call	static:020fb468
 arm9	static	0x020fb768	arm	call	static:020fb458
 arm9	static	0x020fb784	arm	call	static:020fb778
+arm9	static	0x020fb850	arm	gap	
+arm9	static	0x020fb85c	arm	gap	
 arm9	static	0x020fb878	arm	pointer	static:020fb554
+arm9	static	0x020fb8ac	arm	gap	
 arm9	static	0x020fb8c4	arm	pointer	static:020fa928
+arm9	static	0x020fba04	arm	pointer	static:020fa930
 arm9	static	0x020fba10	arm	call	static:020c4b14
 arm9	static	0x020fbab4	arm	call	static:020c4b04
 arm9	static	0x020fbac8	arm	call	static:020c2634
@@ -4643,17 +5070,32 @@ arm9	static	0x020fc504	arm	call	overlay_00:0215a1e8
 arm9	static	0x020fc538	arm	call	overlay_00:0215a464
 arm9	static	0x020fc5d0	arm	call	overlay_00:0215a2c4
 arm9	static	0x020fc5ec	arm	pointer	static:02145ae8
+arm9	static	0x020fc660	arm	pointer	static:02145ae4
 arm9	static	0x020fc664	arm	pointer	static:02145ae0
 arm9	static	0x020fc6b8	arm	pointer	static:02145adc
+arm9	static	0x020fc6f4	arm	pointer	static:02145ad8
+arm9	static	0x020fc6f8	arm	pointer	static:02145ad4
 arm9	static	0x020fc70c	arm	pointer	static:02145ad0
+arm9	static	0x020fcba0	arm	pointer	static:02145acc
+arm9	static	0x020fcba4	arm	pointer	static:02145ac8
 arm9	static	0x020fcba8	arm	pointer	static:02145ac4
+arm9	static	0x020fcde4	arm	pointer	static:02145ba8
+arm9	static	0x020fce00	arm	pointer	static:02145ba4
+arm9	static	0x020fce04	arm	pointer	static:02145ba0
+arm9	static	0x020fce10	arm	pointer	static:02145b9c
+arm9	static	0x020fce14	arm	pointer	static:02145b98
 arm9	static	0x020fce18	arm	pointer	static:02145b94
 arm9	static	0x020fcf98	arm	pointer	static:02145b90
+arm9	static	0x020fd79c	arm	pointer	static:02145b8c
+arm9	static	0x020fd7a0	arm	pointer	static:02145b88
 arm9	static	0x020fd7a4	arm	pointer	static:02145b84
 arm9	static	0x020fdb84	arm	pointer	static:020fe0f0
 arm9	static	0x020fdcd4	arm	pointer	static:020fdcd0
 arm9	static	0x020fdd44	arm	call	static:020fdc50
+arm9	static	0x020fde90	arm	pointer	static:020fdcc8
+arm9	static	0x020fde9c	arm	pointer	static:020fdcc4
 arm9	static	0x020fdeb4	arm	pointer	static:020fdcc0
+arm9	static	0x020fe04c	arm	pointer	static:020fdcbc
 arm9	static	0x020fe060	arm	pointer	static:0213e748
 arm9	static	0x020fe100	arm	call	overlay_04:02164050
 arm9	static	0x020fe2ac	arm	call	static:02106300
@@ -4673,37 +5115,79 @@ arm9	static	0x020ff2ec	arm	call	static:020d74ac
 arm9	static	0x020ff3b4	arm	call	static:020d77bc
 arm9	static	0x020ff9d4	arm	call	overlay_04:02167c00
 arm9	static	0x020ff9f0	arm	call	overlay_04:021649f0
+arm9	static	0x020ffa28	arm	pointer	static:02145e6c
+arm9	static	0x020ffa44	arm	pointer	static:02145e68
 arm9	static	0x020ffa48	arm	pointer	static:02145e64
+arm9	static	0x020ffa74	arm	pointer	static:02145e60
+arm9	static	0x020ffa78	arm	pointer	static:02145e5c
 arm9	static	0x020ffa7c	arm	pointer	static:02145e58
 arm9	static	0x020ffc14	arm	pointer	static:02145e54
+arm9	static	0x02100b38	arm	pointer	static:02145e50
+arm9	static	0x02100b3c	arm	pointer	static:02145e4c
 arm9	static	0x02100b40	arm	pointer	static:02145e48
 arm9	static	0x02101358	arm	call	static:02100b00
 arm9	static	0x02101684	arm	pointer	static:02145fa8
+arm9	static	0x021016c4	arm	pointer	static:02145fa4
 arm9	static	0x021016c8	arm	pointer	static:02145fa0
+arm9	static	0x021016f4	arm	pointer	static:02145f9c
+arm9	static	0x02101704	arm	pointer	static:02145f98
 arm9	static	0x02101708	arm	pointer	static:02145f94
 arm9	static	0x02101890	arm	pointer	static:02145f90
+arm9	static	0x02101ce4	arm	pointer	static:02145f8c
+arm9	static	0x02101ce8	arm	pointer	static:02145f88
 arm9	static	0x02101cec	arm	pointer	static:02145f84
 arm9	static	0x021020d4	arm	pointer	static:0214609c
+arm9	static	0x02102114	arm	pointer	static:02146098
 arm9	static	0x02102118	arm	pointer	static:02146094
+arm9	static	0x02102144	arm	pointer	static:02146090
+arm9	static	0x02102154	arm	pointer	static:0214608c
 arm9	static	0x02102158	arm	pointer	static:02146088
 arm9	static	0x021022e0	arm	pointer	static:02146084
+arm9	static	0x021028e4	arm	pointer	static:02146080
+arm9	static	0x021028e8	arm	pointer	static:0214607c
 arm9	static	0x021028ec	arm	pointer	static:02146078
 arm9	static	0x02102bf8	arm	call	static:021027e4
 arm9	static	0x02102d00	arm	call	static:021028b8
+arm9	static	0x02102ed8	arm	pointer	static:02146188
+arm9	static	0x02102ef4	arm	pointer	static:02146184
 arm9	static	0x02102ef8	arm	pointer	static:02146180
+arm9	static	0x02102f24	arm	pointer	static:0214617c
+arm9	static	0x02102f34	arm	pointer	static:02146178
+arm9	static	0x02102f38	arm	pointer	static:02146174
 arm9	static	0x02102f3c	arm	pointer	static:02146170
+arm9	static	0x02102ff4	arm	pointer	static:0214616c
+arm9	static	0x02102ff8	arm	pointer	static:02146168
 arm9	static	0x02102ffc	arm	pointer	static:02146164
+arm9	static	0x021033f4	arm	pointer	static:02146298
+arm9	static	0x02103410	arm	pointer	static:02146294
 arm9	static	0x02103414	arm	pointer	static:02146290
 arm9	static	0x02103440	arm	pointer	static:0214628c
+arm9	static	0x02103460	arm	pointer	static:02146288
+arm9	static	0x02103464	arm	pointer	static:02146284
 arm9	static	0x02103468	arm	pointer	static:02146280
+arm9	static	0x02103700	arm	pointer	static:0214627c
+arm9	static	0x02103704	arm	pointer	static:02146278
 arm9	static	0x02103708	arm	pointer	static:02146274
+arm9	static	0x021041c4	arm	pointer	static:02146380
+arm9	static	0x021041e0	arm	pointer	static:0214637c
 arm9	static	0x021041e4	arm	pointer	static:02146378
+arm9	static	0x02104210	arm	pointer	static:02146374
+arm9	static	0x02104214	arm	pointer	static:02146370
 arm9	static	0x02104218	arm	pointer	static:0214636c
 arm9	static	0x021042c8	arm	pointer	static:02146368
+arm9	static	0x0210461c	arm	pointer	static:02146364
+arm9	static	0x02104620	arm	pointer	static:02146360
 arm9	static	0x02104624	arm	pointer	static:0214635c
 arm9	static	0x02104ba0	arm	call	static:021045f0
+arm9	static	0x02104e3c	arm	pointer	static:02146480
+arm9	static	0x02104e58	arm	pointer	static:0214647c
+arm9	static	0x02104e5c	arm	pointer	static:02146478
+arm9	static	0x02104e68	arm	pointer	static:02146474
+arm9	static	0x02104e6c	arm	pointer	static:02146470
 arm9	static	0x02104e70	arm	pointer	static:0214646c
 arm9	static	0x0210502c	arm	pointer	static:02146468
+arm9	static	0x021055c4	arm	pointer	static:02146464
+arm9	static	0x021055c8	arm	pointer	static:02146460
 arm9	static	0x021055cc	arm	call	static:021052f0
 arm9	static	0x02105df0	arm	pointer	static:0214645c
 arm9	static	0x0210609c	arm	call	static:02105590
@@ -4711,6 +5195,7 @@ arm9	static	0x021061cc	arm	call	static:021061b0
 arm9	static	0x02106298	arm	call	overlay_04:0216b36c
 arm9	static	0x021062d0	arm	pointer	static:021064b4
 arm9	static	0x02106334	arm	pointer	static:021064b0
+arm9	static	0x0210642c	arm	pointer	static:021064b8
 arm9	static	0x02106430	arm	pointer	static:0213e90c
 arm9	static	0x021064c0	arm	pointer	static:0213e908
 arm9	static	0x02106550	arm	pointer	static:0213e904
@@ -4723,6 +5208,36 @@ arm9	static	0x02106844	arm	call	static:021137ec
 arm9	static	0x021068c0	arm	call	static:0211b870
 arm9	static	0x021068f0	arm	call	static:021109e4
 arm9	static	0x021069e4	arm	call	overlay_01:0215bd5c
+arm9	static	0x02106a94	arm	gap	
+arm9	static	0x02106aa8	arm	gap	
+arm9	static	0x02106b08	arm	gap	
+arm9	static	0x02106b10	arm	gap	
+arm9	static	0x02106b18	arm	gap	
+arm9	static	0x02106b20	arm	gap	
+arm9	static	0x02106b28	arm	gap	
+arm9	static	0x02106b30	arm	gap	
+arm9	static	0x02106b38	arm	gap	
+arm9	static	0x02106b40	arm	gap	
+arm9	static	0x02106b48	arm	gap	
+arm9	static	0x02106b50	arm	gap	
+arm9	static	0x02106b58	arm	gap	
+arm9	static	0x02106b60	arm	gap	
+arm9	static	0x02106b68	arm	gap	
+arm9	static	0x02106b70	arm	gap	
+arm9	static	0x02106b78	arm	gap	
+arm9	static	0x02106b80	arm	gap	
+arm9	static	0x02106bd0	arm	gap	
+arm9	static	0x02106bec	arm	gap	
+arm9	static	0x02106bf0	arm	gap	
+arm9	static	0x02106c24	arm	gap	
+arm9	static	0x02106c28	arm	gap	
+arm9	static	0x02106c2c	arm	gap	
+arm9	static	0x02106c30	arm	gap	
+arm9	static	0x02106c34	arm	gap	
+arm9	static	0x02106c38	arm	gap	
+arm9	static	0x02106c3c	arm	gap	
+arm9	static	0x02106c58	arm	gap	
+arm9	static	0x02106c5c	arm	gap	
 arm9	static	0x02106c68	arm	call	static:0211b988
 arm9	static	0x02106ce4	arm	pointer	static:02109ca0
 arm9	static	0x02106d58	arm	call	static:02122f8c
@@ -4752,30 +5267,58 @@ arm9	static	0x021089e4	arm	pointer	static:02147550
 arm9	static	0x02108a24	arm	pointer	static:0214754c
 arm9	static	0x02108a48	arm	pointer	static:02147548
 arm9	static	0x02108a80	arm	pointer	static:02147544
+arm9	static	0x02108af8	arm	pointer	static:02147540
+arm9	static	0x02108afc	arm	pointer	static:0214753c
 arm9	static	0x02108b00	arm	pointer	static:02147538
 arm9	static	0x02108e80	arm	pointer	static:021123ec
+arm9	static	0x02108edc	arm	pointer	static:02147534
+arm9	static	0x02108ee0	arm	pointer	static:02147530
 arm9	static	0x02108ee4	arm	pointer	static:0214752c
 arm9	static	0x021091a0	arm	call	static:02108e58
 arm9	static	0x021092cc	arm	pointer	static:02147684
 arm9	static	0x0210932c	arm	pointer	static:02147680
 arm9	static	0x021093b4	arm	pointer	static:0214767c
 arm9	static	0x021093ec	arm	pointer	static:02147678
+arm9	static	0x021094d0	arm	pointer	static:02147674
+arm9	static	0x021094d4	arm	pointer	static:02147670
 arm9	static	0x021094d8	arm	pointer	static:0214766c
+arm9	static	0x021095e4	arm	pointer	static:02147668
 arm9	static	0x021095e8	arm	pointer	static:02147664
 arm9	static	0x021096b4	arm	call	static:021094e0
 arm9	static	0x0210982c	arm	pointer	static:02147660
+arm9	static	0x02109b64	arm	gap	
+arm9	static	0x02109b68	arm	gap	
+arm9	static	0x02109b6c	arm	gap	
+arm9	static	0x02109b78	arm	gap	
+arm9	static	0x02109b7c	arm	gap	
+arm9	static	0x02109b80	arm	gap	
+arm9	static	0x02109b84	arm	gap	
+arm9	static	0x02109b88	arm	gap	
+arm9	static	0x02109b8c	arm	gap	
 arm9	static	0x02109b90	arm	pointer	static:02147734
 arm9	static	0x02109bd0	arm	call	static:020dfeb0
+arm9	static	0x02109c3c	arm	pointer	static:021477d8
+arm9	static	0x02109c84	arm	pointer	static:021477d4
 arm9	static	0x02109ca8	arm	pointer	static:021477d0
 arm9	static	0x02109d84	arm	pointer	static:021477cc
 arm9	static	0x02109dcc	arm	pointer	static:021477c8
 arm9	static	0x02109e30	arm	pointer	static:021477c4
 arm9	static	0x02109fc8	arm	pointer	static:021477c0
 arm9	static	0x0210a674	arm	pointer	static:021477bc
+arm9	static	0x0210a698	arm	pointer	static:021477b8
 arm9	static	0x0210a69c	arm	pointer	static:021477b4
 arm9	static	0x0210aa64	arm	pointer	static:0210aa60
+arm9	static	0x0210abdc	arm	pointer	static:021478e8
+arm9	static	0x0210abe0	arm	pointer	static:021478e4
+arm9	static	0x0210abe4	arm	pointer	static:021478e0
+arm9	static	0x0210abf0	arm	pointer	static:021478dc
+arm9	static	0x0210abf4	arm	pointer	static:021478d8
+arm9	static	0x0210abf8	arm	pointer	static:021478d4
 arm9	static	0x0210abfc	arm	pointer	static:021478d0
+arm9	static	0x0210ac74	arm	pointer	static:021478cc
+arm9	static	0x0210ac78	arm	pointer	static:021478c8
 arm9	static	0x0210ac7c	arm	pointer	static:021478c4
+arm9	static	0x0210ace8	arm	gap	
 arm9	static	0x0210acf4	arm	call	static:02119bc4
 arm9	static	0x0210afb8	arm	call	static:020a5470
 arm9	static	0x0210b140	arm	call	static:020a53dc
@@ -4788,6 +5331,7 @@ arm9	static	0x0210b790	arm	call	static:02119ba4
 arm9	static	0x0210b84c	arm	call	static:0210b9f8
 arm9	static	0x0210b978	arm	call	static:0211943c
 arm9	static	0x0210ba20	arm	call	static:02117260
+arm9	static	0x0210ba9c	arm	gap	
 arm9	static	0x0210bae4	arm	call	static:02107f20
 arm9	static	0x0210bbcc	arm	call	static:0210b660
 arm9	static	0x0210bc3c	arm	call	static:0210b678
@@ -4841,6 +5385,7 @@ arm9	static	0x0210e634	arm	call	static:02122f90
 arm9	static	0x0210e680	arm	call	static:02122f5c
 arm9	static	0x0210e6cc	arm	call	static:02122f28
 arm9	static	0x0210e718	arm	call	static:0210ce9c
+arm9	static	0x0210e728	arm	register_target	static:0211e068
 arm9	static	0x0210e738	arm	call	static:0211f8b0
 arm9	static	0x0210e748	arm	call	static:0211f8c0
 arm9	static	0x0210e758	arm	call	static:0211f3c4
@@ -4873,7 +5418,15 @@ arm9	static	0x021101c0	arm	call	static:02110170
 arm9	static	0x021102f0	arm	call	static:021102b4
 arm9	static	0x021103c8	arm	call	static:02113c48
 arm9	static	0x021103e4	arm	call	static:0210ffb8
+arm9	static	0x02110434	arm	pointer	static:021479d8
+arm9	static	0x02110464	arm	pointer	static:021479d4
 arm9	static	0x02110468	arm	pointer	static:021479d0
+arm9	static	0x021104a0	arm	pointer	static:021479cc
+arm9	static	0x021104a4	arm	pointer	static:021479c8
+arm9	static	0x021104a8	arm	pointer	static:021479c4
+arm9	static	0x021104ac	arm	pointer	static:021479c0
+arm9	static	0x021104b0	arm	pointer	static:021479bc
+arm9	static	0x021104b4	arm	pointer	static:021479b8
 arm9	static	0x021105d4	arm	pointer	static:021479b4
 arm9	static	0x021106c0	arm	call	static:021103d4
 arm9	static	0x0211071c	arm	pointer	static:0210acf0
@@ -4886,8 +5439,15 @@ arm9	static	0x0211107c	arm	pointer	static:02110714
 arm9	static	0x021114fc	arm	call	static:02111160
 arm9	static	0x0211157c	arm	call	static:021102a8
 arm9	static	0x0211158c	arm	call	static:02110018
+arm9	static	0x021115d0	arm	pointer	static:02147ab4
+arm9	static	0x02111600	arm	pointer	static:02147ab0
 arm9	static	0x0211160c	arm	pointer	static:02147aac
+arm9	static	0x02111644	arm	pointer	static:02147aa8
+arm9	static	0x0211165c	arm	pointer	static:02147aa4
+arm9	static	0x02111660	arm	pointer	static:02147aa0
 arm9	static	0x02111664	arm	pointer	static:02147a9c
+arm9	static	0x02111c28	arm	pointer	static:02147a98
+arm9	static	0x02111c2c	arm	pointer	static:02147a94
 arm9	static	0x02111c30	arm	pointer	static:02147a90
 arm9	static	0x02111de4	arm	call	static:020df778
 arm9	static	0x02111dfc	arm	call	static:02104554
@@ -4903,7 +5463,9 @@ arm9	static	0x02111f28	arm	call	static:0209f94c
 arm9	static	0x02111f74	arm	call	static:0209f2c0
 arm9	static	0x02111fb0	arm	call	static:0210d6cc
 arm9	static	0x02111ff4	arm	call	static:0211e1e0
+arm9	static	0x0211204c	arm	call	static:020d6e54
 arm9	static	0x0211205c	arm	call	static:020e53fc
+arm9	static	0x02112068	arm	call	static:020d6e3c
 arm9	static	0x02112078	arm	call	overlay_03:0216e558
 arm9	static	0x021120c4	arm	call	static:020e2adc
 arm9	static	0x021120e8	arm	call	static:020e2b40
@@ -4914,6 +5476,7 @@ arm9	static	0x0211217c	arm	call	static:020df4e0
 arm9	static	0x021121a8	arm	call	static:020e27b4
 arm9	static	0x021121cc	arm	call	static:020df768
 arm9	static	0x021121dc	arm	call	static:020e24c4
+arm9	static	0x02112238	arm	call	static:020d6dfc
 arm9	static	0x02112248	arm	call	static:021036e8
 arm9	static	0x02112274	arm	call	static:020a4294
 arm9	static	0x021122a0	arm	call	static:020a4f70
@@ -4952,6 +5515,7 @@ arm9	static	0x02112b38	arm	call	static:020e3a28
 arm9	static	0x02112b90	arm	call	overlay_06:0215b3cc
 arm9	static	0x02112bb8	arm	call	static:020e380c
 arm9	static	0x02112bfc	arm	call	static:020e3848
+arm9	static	0x02112c40	arm	call	static:020d6d70
 arm9	static	0x02112c50	arm	call	static:020e3824
 arm9	static	0x02112c7c	arm	call	static:020e2d44
 arm9	static	0x02112d04	arm	call	static:020dc7b0
@@ -4987,8 +5551,14 @@ arm9	static	0x02113654	arm	call	static:020dcf50
 arm9	static	0x02113664	arm	call	static:020f84bc
 arm9	static	0x02113684	arm	call	static:02113e5c
 arm9	static	0x021137a0	arm	pointer	static:02147b6c
+arm9	static	0x02113800	arm	pointer	static:02147b68
 arm9	static	0x0211380c	arm	pointer	static:02147b64
+arm9	static	0x02113858	arm	pointer	static:02147b60
+arm9	static	0x02113870	arm	pointer	static:02147b5c
+arm9	static	0x02113874	arm	pointer	static:02147b58
 arm9	static	0x02113878	arm	pointer	static:02147b54
+arm9	static	0x02113918	arm	pointer	static:02147b50
+arm9	static	0x0211391c	arm	pointer	static:02147b4c
 arm9	static	0x0211393c	arm	pointer	static:02147b48
 arm9	static	0x02113c98	arm	call	static:02110264
 arm9	static	0x02113d28	arm	call	static:0211020c
@@ -4999,19 +5569,53 @@ arm9	static	0x021144c8	arm	call	static:021138ec
 arm9	static	0x0211465c	arm	call	static:02113b9c
 arm9	static	0x02114708	arm	call	static:021222d8
 arm9	static	0x0211472c	arm	call	static:02121f68
+arm9	static	0x02114750	arm	gap	
+arm9	static	0x02114768	arm	gap	
+arm9	static	0x0211476c	arm	gap	
+arm9	static	0x02114770	arm	gap	
+arm9	static	0x02114774	arm	gap	
+arm9	static	0x0211478c	arm	gap	
+arm9	static	0x02114790	arm	gap	
+arm9	static	0x02114794	arm	gap	
 arm9	static	0x02114798	arm	call	static:0211e8b8
 arm9	static	0x021147bc	arm	call	static:02107f54
 arm9	static	0x021149f0	arm	call	static:02122714
 arm9	static	0x02114a2c	arm	call	static:02120f70
 arm9	static	0x02114af0	arm	call	static:021086d4
 arm9	static	0x02114b48	arm	pointer	static:02147c5c
+arm9	static	0x02114be8	arm	pointer	static:02147c58
+arm9	static	0x02114bec	arm	pointer	static:02147c54
+arm9	static	0x02114c04	arm	pointer	static:02147c50
 arm9	static	0x02114c08	arm	pointer	static:02147c4c
+arm9	static	0x02114e0c	arm	pointer	static:02147c48
+arm9	static	0x02114e10	arm	pointer	static:02147c44
 arm9	static	0x02114e14	arm	pointer	static:02147c40
+arm9	static	0x02114f20	arm	gap	
+arm9	static	0x02114f38	arm	gap	
+arm9	static	0x02114f50	arm	gap	
+arm9	static	0x02114f68	arm	gap	
+arm9	static	0x02114f6c	arm	gap	
+arm9	static	0x02114f70	arm	gap	
+arm9	static	0x02114f74	arm	gap	
 arm9	static	0x02114f78	arm	pointer	static:02147ca0
+arm9	static	0x0211501c	arm	pointer	static:02147d10
+arm9	static	0x02115034	arm	pointer	static:02147d0c
+arm9	static	0x02115038	arm	pointer	static:02147d08
+arm9	static	0x02115050	arm	pointer	static:02147d04
 arm9	static	0x02115054	arm	pointer	static:02147d00
+arm9	static	0x021150c4	arm	pointer	static:02147cfc
+arm9	static	0x021150c8	arm	pointer	static:02147cf8
 arm9	static	0x021150cc	arm	pointer	static:02147cf4
 arm9	static	0x02115158	arm	call	static:021150ac
 arm9	static	0x021154a0	arm	call	static:02115134
+arm9	static	0x02115644	arm	gap	
+arm9	static	0x0211565c	arm	gap	
+arm9	static	0x02115660	arm	gap	
+arm9	static	0x02115678	arm	gap	
+arm9	static	0x0211567c	arm	gap	
+arm9	static	0x02115680	arm	gap	
+arm9	static	0x02115684	arm	gap	
+arm9	static	0x02115688	arm	gap	
 arm9	static	0x02115698	arm	call	static:02112cf0
 arm9	static	0x021157c8	arm	call	static:0211c18c
 arm9	static	0x021157ec	arm	call	overlay_04:0215ae18
@@ -5020,6 +5624,11 @@ arm9	static	0x02115ad4	arm	call	static:02115a60
 arm9	static	0x02115c64	arm	call	static:02121004
 arm9	static	0x02115ddc	arm	call	static:021087f4
 arm9	static	0x02115f04	arm	call	static:02120c04
+arm9	static	0x02115f28	arm	pointer	static:0214801c
+arm9	static	0x02115f44	arm	pointer	static:02148018
+arm9	static	0x02115f50	arm	pointer	static:02148014
+arm9	static	0x02115f5c	arm	pointer	static:02148010
+arm9	static	0x02115f68	arm	pointer	static:0214800c
 arm9	static	0x02115f6c	arm	pointer	static:02148008
 arm9	static	0x02116058	arm	call	static:020eac8c
 arm9	static	0x02116064	arm	pointer	static:02148004
@@ -5030,6 +5639,7 @@ arm9	static	0x02116eb0	arm	call	static:02116bd4
 arm9	static	0x02116fdc	arm	call	static:021164e8
 arm9	static	0x021170cc	arm	call	static:021160a8
 arm9	static	0x021171dc	arm	call	static:02116384
+arm9	static	0x02117328	arm	pointer	static:02148000
 arm9	static	0x02117334	arm	pointer	static:02147ffc
 arm9	static	0x021173f0	arm	pointer	static:02147ff8
 arm9	static	0x021176ec	arm	call	static:02117d5c
@@ -5044,8 +5654,11 @@ arm9	static	0x0211844c	arm	pointer	static:02148254
 arm9	static	0x021184e4	arm	pointer	static:02148250
 arm9	static	0x0211851c	arm	pointer	static:0214824c
 arm9	static	0x021185d4	arm	pointer	static:02148248
+arm9	static	0x0211866c	arm	pointer	static:02148244
+arm9	static	0x02118670	arm	pointer	static:02148240
 arm9	static	0x02118674	arm	pointer	static:0214823c
 arm9	static	0x02118840	arm	pointer	static:02148238
+arm9	static	0x02118864	arm	pointer	static:02148234
 arm9	static	0x02118868	arm	pointer	static:02148230
 arm9	static	0x02118a94	arm	call	static:0210523c
 arm9	static	0x02118ab0	arm	call	static:02107a24
@@ -5063,6 +5676,7 @@ arm9	static	0x02119144	arm	call	static:0210e2a4
 arm9	static	0x02119170	arm	call	static:02119160
 arm9	static	0x02119268	arm	call	static:0210e25c
 arm9	static	0x02119288	arm	call	static:0210e280
+arm9	static	0x021192f0	arm	pointer	static:02148418
 arm9	static	0x02119338	arm	pointer	static:02148414
 arm9	static	0x0211937c	arm	pointer	static:02148410
 arm9	static	0x02119458	arm	pointer	static:0214840c
@@ -5070,17 +5684,22 @@ arm9	static	0x021194a0	arm	pointer	static:02148408
 arm9	static	0x02119504	arm	pointer	static:02148404
 arm9	static	0x0211969c	arm	pointer	static:02148400
 arm9	static	0x02119f98	arm	pointer	static:021483fc
+arm9	static	0x02119fbc	arm	pointer	static:021483f8
 arm9	static	0x02119fc0	arm	pointer	static:021483f4
 arm9	static	0x0211a620	arm	pointer	static:0211a61c
 arm9	static	0x0211a7c0	arm	call	static:021198d8
 arm9	static	0x0211aaa0	arm	call	static:0211a928
 arm9	static	0x0211ac40	arm	call	static:0211a9d4
 arm9	static	0x0211adb4	arm	call	static:0211a814
+arm9	static	0x0211ae30	arm	pointer	static:021485b8
 arm9	static	0x0211ae60	arm	pointer	static:021485b4
 arm9	static	0x0211ae90	arm	pointer	static:021485b0
 arm9	static	0x0211af64	arm	call	static:0211aff0
 arm9	static	0x0211afd8	arm	pointer	static:021485ac
+arm9	static	0x0211b03c	arm	pointer	static:021485a8
+arm9	static	0x0211b040	arm	pointer	static:021485a4
 arm9	static	0x0211b044	arm	pointer	static:021485a0
+arm9	static	0x0211b228	arm	pointer	static:0214859c
 arm9	static	0x0211b22c	arm	pointer	static:02148598
 arm9	static	0x0211b2b8	arm	pointer	static:02148594
 arm9	static	0x0211b564	arm	call	static:0211aea8
@@ -5148,36 +5767,70 @@ arm9	static	0x0211da0c	arm	call	static:021074e0
 arm9	static	0x0211db4c	arm	call	static:021075bc
 arm9	static	0x0211dbc8	arm	call	static:02107460
 arm9	static	0x0211dc28	arm	pointer	static:0214871c
+arm9	static	0x0211dc94	arm	pointer	static:02148718
 arm9	static	0x0211dca0	arm	pointer	static:02148714
 arm9	static	0x0211dccc	arm	pointer	static:02148710
+arm9	static	0x0211dd34	arm	pointer	static:0214870c
+arm9	static	0x0211dd38	arm	pointer	static:02148708
+arm9	static	0x0211dd3c	arm	pointer	static:02148704
+arm9	static	0x0211dd40	arm	pointer	static:02148700
+arm9	static	0x0211dd44	arm	pointer	static:021486fc
 arm9	static	0x0211dd48	arm	pointer	static:021486f8
 arm9	static	0x0211dd68	arm	pointer	static:02148f54
+arm9	static	0x0211dda8	arm	pointer	static:02148f50
 arm9	static	0x0211ddc0	arm	pointer	static:02148f4c
 arm9	static	0x0211ddf8	arm	pointer	static:02148f48
+arm9	static	0x0211de30	arm	pointer	static:02148f44
+arm9	static	0x0211de34	arm	pointer	static:02148f40
 arm9	static	0x0211de38	arm	pointer	static:02148f3c
 arm9	static	0x0211e018	arm	pointer	static:021123b8
+arm9	static	0x0211e064	arm	pointer	static:02148f38
 arm9	static	0x0211e070	arm	pointer	static:02148f34
 arm9	static	0x0211e108	arm	pointer	static:02148f30
 arm9	static	0x0211e3d8	arm	pointer	static:02149018
+arm9	static	0x0211e484	arm	pointer	static:02149014
+arm9	static	0x0211e488	arm	pointer	static:02149010
 arm9	static	0x0211e4a0	arm	pointer	static:0214900c
 arm9	static	0x0211e538	arm	pointer	static:02149008
+arm9	static	0x0211e670	arm	pointer	static:02149004
 arm9	static	0x0211e674	arm	pointer	static:02149000
 arm9	static	0x0211e7c8	arm	pointer	static:02148ffc
 arm9	static	0x0211e8ac	arm	pointer	static:02112064
+arm9	static	0x0211e8dc	arm	pointer	static:02149038
+arm9	static	0x0211e8f4	arm	pointer	static:02149034
+arm9	static	0x0211e8f8	arm	pointer	static:02149030
+arm9	static	0x0211e910	arm	pointer	static:0214902c
 arm9	static	0x0211e914	arm	pointer	static:02149028
+arm9	static	0x0211eb44	arm	pointer	static:02149024
 arm9	static	0x0211eb48	arm	pointer	static:02149020
 arm9	static	0x0211ebfc	arm	pointer	static:0214901c
+arm9	static	0x0211ed04	arm	gap	
+arm9	static	0x0211ed34	arm	gap	
 arm9	static	0x0211ed38	arm	pointer	static:02149aa0
+arm9	static	0x0211ed70	arm	gap	
+arm9	static	0x0211ed74	arm	gap	
+arm9	static	0x0211ed78	arm	gap	
+arm9	static	0x0211ed7c	arm	gap	
+arm9	static	0x0211ed80	arm	gap	
+arm9	static	0x0211ed84	arm	gap	
+arm9	static	0x0211ed88	arm	gap	
 arm9	static	0x0211ed94	arm	pointer	static:02149adc
 arm9	static	0x0211edc8	arm	pointer	static:02149ad8
 arm9	static	0x0211edf4	arm	pointer	static:02149ad4
 arm9	static	0x0211ee20	arm	pointer	static:02149ad0
+arm9	static	0x0211ee88	arm	pointer	static:02149acc
+arm9	static	0x0211ee8c	arm	pointer	static:02149ac8
+arm9	static	0x0211ee98	arm	pointer	static:02149ac4
+arm9	static	0x0211ee9c	arm	pointer	static:02149ac0
+arm9	static	0x0211eea0	arm	pointer	static:02149abc
 arm9	static	0x0211eeac	arm	pointer	static:02149ab8
 arm9	static	0x0211eecc	arm	call	static:020e9b40
 arm9	static	0x0211ef48	arm	call	static:020deb5c
+arm9	static	0x0211ef60	arm	pointer	static:02149b9c
 arm9	static	0x0211efb0	arm	pointer	static:02149b98
 arm9	static	0x0211f098	arm	pointer	static:02149b94
 arm9	static	0x0211f204	arm	pointer	static:02149b90
+arm9	static	0x0211f4a4	arm	pointer	static:02149b8c
 arm9	static	0x0211f4a8	arm	pointer	static:02149b88
 arm9	static	0x0211f60c	arm	pointer	static:02149b84
 arm9	static	0x0211fc00	arm	pointer	static:02149b80
@@ -5190,11 +5843,23 @@ arm9	static	0x021205b4	arm	call	static:0211ffc0
 arm9	static	0x02120854	arm	call	static:0212124c
 arm9	static	0x021208b0	arm	pointer	static:02120850
 arm9	static	0x021208e4	arm	pointer	static:0212084c
+arm9	static	0x02120918	arm	pointer	static:02120848
 arm9	static	0x0212091c	arm	pointer	static:02120844
 arm9	static	0x02120950	arm	pointer	static:02120840
+arm9	static	0x02120984	arm	pointer	static:0212083c
+arm9	static	0x021209a0	arm	pointer	static:02120838
+arm9	static	0x021209bc	arm	pointer	static:02120834
+arm9	static	0x021209c0	arm	pointer	static:02120830
+arm9	static	0x021209e0	arm	pointer	static:0212082c
 arm9	static	0x02120a00	arm	call	static:0211fcc0
 arm9	static	0x02120b64	arm	call	static:02120efc
+arm9	static	0x02120eac	arm	pointer	static:02149cbc
+arm9	static	0x02120edc	arm	pointer	static:02149cb8
 arm9	static	0x02120ee8	arm	pointer	static:02149cb4
+arm9	static	0x02120f28	arm	pointer	static:02149cb0
+arm9	static	0x02120f34	arm	pointer	static:02149cac
+arm9	static	0x02120f38	arm	pointer	static:02149ca8
+arm9	static	0x02120f3c	arm	pointer	static:02149ca4
 arm9	static	0x02120f40	arm	pointer	static:02149ca0
 arm9	static	0x02120f84	arm	pointer	static:02149c9c
 arm9	static	0x0212108c	arm	pointer	static:02149c98
@@ -5215,30 +5880,64 @@ arm9	static	0x02121d60	arm	call	static:0210d70c
 arm9	static	0x02121de4	arm	call	static:0210d764
 arm9	static	0x02121e58	arm	pointer	static:02149d84
 arm9	static	0x02121eb0	arm	pointer	static:02149d80
+arm9	static	0x02121ed8	arm	pointer	static:02149d7c
+arm9	static	0x02121ef0	arm	pointer	static:02149d78
+arm9	static	0x02121ef4	arm	pointer	static:02149d74
+arm9	static	0x02121ef8	arm	pointer	static:02149d70
 arm9	static	0x02121efc	arm	pointer	static:02149d6c
 arm9	static	0x02122064	arm	call	static:020e6e6c
 arm9	static	0x0212208c	arm	pointer	static:02149d68
 arm9	static	0x02122244	arm	call	static:02121fe8
+arm9	static	0x02122350	arm	pointer	static:02149f3c
+arm9	static	0x02122368	arm	pointer	static:02149f38
 arm9	static	0x0212236c	arm	pointer	static:02149f34
+arm9	static	0x02122438	arm	pointer	static:02149f30
+arm9	static	0x02122444	arm	pointer	static:02149f2c
+arm9	static	0x02122448	arm	pointer	static:02149f28
 arm9	static	0x0212244c	arm	pointer	static:02149f24
 arm9	static	0x02122480	arm	pointer	static:02149f20
+arm9	static	0x021226a4	arm	pointer	static:02149fa8
+arm9	static	0x021226bc	arm	pointer	static:02149fa4
+arm9	static	0x021226c0	arm	pointer	static:02149fa0
+arm9	static	0x021226d8	arm	pointer	static:02149f9c
 arm9	static	0x021226dc	arm	pointer	static:02149f98
+arm9	static	0x02122724	arm	pointer	static:02149f94
+arm9	static	0x02122730	arm	pointer	static:02149f90
 arm9	static	0x02122734	arm	pointer	static:02149f8c
+arm9	static	0x0212282c	arm	pointer	static:0214a038
 arm9	static	0x02122858	arm	pointer	static:0214a034
+arm9	static	0x021228c8	arm	pointer	static:0214a030
 arm9	static	0x021228f4	arm	pointer	static:0214a02c
 arm9	static	0x021229b0	arm	pointer	static:0214a028
+arm9	static	0x02122a80	arm	pointer	static:0214a024
 arm9	static	0x02122a94	arm	pointer	static:0214a020
 arm9	static	0x02122bbc	arm	pointer	static:0214a01c
 arm9	static	0x02122e78	arm	call	static:02122b68
+arm9	static	0x02122ffc	arm	pointer	static:0214a228
 arm9	static	0x02123014	arm	pointer	static:0214a224
+arm9	static	0x02123068	arm	pointer	static:0214a220
+arm9	static	0x02123080	arm	pointer	static:0214a21c
 arm9	static	0x02123084	arm	pointer	static:0214a218
+arm9	static	0x02123284	arm	pointer	static:0214a214
+arm9	static	0x02123290	arm	pointer	static:0214a210
 arm9	static	0x02123294	arm	pointer	static:0214a20c
+arm9	static	0x021233c4	arm	gap	
+arm9	static	0x021233dc	arm	pointer	static:0214a2b0
+arm9	static	0x0212340c	arm	pointer	static:0214a2ac
 arm9	static	0x02123418	arm	pointer	static:0214a2a8
+arm9	static	0x02123444	arm	pointer	static:0214a2a4
+arm9	static	0x02123454	arm	pointer	static:0214a2a0
+arm9	static	0x02123458	arm	pointer	static:0214a29c
 arm9	static	0x0212345c	arm	pointer	static:0214a298
+arm9	static	0x02123530	arm	pointer	static:0214a294
+arm9	static	0x0212353c	arm	pointer	static:0214a290
 arm9	static	0x02123550	arm	pointer	static:0214a28c
 arm9	static	0x0212394c	arm	pointer	static:0214a5e0
+arm9	static	0x02123a08	arm	pointer	static:0214a5dc
+arm9	static	0x02123a0c	arm	pointer	static:0214a5d8
 arm9	static	0x02123a24	arm	pointer	static:0214a5d4
 arm9	static	0x02123acc	arm	pointer	static:0214a5d0
+arm9	static	0x02123c24	arm	pointer	static:0214a5cc
 arm9	static	0x02123c28	arm	pointer	static:0214a5c8
 arm9	static	0x02123dbc	arm	pointer	static:0214a5c4
 arm9	static	0x02123ee0	arm	pointer	static:020e90a0
@@ -5250,9 +5949,23 @@ arm9	static	0x0212451c	arm	call	static:021247d4
 arm9	static	0x02124584	arm	call	static:021247c8
 arm9	static	0x021245ec	arm	call	static:020e8df4
 arm9	static	0x021248d0	arm	call	static:020e59d8
+arm9	static	0x02124904	arm	pointer	static:0214a620
+arm9	static	0x02124934	arm	pointer	static:0214a61c
 arm9	static	0x02124940	arm	pointer	static:0214a618
+arm9	static	0x02124978	arm	pointer	static:0214a614
+arm9	static	0x0212497c	arm	pointer	static:0214a610
+arm9	static	0x02124980	arm	pointer	static:0214a60c
 arm9	static	0x02124984	arm	pointer	static:0214a608
+arm9	static	0x02124b88	arm	pointer	static:0214a604
+arm9	static	0x02124b8c	arm	pointer	static:0214a600
+arm9	static	0x02124b90	arm	pointer	static:0214a5fc
+arm9	static	0x02124bac	arm	pointer	static:0214a640
+arm9	static	0x02124bc4	arm	pointer	static:0214a63c
 arm9	static	0x02124bdc	arm	pointer	static:0214a638
+arm9	static	0x02124c60	arm	pointer	static:0214a634
+arm9	static	0x02124c64	arm	pointer	static:0214a630
+arm9	static	0x02124c68	arm	pointer	static:0214a62c
+arm9	static	0x02124c6c	arm	pointer	static:0214a628
 arm9	static	0x02124c70	arm	pointer	static:0214a624
 arm9	itcm	0x01ff8000	thumb	call	overlay_19:0215a868
 arm9	itcm	0x01ff8020	thumb	call	overlay_19:0215a894
@@ -5271,14 +5984,29 @@ arm9	itcm	0x01ff8a30	arm	pointer	static:0203fce4
 arm9	itcm	0x01ff8aa0	arm	pointer	static:0203fce0
 arm9	itcm	0x01ff8e40	arm	pointer	static:0203fcdc
 arm9	itcm	0x01ff9184	arm	call	itcm:01ff8a60
+arm9	itcm	0x01ff9274	arm	gap	
+arm9	itcm	0x01ff929c	arm	gap	
 arm9	itcm	0x01ff92c0	arm	pointer	static:0203fccc
+arm9	itcm	0x01ff93c0	arm	gap	
+arm9	itcm	0x01ff93e8	arm	gap	
+arm9	itcm	0x01ff93f8	arm	gap	
+arm9	itcm	0x01ff9408	arm	gap	
+arm9	itcm	0x01ff9418	arm	gap	
 arm9	itcm	0x01ff9428	arm	pointer	itcm:01ff93f4
 arm9	itcm	0x01ff9600	arm	pointer	itcm:01ff9414
 arm9	itcm	0x01ff9b1c	arm	pointer	static:0203fcb0
 arm9	itcm	0x01ffa10c	arm	pointer	static:0203fcac
 arm9	itcm	0x01ffa590	arm	pointer	static:0203fca8
+arm9	itcm	0x01ffab98	arm	pointer	static:0203fca4
+arm9	itcm	0x01ffabc0	arm	pointer	static:0203fc94
+arm9	itcm	0x01ffabe4	arm	pointer	static:0203fca0
+arm9	itcm	0x01ffabf4	arm	pointer	static:0203fc90
 arm9	itcm	0x01ffac04	arm	pointer	itcm:01ffabf0
+arm9	itcm	0x01ffad84	arm	pointer	static:0203fc9c
+arm9	itcm	0x01ffad94	arm	pointer	static:0203fc8c
 arm9	itcm	0x01ffada4	arm	pointer	itcm:01ffad90
+arm9	itcm	0x01ffb024	arm	pointer	static:0203fc98
+arm9	itcm	0x01ffb034	arm	pointer	static:0203fc88
 arm9	itcm	0x01ffb044	arm	pointer	itcm:01ffb030
 arm9	itcm	0x01ffb34c	arm	pointer	static:0203fc84
 arm9	itcm	0x01ffd8f8	arm	call	itcm:01ffcfc4
@@ -5351,8 +6079,18 @@ arm7	wram	0x037faefc	arm	call	wram:037faa6c
 arm7	wram	0x037faf70	arm	call	wram:037f8f94
 arm7	wram	0x037fb31c	arm	call	wram:037f8f98
 arm7	wram	0x037fb458	arm	irq_handler	static:02380088
+arm7	wram	0x037fb4ac	arm	register_target	wram:038065d0
 arm7	wram	0x037fb5c8	arm	pointer	wram:03807950
+arm7	wram	0x037fb620	arm	gap	
+arm7	wram	0x037fb630	arm	gap	
+arm7	wram	0x037fb640	arm	gap	
+arm7	wram	0x037fb650	arm	gap	
+arm7	wram	0x037fb660	arm	gap	
+arm7	wram	0x037fb670	arm	gap	
+arm7	wram	0x037fb680	arm	gap	
+arm7	wram	0x037fb690	arm	gap	
 arm7	wram	0x037fb6a0	arm	pointer	wram:037fb62c
+arm7	wram	0x037fb734	arm	gap	
 arm7	wram	0x037fb738	arm	call	wram:037fdd80
 arm7	wram	0x037fb76c	arm	call	wram:037fdc60
 arm7	wram	0x037fb7a8	arm	call	wram:037f84a4
@@ -5365,6 +6103,8 @@ arm7	wram	0x037fb934	arm	call	main:027e7e70
 arm7	wram	0x037fb9cc	arm	call	wram:03806ba8
 arm7	wram	0x037fb9fc	arm	call	wram:037fbc00
 arm7	wram	0x037fba0c	arm	call	wram:03806764
+arm7	wram	0x037fba14	arm	gap	
+arm7	wram	0x037fba18	arm	gap	
 arm7	wram	0x037fba1c	arm	call	wram:03806780
 arm7	wram	0x037fba3c	arm	register_target	wram:037fb92c
 arm7	wram	0x037fba5c	arm	call	wram:03806b34
@@ -5372,9 +6112,11 @@ arm7	wram	0x037fba7c	arm	register_target	wram:037fba2c
 arm7	wram	0x037fbb00	arm	register_target	wram:037fba4c
 arm7	wram	0x037fbb8c	arm	register_target	wram:037fba6c
 arm7	wram	0x037fbbd4	arm	call	wram:037fc7fc
+arm7	wram	0x037fbc4c	arm	gap	
 arm7	wram	0x037fbc50	arm	call	main:027e0144
 arm7	wram	0x037fbc88	arm	call	main:027e0110
 arm7	wram	0x037fbcc0	arm	call	wram:037fc274
+arm7	wram	0x037fbcf4	arm	gap	
 arm7	wram	0x037fbd00	arm	call	wram:03806ad4
 arm7	wram	0x037fbd70	arm	call	wram:03802b74
 arm7	wram	0x037fbe20	arm	call	wram:037fc010
@@ -5627,6 +6369,9 @@ arm7	wram	0x0380301c	arm	pointer	wram:03803a6c
 arm7	wram	0x038030ec	arm	pointer	wram:03803a88
 arm7	wram	0x03803154	arm	call	wram:03803120
 arm7	wram	0x03803200	arm	call	wram:03803060
+arm7	wram	0x03803244	arm	gap	
+arm7	wram	0x038032ac	arm	gap	
+arm7	wram	0x038032f8	arm	gap	
 arm7	wram	0x0380333c	arm	call	wram:03803134
 arm7	wram	0x038033cc	arm	call	wram:038030fc
 arm7	wram	0x038033e4	arm	pointer	wram:038033e0
@@ -5641,7 +6386,17 @@ arm7	wram	0x0380375c	arm	pointer	wram:03803610
 arm7	wram	0x03803854	arm	call	wram:03803708
 arm7	wram	0x038038f4	arm	call	wram:0380366c
 arm7	wram	0x03803970	arm	call	wram:03803830
+arm7	wram	0x03803a08	arm	gap	
+arm7	wram	0x03803a1c	arm	gap	
+arm7	wram	0x03803a38	arm	gap	
+arm7	wram	0x03803a54	arm	gap	
+arm7	wram	0x03803a70	arm	gap	
+arm7	wram	0x03803a8c	arm	gap	
 arm7	wram	0x03803aac	arm	pointer	wram:038074bc
+arm7	wram	0x03803ac8	arm	gap	
+arm7	wram	0x03803acc	arm	gap	
+arm7	wram	0x03803ad0	arm	gap	
+arm7	wram	0x03803ad4	arm	gap	
 arm7	wram	0x03803ae4	arm	call	wram:03803c00
 arm7	wram	0x03803b2c	arm	call	wram:03803d1c
 arm7	wram	0x03803b4c	arm	call	wram:037f8510
@@ -5709,6 +6464,7 @@ arm7	wram	0x0380629c	arm	call	wram:03804288
 arm7	wram	0x038062dc	arm	call	wram:03805b6c
 arm7	wram	0x038063a4	arm	call	wram:03805b80
 arm7	wram	0x0380646c	arm	irq_handler	wram:03806684
+arm7	wram	0x03806558	arm	gap	
 arm7	wram	0x038065f0	arm	call	wram:03805e94
 arm7	wram	0x0380663c	arm	call	wram:03805df8
 arm7	wram	0x038066a8	arm	call	wram:03805e90
@@ -5755,6 +6511,11 @@ arm7	main	0x027e04f8	arm	pointer	main:027e07a0
 arm7	main	0x027e0560	arm	call	main:027e239c
 arm7	main	0x027e05e0	arm	call	main:027e615c
 arm7	main	0x027e05ec	arm	call	wram:03805a7c
+arm7	main	0x027e07a4	arm	call	main:027e1bac
+arm7	main	0x027e07d8	arm	call	main:027e1bb8
+arm7	main	0x027e0a30	arm	call	main:027e1bc4
+arm7	main	0x027e0bb4	arm	call	main:027e1bd0
+arm7	main	0x027e0be8	arm	call	main:027e1bdc
 arm7	main	0x027e0c1c	arm	call	main:027e1c3c
 arm7	main	0x027e0cf4	arm	call	main:027e1c0c
 arm7	main	0x027e0dcc	arm	call	main:027e1c30
@@ -5762,10 +6523,14 @@ arm7	main	0x027e10ac	arm	pointer	main:027e1420
 arm7	main	0x027e1144	arm	call	main:027e1c18
 arm7	main	0x027e1424	arm	call	main:027e15c0
 arm7	main	0x027e14b4	arm	call	main:027e1c24
+arm7	main	0x027e18bc	arm	call	main:027e1be8
+arm7	main	0x027e190c	arm	call	main:027e1c00
+arm7	main	0x027e1a50	arm	call	main:027e1bf4
 arm7	main	0x027e1aa0	arm	call	main:027e1c48
 arm7	main	0x027e1aa4	arm	call	main:027e10fc
 arm7	main	0x027e1ae0	arm	call	main:027e1cdc
 arm7	main	0x027e1c68	arm	pointer	main:027e0790
+arm7	main	0x027e1d00	arm	pointer	main:027f6c98
 arm7	main	0x027e1d04	arm	pointer	main:027e0798
 arm7	main	0x027e1dbc	arm	pointer	main:027e1e90
 arm7	main	0x027e1e0c	arm	call	main:027e2da0
@@ -5886,6 +6651,7 @@ arm7	main	0x027e7c5c	arm	pointer	main:027f6c5c
 arm7	main	0x027e7d14	arm	pointer	main:027f6cd0
 arm7	main	0x027e7d7c	arm	call	main:027e7dec
 arm7	main	0x027e7db8	arm	pointer	main:027f6cd4
+arm7	main	0x027e7e1c	arm	pointer	main:027f6cd8
 arm7	main	0x027e7e30	arm	call	main:027e0124
 arm7	main	0x027e7e44	arm	call	main:027e0754
 arm7	main	0x027e802c	arm	call	main:027eebdc
@@ -5921,6 +6687,7 @@ arm7	main	0x027e8aa0	arm	call	wram:037f93b8
 arm7	main	0x027e8abc	arm	call	wram:037f94e0
 arm7	main	0x027e8b30	arm	register_target	main:027e8b54
 arm7	main	0x027e8b44	arm	call	main:027e9728
+arm7	main	0x027e8b5c	arm	gap	
 arm7	main	0x027e8b68	arm	call	main:027e7f60
 arm7	main	0x027e8bb4	arm	call	main:027e7fa0
 arm7	main	0x027e8d3c	arm	call	main:027e7fac
@@ -6030,6 +6797,7 @@ arm7	main	0x027ebd14	arm	register_target	main:027e8b38
 arm7	main	0x027ebd88	arm	call	wram:037f9300
 arm7	main	0x027ebdb4	arm	call	main:027e7f54
 arm7	main	0x027ebdd0	arm	pointer	main:027f6d3c
+arm7	main	0x027ebe38	arm	gap	
 arm7	main	0x027ebe40	arm	call	main:027e7f58
 arm7	main	0x027ebe78	arm	call	main:027f3e50
 arm7	main	0x027ebfa4	arm	call	wram:037fa784
@@ -6040,11 +6808,18 @@ arm7	main	0x027ec1f4	arm	call	main:027f0fc8
 arm7	main	0x027ec2f0	arm	call	main:027eb288
 arm7	main	0x027ec36c	arm	call	main:027f0f3c
 arm7	main	0x027ec3e8	arm	call	main:027e8378
+arm7	main	0x027ec438	arm	pointer	main:027f6d24
+arm7	main	0x027ec45c	arm	gap	
 arm7	main	0x027ec488	arm	pointer	main:027f6d04
+arm7	main	0x027ec708	arm	gap	
 arm7	main	0x027ec744	arm	pointer	main:027f6d00
+arm7	main	0x027ec7f8	arm	gap	
 arm7	main	0x027ec834	arm	pointer	main:027f6cfc
+arm7	main	0x027ec8f0	arm	gap	
 arm7	main	0x027ec92c	arm	pointer	main:027f6cf8
+arm7	main	0x027eca08	arm	gap	
 arm7	main	0x027eca40	arm	pointer	main:027f6cf4
+arm7	main	0x027ecadc	arm	gap	
 arm7	main	0x027ecb3c	arm	pointer	main:027f6cf0
 arm7	main	0x027ecd30	arm	pointer	main:027f71a4
 arm7	main	0x027ece10	arm	pointer	main:027f719c
@@ -6058,26 +6833,63 @@ arm7	main	0x027ed604	arm	pointer	main:027f7164
 arm7	main	0x027ed748	arm	pointer	main:027f715c
 arm7	main	0x027ed7f4	arm	pointer	main:027f7154
 arm7	main	0x027ed834	arm	pointer	main:027f70cc
+arm7	main	0x027ed918	arm	gap	
+arm7	main	0x027ed940	arm	gap	
+arm7	main	0x027ed968	arm	gap	
+arm7	main	0x027ed990	arm	gap	
 arm7	main	0x027ed9dc	arm	pointer	main:027f70a4
+arm7	main	0x027eda14	arm	gap	
+arm7	main	0x027eda50	arm	gap	
+arm7	main	0x027edab0	arm	gap	
+arm7	main	0x027edaec	arm	gap	
 arm7	main	0x027edb18	arm	pointer	main:027f722c
+arm7	main	0x027edb4c	arm	gap	
+arm7	main	0x027edb74	arm	gap	
+arm7	main	0x027edba4	arm	gap	
+arm7	main	0x027edbe0	arm	gap	
+arm7	main	0x027edc08	arm	gap	
+arm7	main	0x027edc30	arm	gap	
+arm7	main	0x027edc60	arm	gap	
+arm7	main	0x027edc90	arm	gap	
+arm7	main	0x027edcb8	arm	gap	
+arm7	main	0x027edce0	arm	gap	
+arm7	main	0x027edd08	arm	gap	
+arm7	main	0x027edd30	arm	gap	
+arm7	main	0x027edd68	arm	gap	
 arm7	main	0x027edd90	arm	pointer	main:027f71b4
 arm7	main	0x027eddc8	arm	pointer	main:027f71ac
 arm7	main	0x027edf00	arm	pointer	main:027f70fc
 arm7	main	0x027edf70	arm	pointer	main:027f70f4
 arm7	main	0x027edfbc	arm	pointer	main:027f70ec
 arm7	main	0x027ee000	arm	pointer	main:027f70e4
+arm7	main	0x027ee044	arm	gap	
+arm7	main	0x027ee064	arm	gap	
 arm7	main	0x027ee07c	arm	pointer	main:027f7304
 arm7	main	0x027ee0c4	arm	pointer	main:027f72fc
 arm7	main	0x027ee10c	arm	pointer	main:027f72f4
+arm7	main	0x027ee154	arm	gap	
 arm7	main	0x027ee1ac	arm	pointer	main:027f72e4
+arm7	main	0x027ee2b8	arm	gap	
+arm7	main	0x027ee2d8	arm	gap	
+arm7	main	0x027ee2f0	arm	gap	
+arm7	main	0x027ee308	arm	gap	
+arm7	main	0x027ee320	arm	gap	
+arm7	main	0x027ee33c	arm	gap	
+arm7	main	0x027ee354	arm	gap	
 arm7	main	0x027ee36c	arm	pointer	main:027f72a4
+arm7	main	0x027ee3b4	arm	gap	
+arm7	main	0x027ee3cc	arm	gap	
+arm7	main	0x027ee3e4	arm	gap	
+arm7	main	0x027ee3fc	arm	gap	
 arm7	main	0x027ee414	arm	pointer	main:027f727c
 arm7	main	0x027ee470	arm	pointer	main:027f7274
+arm7	main	0x027ee4b8	arm	gap	
 arm7	main	0x027ee4d0	arm	pointer	main:027f7264
 arm7	main	0x027ee518	arm	pointer	main:027f725c
 arm7	main	0x027ee60c	arm	call	wram:037f9d34
 arm7	main	0x027ee6b4	arm	call	main:027ee9ac
 arm7	main	0x027ee804	arm	pointer	main:027f714c
+arm7	main	0x027eea78	arm	gap	
 arm7	main	0x027eeaa0	arm	pointer	main:027f713c
 arm7	main	0x027eeb00	arm	pointer	main:027f7134
 arm7	main	0x027eeb6c	arm	pointer	main:027f712c
@@ -6124,6 +6936,7 @@ arm7	main	0x027f0b50	arm	call	main:027eed68
 arm7	main	0x027f0ba8	arm	call	main:027eed58
 arm7	main	0x027f0bec	arm	call	main:027eae68
 arm7	main	0x027f0c40	arm	pointer	wram:037fb2b8
+arm7	main	0x027f0d60	arm	pointer	wram:037fb284
 arm7	main	0x027f0dd4	arm	pointer	wram:037fb280
 arm7	main	0x027f12a4	arm	pointer	wram:037fb27c
 arm7	main	0x027f143c	arm	call	main:027f17f0
@@ -6153,6 +6966,7 @@ arm7	main	0x027f3eb4	arm	call	wram:037facbc
 arm7	main	0x027f3f98	arm	call	wram:037fac40
 arm7	main	0x027f4160	arm	call	wram:037fac88
 arm7	main	0x027f4318	arm	pointer	main:027f6d08
+arm7	main	0x027f45fc	arm	pointer	main:027f6d38
 arm7	main	0x027f464c	arm	call	wram:037f8f90
 arm7	main	0x027f4684	arm	call	main:027f3e68
 arm7	main	0x027f47e0	arm	call	main:027e7eb8
@@ -6221,15 +7035,18 @@ arm9	overlay_00	0x0215a240	arm	pointer	overlay_00:0215a23c
 arm9	overlay_00	0x0215a2bc	arm	pointer	overlay_00:0215a238
 arm9	overlay_00	0x0215a348	arm	call	overlay_00:0215a0cc
 arm9	overlay_00	0x0215a558	arm	call	overlay_00:0215a3b8
+arm9	overlay_00	0x0215a628	arm	pointer	overlay_00:0215a544
 arm9	overlay_01	0x0215a0c0	arm	pointer	static:02000b10
 arm9	overlay_01	0x0215a150	arm	pointer	overlay_01:0215a14c
 arm9	overlay_01	0x0215a174	arm	pointer	overlay_01:0215a148
 arm9	overlay_01	0x0215a190	arm	call	overlay_01:0215a0cc
 arm9	overlay_01	0x0215a2f4	arm	call	overlay_01:0215a204
+arm9	overlay_01	0x0215a450	arm	pointer	overlay_01:0215a2ec
 arm9	overlay_01	0x0215a454	arm	call	overlay_01:0215a0e8
 arm9	overlay_01	0x0215a468	arm	call	overlay_01:0215a158
 arm9	overlay_01	0x0215a680	arm	call	overlay_01:0215a17c
 arm9	overlay_01	0x0215a760	arm	call	overlay_01:0215a6a4
+arm9	overlay_01	0x0215a8dc	arm	call	static:020df5b0
 arm9	overlay_01	0x0215a9bc	arm	call	overlay_01:0215a6a0
 arm9	overlay_01	0x0215ae3c	arm	call	overlay_01:0215a2c4
 arm9	overlay_01	0x0215b978	arm	call	overlay_01:0215ae14
@@ -7079,10 +7896,20 @@ arm9	overlay_03	0x021733d8	arm	pointer	static:02137f6c
 arm9	overlay_03	0x02173414	arm	pointer	static:02137f68
 arm9	overlay_03	0x021734dc	arm	pointer	static:02137f64
 arm9	overlay_03	0x02173518	arm	call	overlay_03:02173090
+arm9	overlay_03	0x02174310	arm	gap	
+arm9	overlay_03	0x0217431c	arm	gap	
+arm9	overlay_03	0x02174328	arm	gap	
+arm9	overlay_03	0x02174334	arm	gap	
+arm9	overlay_03	0x02174340	arm	gap	
 arm9	overlay_03	0x0217434c	arm	pointer	overlay_03:02174318
 arm9	overlay_03	0x02174690	arm	pointer	static:02137f4c
 arm9	overlay_03	0x0217472c	arm	pointer	static:02137f48
+arm9	overlay_03	0x021747c8	arm	gap	
 arm9	overlay_03	0x021747d4	arm	pointer	overlay_03:021747d0
+arm9	overlay_03	0x021750b4	arm	gap	
+arm9	overlay_03	0x021750c0	arm	gap	
+arm9	overlay_03	0x021750cc	arm	gap	
+arm9	overlay_03	0x021750d8	arm	gap	
 arm9	overlay_03	0x021750e4	arm	pointer	static:02137f30
 arm9	overlay_03	0x02175128	arm	pointer	static:02137f2c
 arm9	overlay_03	0x02175168	arm	pointer	static:02137f28
@@ -7101,14 +7928,17 @@ arm9	overlay_03	0x02175db8	arm	pointer	static:02137f00
 arm9	overlay_03	0x02176018	arm	pointer	static:02137efc
 arm9	overlay_03	0x021761f8	arm	pointer	static:02137ef8
 arm9	overlay_03	0x02176378	arm	pointer	static:02137ef4
+arm9	overlay_03	0x021766f8	arm	gap	
 arm9	overlay_03	0x02176708	arm	pointer	static:02137eec
 arm9	overlay_03	0x02176ae4	arm	pointer	static:02137ee8
 arm9	overlay_03	0x02176bfc	arm	pointer	static:02137ee4
 arm9	overlay_03	0x02176d08	arm	pointer	static:02137ee0
+arm9	overlay_03	0x02176e20	arm	gap	
 arm9	overlay_03	0x02176e30	arm	pointer	overlay_03:02176704
 arm9	overlay_03	0x02177274	arm	pointer	static:02137ed8
 arm9	overlay_03	0x02177368	arm	pointer	static:02137ed4
 arm9	overlay_03	0x02177428	arm	pointer	static:02137ed0
+arm9	overlay_03	0x021774e8	arm	gap	
 arm9	overlay_03	0x021774ec	arm	pointer	static:02137ec8
 arm9	overlay_03	0x021775ac	arm	pointer	static:02137ec4
 arm9	overlay_03	0x021778d0	arm	pointer	static:02137ec0
@@ -7147,6 +7977,10 @@ arm9	overlay_03	0x021794fc	arm	call	overlay_03:02178430
 arm9	overlay_03	0x02179a30	arm	pointer	static:02137e20
 arm9	overlay_03	0x02179a54	arm	pointer	static:02137e1c
 arm9	overlay_03	0x02179a78	arm	call	overlay_03:02179a48
+arm9	overlay_03	0x02179cd4	arm	gap	
+arm9	overlay_03	0x02179ce4	arm	gap	
+arm9	overlay_03	0x02179cf4	arm	gap	
+arm9	overlay_03	0x02179d04	arm	gap	
 arm9	overlay_03	0x02179d14	arm	pointer	overlay_03:02179ce0
 arm9	overlay_03	0x0217a1b0	arm	pointer	static:02137eb8
 arm9	overlay_03	0x0217a288	arm	pointer	static:02137eb4
@@ -7179,8 +8013,51 @@ arm9	overlay_03	0x0217b2d4	arm	pointer	static:02137d40
 arm9	overlay_03	0x0217b3a0	arm	pointer	static:02137d30
 arm9	overlay_03	0x0217b46c	arm	pointer	static:02137d20
 arm9	overlay_03	0x0217b538	arm	pointer	static:02137d10
+arm9	overlay_03	0x0217b604	arm	gap	
+arm9	overlay_03	0x0217b61c	arm	gap	
+arm9	overlay_03	0x0217b634	arm	gap	
+arm9	overlay_03	0x0217b64c	arm	gap	
+arm9	overlay_03	0x0217b664	arm	gap	
+arm9	overlay_03	0x0217b67c	arm	gap	
+arm9	overlay_03	0x0217b694	arm	gap	
+arm9	overlay_03	0x0217b6ac	arm	gap	
+arm9	overlay_03	0x0217b6c4	arm	gap	
+arm9	overlay_03	0x0217b6dc	arm	gap	
+arm9	overlay_03	0x0217b6f4	arm	gap	
+arm9	overlay_03	0x0217b70c	arm	gap	
+arm9	overlay_03	0x0217b724	arm	gap	
+arm9	overlay_03	0x0217b73c	arm	gap	
+arm9	overlay_03	0x0217b754	arm	gap	
+arm9	overlay_03	0x0217b76c	arm	gap	
+arm9	overlay_03	0x0217b784	arm	gap	
+arm9	overlay_03	0x0217b79c	arm	gap	
+arm9	overlay_03	0x0217b7b4	arm	gap	
+arm9	overlay_03	0x0217b7cc	arm	gap	
+arm9	overlay_03	0x0217b7e4	arm	gap	
+arm9	overlay_03	0x0217b7fc	arm	gap	
+arm9	overlay_03	0x0217b814	arm	gap	
+arm9	overlay_03	0x0217b82c	arm	gap	
+arm9	overlay_03	0x0217b844	arm	gap	
+arm9	overlay_03	0x0217b85c	arm	gap	
+arm9	overlay_03	0x0217b874	arm	gap	
+arm9	overlay_03	0x0217b88c	arm	gap	
+arm9	overlay_03	0x0217b8a4	arm	gap	
+arm9	overlay_03	0x0217b8bc	arm	gap	
+arm9	overlay_03	0x0217b8d4	arm	gap	
+arm9	overlay_03	0x0217b8ec	arm	gap	
+arm9	overlay_03	0x0217b904	arm	gap	
+arm9	overlay_03	0x0217b91c	arm	gap	
+arm9	overlay_03	0x0217b934	arm	gap	
+arm9	overlay_03	0x0217b94c	arm	gap	
+arm9	overlay_03	0x0217b964	arm	gap	
+arm9	overlay_03	0x0217b97c	arm	gap	
+arm9	overlay_03	0x0217b994	arm	gap	
+arm9	overlay_03	0x0217b9ac	arm	gap	
+arm9	overlay_03	0x0217b9c4	arm	gap	
+arm9	overlay_03	0x0217b9dc	arm	gap	
 arm9	overlay_03	0x0217b9f4	arm	pointer	static:02137d0c
 arm9	overlay_03	0x0217bab8	arm	pointer	static:02137d08
+arm9	overlay_03	0x0217bb7c	arm	gap	
 arm9	overlay_03	0x0217bb90	arm	pointer	static:02137d00
 arm9	overlay_03	0x0217bc20	arm	pointer	static:02137cfc
 arm9	overlay_03	0x0217bcac	arm	pointer	static:02137cf8
@@ -7191,6 +8068,11 @@ arm9	overlay_03	0x0217c23c	arm	pointer	static:02137cec
 arm9	overlay_03	0x0217c300	arm	pointer	static:02137ce8
 arm9	overlay_03	0x0217c3c4	arm	pointer	static:02137ce4
 arm9	overlay_03	0x0217c488	arm	pointer	static:02137ce0
+arm9	overlay_03	0x0217c54c	arm	gap	
+arm9	overlay_03	0x0217c558	arm	gap	
+arm9	overlay_03	0x0217c564	arm	gap	
+arm9	overlay_03	0x0217c570	arm	gap	
+arm9	overlay_03	0x0217c57c	arm	gap	
 arm9	overlay_03	0x0217c588	arm	pointer	overlay_03:0217c554
 arm9	overlay_03	0x0217cd5c	arm	call	overlay_03:0217c8b0
 arm9	overlay_03	0x0217ced4	arm	pointer	static:02137cc8
@@ -7207,6 +8089,8 @@ arm9	overlay_03	0x0217d46c	arm	pointer	static:0213790c
 arm9	overlay_03	0x0217d500	arm	pointer	static:02137908
 arm9	overlay_03	0x0217d594	arm	pointer	static:02137904
 arm9	overlay_03	0x0217d628	arm	pointer	static:02137900
+arm9	overlay_03	0x0217d6fc	arm	gap	
+arm9	overlay_03	0x0217d70c	arm	gap	
 arm9	overlay_03	0x0217d71c	arm	pointer	overlay_03:0217d708
 arm9	overlay_03	0x0217d904	arm	pointer	static:021378f4
 arm9	overlay_03	0x0217d954	arm	pointer	static:021378f0
@@ -7214,6 +8098,8 @@ arm9	overlay_03	0x0217d9a4	arm	pointer	static:021378ec
 arm9	overlay_03	0x0217da88	arm	pointer	static:021378e8
 arm9	overlay_03	0x0217db6c	arm	pointer	static:021378e4
 arm9	overlay_03	0x0217dbbc	arm	pointer	static:021378e0
+arm9	overlay_03	0x0217dc0c	arm	gap	
+arm9	overlay_03	0x0217dc18	arm	gap	
 arm9	overlay_03	0x0217dc24	arm	pointer	overlay_03:0217dc14
 arm9	overlay_03	0x0217ddb4	arm	pointer	static:021378d4
 arm9	overlay_03	0x0217de78	arm	pointer	static:021378d0
@@ -7267,6 +8153,8 @@ arm9	overlay_03	0x021816e8	arm	pointer	static:02137940
 arm9	overlay_03	0x021818dc	arm	call	overlay_03:0217f0e4
 arm9	overlay_03	0x02181b5c	arm	call	overlay_03:0217f3fc
 arm9	overlay_03	0x02181dc0	arm	call	overlay_03:0217efe0
+arm9	overlay_03	0x0218201c	arm	gap	
+arm9	overlay_03	0x02182028	arm	gap	
 arm9	overlay_03	0x02182034	arm	pointer	overlay_03:02182024
 arm9	overlay_03	0x0218229c	arm	pointer	static:021378cc
 arm9	overlay_03	0x021822d4	arm	pointer	static:021378c8
@@ -7298,6 +8186,14 @@ arm9	overlay_03	0x021828ec	arm	pointer	static:02137864
 arm9	overlay_03	0x02182924	arm	pointer	static:02137860
 arm9	overlay_03	0x0218295c	arm	pointer	static:0213785c
 arm9	overlay_03	0x02182994	arm	pointer	static:02137858
+arm9	overlay_03	0x021829ec	arm	gap	
+arm9	overlay_03	0x021829f8	arm	gap	
+arm9	overlay_03	0x02182a04	arm	gap	
+arm9	overlay_03	0x02182a10	arm	gap	
+arm9	overlay_03	0x02182a1c	arm	gap	
+arm9	overlay_03	0x02182a28	arm	gap	
+arm9	overlay_03	0x02182a34	arm	gap	
+arm9	overlay_03	0x02182a40	arm	gap	
 arm9	overlay_03	0x02182a4c	arm	pointer	static:02137834
 arm9	overlay_03	0x02182a84	arm	pointer	static:02137830
 arm9	overlay_03	0x02182adc	arm	pointer	static:0213782c
@@ -7312,6 +8208,7 @@ arm9	overlay_03	0x02182e0c	arm	pointer	static:02137810
 arm9	overlay_03	0x02182e98	arm	pointer	static:0213780c
 arm9	overlay_03	0x02182f24	arm	pointer	static:02137808
 arm9	overlay_03	0x02182fb0	arm	pointer	static:02137804
+arm9	overlay_03	0x0218303c	arm	gap	
 arm9	overlay_03	0x02183048	arm	pointer	static:021377fc
 arm9	overlay_03	0x021830d4	arm	pointer	static:021377f8
 arm9	overlay_03	0x02183160	arm	pointer	static:021377f4
@@ -7319,6 +8216,8 @@ arm9	overlay_03	0x0218332c	arm	pointer	static:021377f0
 arm9	overlay_03	0x021834bc	arm	pointer	static:021377ec
 arm9	overlay_03	0x0218364c	arm	pointer	static:021377e8
 arm9	overlay_03	0x02183698	arm	pointer	static:021377e4
+arm9	overlay_03	0x021836e4	arm	gap	
+arm9	overlay_03	0x021836f4	arm	gap	
 arm9	overlay_03	0x02183704	arm	pointer	overlay_03:021836f0
 arm9	overlay_03	0x0218390c	arm	pointer	static:021377d8
 arm9	overlay_03	0x02183958	arm	pointer	static:021377d4
@@ -7340,23 +8239,39 @@ arm9	overlay_03	0x02184590	arm	pointer	static:0213779c
 arm9	overlay_03	0x02184604	arm	pointer	static:02137798
 arm9	overlay_03	0x02184678	arm	pointer	static:02137794
 arm9	overlay_03	0x021846b4	arm	pointer	static:02137790
+arm9	overlay_03	0x021846f0	arm	gap	
 arm9	overlay_03	0x02184714	arm	pointer	static:02137788
+arm9	overlay_03	0x02184750	arm	gap	
+arm9	overlay_03	0x02184774	arm	gap	
+arm9	overlay_03	0x02184798	arm	gap	
 arm9	overlay_03	0x021847a4	arm	pointer	static:02137778
 arm9	overlay_03	0x021847cc	arm	pointer	static:02137774
 arm9	overlay_03	0x0218480c	arm	pointer	static:02137770
 arm9	overlay_03	0x02184848	arm	pointer	static:0213776c
 arm9	overlay_03	0x02184884	arm	pointer	static:02137768
+arm9	overlay_03	0x021848c0	arm	gap	
+arm9	overlay_03	0x021848e4	arm	gap	
+arm9	overlay_03	0x02184908	arm	gap	
+arm9	overlay_03	0x0218492c	arm	gap	
 arm9	overlay_03	0x02184938	arm	pointer	static:02137754
 arm9	overlay_03	0x02184960	arm	pointer	static:02137750
 arm9	overlay_03	0x021849a0	arm	pointer	static:0213774c
 arm9	overlay_03	0x021849d8	arm	pointer	static:02137748
+arm9	overlay_03	0x02184a10	arm	gap	
 arm9	overlay_03	0x02184a24	arm	pointer	static:02137740
 arm9	overlay_03	0x02184a5c	arm	pointer	static:0213773c
+arm9	overlay_03	0x02184a94	arm	gap	
+arm9	overlay_03	0x02184aa4	arm	gap	
+arm9	overlay_03	0x02184ab0	arm	gap	
 arm9	overlay_03	0x02184ac0	arm	pointer	static:0213772c
 arm9	overlay_03	0x02184af8	arm	pointer	static:02137728
 arm9	overlay_03	0x02184b30	arm	pointer	static:02137724
 arm9	overlay_03	0x02184b68	arm	pointer	static:02137720
+arm9	overlay_03	0x02184ba0	arm	gap	
 arm9	overlay_03	0x02184bb4	arm	pointer	static:02137718
+arm9	overlay_03	0x02184bec	arm	gap	
+arm9	overlay_03	0x02184bfc	arm	gap	
+arm9	overlay_03	0x02184c08	arm	gap	
 arm9	overlay_03	0x02184c18	arm	pointer	static:02137708
 arm9	overlay_03	0x02184c50	arm	call	overlay_03:021849cc
 arm9	overlay_03	0x02184c94	arm	pointer	overlay_03:02184a20
@@ -7372,6 +8287,7 @@ arm9	overlay_03	0x02185594	arm	pointer	static:021376f4
 arm9	overlay_03	0x021855dc	arm	pointer	static:021376f0
 arm9	overlay_03	0x02185628	arm	pointer	static:021376ec
 arm9	overlay_03	0x0218567c	arm	pointer	static:021376e8
+arm9	overlay_03	0x021856d4	arm	gap	
 arm9	overlay_03	0x021856e0	arm	pointer	static:021376e0
 arm9	overlay_03	0x02185734	arm	pointer	static:021376dc
 arm9	overlay_03	0x02185790	arm	pointer	static:021376d8
@@ -7380,6 +8296,7 @@ arm9	overlay_03	0x02185840	arm	pointer	static:021376d0
 arm9	overlay_03	0x02185890	arm	pointer	static:021376cc
 arm9	overlay_03	0x021858e0	arm	pointer	static:021376c8
 arm9	overlay_03	0x02185938	arm	pointer	static:021376c4
+arm9	overlay_03	0x0218598c	arm	gap	
 arm9	overlay_03	0x02185998	arm	pointer	static:021376bc
 arm9	overlay_03	0x021859ec	arm	pointer	static:021376b8
 arm9	overlay_03	0x02185a40	arm	call	overlay_03:0218547c
@@ -7389,6 +8306,8 @@ arm9	overlay_03	0x02185e6c	arm	pointer	static:021376ac
 arm9	overlay_03	0x02185eb0	arm	pointer	static:021376a8
 arm9	overlay_03	0x02185eec	arm	pointer	static:021376a4
 arm9	overlay_03	0x02185f28	arm	pointer	static:021376a0
+arm9	overlay_03	0x02185f64	arm	gap	
+arm9	overlay_03	0x02185f70	arm	gap	
 arm9	overlay_03	0x02185f7c	arm	pointer	static:02137694
 arm9	overlay_03	0x02185fbc	arm	pointer	static:02137690
 arm9	overlay_03	0x02185ff8	arm	pointer	static:0213768c
@@ -7396,6 +8315,8 @@ arm9	overlay_03	0x02186034	arm	pointer	static:02137688
 arm9	overlay_03	0x02186070	arm	pointer	static:02137684
 arm9	overlay_03	0x021860b4	arm	pointer	static:02137680
 arm9	overlay_03	0x021860f0	arm	pointer	static:0213767c
+arm9	overlay_03	0x0218612c	arm	gap	
+arm9	overlay_03	0x02186138	arm	gap	
 arm9	overlay_03	0x02186144	arm	pointer	static:02137670
 arm9	overlay_03	0x02186184	arm	pointer	static:0213766c
 arm9	overlay_03	0x021861ac	arm	pointer	static:02137668
@@ -7415,6 +8336,24 @@ arm9	overlay_03	0x02186a2c	arm	pointer	static:02137634
 arm9	overlay_03	0x02186ae8	arm	pointer	static:02137630
 arm9	overlay_03	0x02186ba4	arm	pointer	static:0213762c
 arm9	overlay_03	0x02186c5c	arm	pointer	static:02137628
+arm9	overlay_03	0x02186d18	arm	gap	
+arm9	overlay_03	0x02186d2c	arm	gap	
+arm9	overlay_03	0x02186d40	arm	gap	
+arm9	overlay_03	0x02186d54	arm	gap	
+arm9	overlay_03	0x02186d68	arm	gap	
+arm9	overlay_03	0x02186d7c	arm	gap	
+arm9	overlay_03	0x02186d90	arm	gap	
+arm9	overlay_03	0x02186d9c	arm	gap	
+arm9	overlay_03	0x02186db0	arm	gap	
+arm9	overlay_03	0x02186dc4	arm	gap	
+arm9	overlay_03	0x02186dd8	arm	gap	
+arm9	overlay_03	0x02186dec	arm	gap	
+arm9	overlay_03	0x02186e00	arm	gap	
+arm9	overlay_03	0x02186e14	arm	gap	
+arm9	overlay_03	0x02186e28	arm	gap	
+arm9	overlay_03	0x02186e3c	arm	gap	
+arm9	overlay_03	0x02186e48	arm	gap	
+arm9	overlay_03	0x02186e5c	arm	gap	
 arm9	overlay_03	0x02186e70	arm	pointer	overlay_03:02186d28
 arm9	overlay_03	0x02187280	arm	pointer	static:021375dc
 arm9	overlay_03	0x021872c0	arm	pointer	static:021375d8
@@ -7422,9 +8361,28 @@ arm9	overlay_03	0x02187300	arm	pointer	static:021375d4
 arm9	overlay_03	0x02187340	arm	pointer	static:021375d0
 arm9	overlay_03	0x02187380	arm	pointer	static:021375cc
 arm9	overlay_03	0x021873c0	arm	pointer	static:021375c8
+arm9	overlay_03	0x02187400	arm	gap	
 arm9	overlay_03	0x0218740c	arm	pointer	static:021375c0
 arm9	overlay_03	0x02187438	arm	pointer	static:021375bc
+arm9	overlay_03	0x0218747c	arm	gap	
+arm9	overlay_03	0x021874a0	arm	gap	
+arm9	overlay_03	0x021874c4	arm	gap	
+arm9	overlay_03	0x021874e8	arm	gap	
+arm9	overlay_03	0x0218750c	arm	gap	
+arm9	overlay_03	0x02187530	arm	gap	
+arm9	overlay_03	0x02187554	arm	gap	
+arm9	overlay_03	0x02187560	arm	gap	
+arm9	overlay_03	0x02187584	arm	gap	
 arm9	overlay_03	0x021875ac	arm	pointer	overlay_03:02184710
+arm9	overlay_03	0x02187740	arm	gap	
+arm9	overlay_03	0x0218775c	arm	gap	
+arm9	overlay_03	0x02187778	arm	gap	
+arm9	overlay_03	0x02187794	arm	gap	
+arm9	overlay_03	0x021877b0	arm	gap	
+arm9	overlay_03	0x021877c0	arm	gap	
+arm9	overlay_03	0x021877d0	arm	gap	
+arm9	overlay_03	0x021877e0	arm	gap	
+arm9	overlay_03	0x021877f0	arm	gap	
 arm9	overlay_03	0x02187800	arm	pointer	overlay_03:02187758
 arm9	overlay_03	0x02187acc	arm	pointer	static:021374e0
 arm9	overlay_03	0x02187b90	arm	pointer	static:021374dc
@@ -7432,13 +8390,28 @@ arm9	overlay_03	0x02187c58	arm	pointer	static:021374d8
 arm9	overlay_03	0x02187d10	arm	pointer	static:021374d4
 arm9	overlay_03	0x02187dd0	arm	pointer	static:021374d0
 arm9	overlay_03	0x02187ec0	arm	pointer	static:021374cc
+arm9	overlay_03	0x02187fb0	arm	gap	
 arm9	overlay_03	0x02187fbc	arm	pointer	static:021374c4
 arm9	overlay_03	0x021880ac	arm	pointer	static:021374c0
 arm9	overlay_03	0x02188278	arm	pointer	static:021374bc
 arm9	overlay_03	0x021882e8	arm	pointer	static:021374b8
 arm9	overlay_03	0x0218835c	arm	pointer	static:021374b4
 arm9	overlay_03	0x021883c8	arm	pointer	static:021374b0
+arm9	overlay_03	0x0218842c	arm	gap	
+arm9	overlay_03	0x02188440	arm	gap	
+arm9	overlay_03	0x02188454	arm	gap	
+arm9	overlay_03	0x02188460	arm	gap	
+arm9	overlay_03	0x02188474	arm	gap	
 arm9	overlay_03	0x0218848c	arm	pointer	overlay_03:0218843c
+arm9	overlay_03	0x0218885c	arm	gap	
+arm9	overlay_03	0x02188870	arm	gap	
+arm9	overlay_03	0x02188884	arm	gap	
+arm9	overlay_03	0x02188898	arm	gap	
+arm9	overlay_03	0x021888ac	arm	gap	
+arm9	overlay_03	0x021888c0	arm	gap	
+arm9	overlay_03	0x021888d4	arm	gap	
+arm9	overlay_03	0x021888e0	arm	gap	
+arm9	overlay_03	0x021888f4	arm	gap	
 arm9	overlay_03	0x0218890c	arm	pointer	overlay_03:0218886c
 arm9	overlay_03	0x02188bd0	arm	call	overlay_03:02188bb0
 arm9	overlay_03	0x021890ec	arm	pointer	static:02137474
@@ -7451,7 +8424,10 @@ arm9	overlay_03	0x02189214	arm	pointer	static:0213745c
 arm9	overlay_03	0x02189240	arm	pointer	static:02137458
 arm9	overlay_03	0x0218926c	arm	pointer	static:02137454
 arm9	overlay_03	0x0218929c	arm	call	overlay_03:02189108
+arm9	overlay_03	0x0218974c	arm	gap	
+arm9	overlay_03	0x02189758	arm	gap	
 arm9	overlay_03	0x02189764	arm	pointer	static:02137448
+arm9	overlay_03	0x021897a8	arm	gap	
 arm9	overlay_03	0x021897b4	arm	pointer	overlay_03:02189754
 arm9	overlay_03	0x02189afc	arm	call	overlay_03:02189ac8
 arm9	overlay_03	0x02189b3c	arm	call	overlay_03:02186ef8
@@ -7478,11 +8454,18 @@ arm9	overlay_03	0x0218cb70	arm	pointer	static:02138188
 arm9	overlay_03	0x0218cbf4	arm	pointer	static:02138184
 arm9	overlay_03	0x0218cff8	arm	pointer	static:02138180
 arm9	overlay_03	0x0218d09c	arm	pointer	static:0213817c
+arm9	overlay_03	0x0218d288	arm	gap	
+arm9	overlay_03	0x0218d2a0	arm	gap	
 arm9	overlay_03	0x0218d2b8	arm	pointer	static:02138170
 arm9	overlay_03	0x0218d2fc	arm	pointer	static:0213816c
 arm9	overlay_03	0x0218d398	arm	pointer	static:02138168
+arm9	overlay_03	0x0218d434	arm	gap	
+arm9	overlay_03	0x0218d448	arm	gap	
+arm9	overlay_03	0x0218d45c	arm	gap	
 arm9	overlay_03	0x0218d470	arm	pointer	static:02138158
 arm9	overlay_03	0x0218d4d4	arm	pointer	static:02138154
+arm9	overlay_03	0x0218d538	arm	gap	
+arm9	overlay_03	0x0218d550	arm	gap	
 arm9	overlay_03	0x0218d568	arm	pointer	overlay_03:0218d298
 arm9	overlay_03	0x0218d83c	arm	pointer	static:02138148
 arm9	overlay_03	0x0218d97c	arm	pointer	static:02138144
@@ -7492,24 +8475,39 @@ arm9	overlay_03	0x0218dc50	arm	pointer	static:02138138
 arm9	overlay_03	0x0218dcd8	arm	pointer	static:02138134
 arm9	overlay_03	0x0218dd60	arm	pointer	static:02138130
 arm9	overlay_03	0x0218ddd0	arm	pointer	static:0213812c
+arm9	overlay_03	0x0218ded8	arm	gap	
+arm9	overlay_03	0x0218dee4	arm	gap	
 arm9	overlay_03	0x0218def0	arm	pointer	overlay_03:0218dee0
 arm9	overlay_03	0x0218e164	arm	pointer	static:02138120
+arm9	overlay_03	0x0218e264	arm	gap	
+arm9	overlay_03	0x0218e27c	arm	gap	
 arm9	overlay_03	0x0218e294	arm	pointer	overlay_03:0218e274
 arm9	overlay_03	0x0218ebdc	arm	pointer	static:02138114
 arm9	overlay_03	0x0218ec50	arm	pointer	static:02138110
 arm9	overlay_03	0x0218ecc4	arm	pointer	static:0213810c
 arm9	overlay_03	0x0218ecf8	arm	pointer	static:02138108
 arm9	overlay_03	0x0218ed24	arm	call	overlay_03:0218ec40
+arm9	overlay_03	0x0218f2fc	arm	gap	
+arm9	overlay_03	0x0218f30c	arm	gap	
+arm9	overlay_03	0x0218f31c	arm	gap	
 arm9	overlay_03	0x0218f32c	arm	pointer	overlay_03:0218f308
 arm9	overlay_03	0x0218f868	arm	pointer	static:021380f8
 arm9	overlay_03	0x0218f8e0	arm	pointer	static:021380f4
 arm9	overlay_03	0x0218fc64	arm	pointer	static:021380f0
+arm9	overlay_03	0x0218fd24	arm	gap	
+arm9	overlay_03	0x0218fd30	arm	gap	
+arm9	overlay_03	0x0218fd3c	arm	gap	
+arm9	overlay_03	0x0218fd48	arm	gap	
 arm9	overlay_03	0x0218fd54	arm	pointer	overlay_03:0218fd2c
+arm9	overlay_03	0x0218ffcc	arm	gap	
+arm9	overlay_03	0x0218ffe0	arm	gap	
 arm9	overlay_03	0x0218fff0	arm	pointer	overlay_03:0218ffd8
 arm9	overlay_03	0x021902e8	arm	pointer	static:021380b0
 arm9	overlay_03	0x02190570	arm	pointer	static:021380ac
+arm9	overlay_03	0x02190854	arm	gap	
 arm9	overlay_03	0x0219086c	arm	pointer	static:021380a4
 arm9	overlay_03	0x021908a4	arm	pointer	static:021380a0
+arm9	overlay_03	0x021908dc	arm	gap	
 arm9	overlay_03	0x021908f0	arm	pointer	overlay_03:02190864
 arm9	overlay_03	0x02190bc0	arm	pointer	static:02138098
 arm9	overlay_03	0x02190db8	arm	pointer	static:02138094
@@ -7540,18 +8538,43 @@ arm9	overlay_03	0x02193144	arm	pointer	static:02138038
 arm9	overlay_03	0x02193280	arm	pointer	static:02138030
 arm9	overlay_03	0x021933bc	arm	pointer	static:0213802c
 arm9	overlay_03	0x021934b0	arm	pointer	static:02138028
+arm9	overlay_03	0x02193508	arm	gap	
 arm9	overlay_03	0x02193514	arm	pointer	overlay_03:02193510
 arm9	overlay_03	0x02193814	arm	pointer	static:0213801c
 arm9	overlay_03	0x02193cc4	arm	pointer	static:02138018
 arm9	overlay_03	0x02193e34	arm	pointer	static:02138014
 arm9	overlay_03	0x02193fa4	arm	pointer	static:02138010
 arm9	overlay_03	0x02194114	arm	pointer	static:0213800c
+arm9	overlay_03	0x02194284	arm	gap	
+arm9	overlay_03	0x02194298	arm	gap	
+arm9	overlay_03	0x021942ac	arm	gap	
+arm9	overlay_03	0x021942c0	arm	gap	
 arm9	overlay_03	0x021942d4	arm	pointer	overlay_03:02194294
 arm9	overlay_03	0x02194444	arm	pointer	static:02137ff8
+arm9	overlay_03	0x02194794	arm	gap	
+arm9	overlay_03	0x021947a0	arm	gap	
+arm9	overlay_03	0x021947ac	arm	gap	
+arm9	overlay_03	0x021947b8	arm	gap	
 arm9	overlay_03	0x021947c4	arm	pointer	overlay_03:0219479c
+arm9	overlay_03	0x021949cc	arm	gap	
+arm9	overlay_03	0x021949d8	arm	gap	
+arm9	overlay_03	0x021949e4	arm	gap	
+arm9	overlay_03	0x021949f0	arm	gap	
 arm9	overlay_03	0x021949fc	arm	pointer	overlay_03:021949d4
+arm9	overlay_03	0x02194c38	arm	gap	
+arm9	overlay_03	0x02194c44	arm	gap	
+arm9	overlay_03	0x02194c50	arm	gap	
+arm9	overlay_03	0x02194c5c	arm	gap	
+arm9	overlay_03	0x02194c68	arm	gap	
+arm9	overlay_03	0x02194c74	arm	gap	
 arm9	overlay_03	0x02194c80	arm	pointer	overlay_03:02194c40
 arm9	overlay_03	0x021950c8	arm	pointer	static:02137fbc
+arm9	overlay_03	0x02195304	arm	gap	
+arm9	overlay_03	0x02195310	arm	gap	
+arm9	overlay_03	0x0219531c	arm	gap	
+arm9	overlay_03	0x02195328	arm	gap	
+arm9	overlay_03	0x02195334	arm	gap	
+arm9	overlay_03	0x02195340	arm	gap	
 arm9	overlay_03	0x0219534c	arm	pointer	overlay_03:0219530c
 arm9	overlay_03	0x021956bc	arm	call	overlay_03:021953bc
 arm9	overlay_03	0x021957fc	arm	pointer	static:02137fa0
@@ -7576,18 +8599,34 @@ arm9	overlay_03	0x02198428	arm	call	overlay_03:021955b4
 arm9	overlay_03	0x021985d0	arm	call	overlay_03:021984d0
 arm9	overlay_03	0x02198718	arm	call	overlay_03:02173f90
 arm9	overlay_03	0x02198750	arm	call	static:020350cc
+arm9	overlay_04	0x0215a0c0	arm	gap	
+arm9	overlay_04	0x0215a0e8	arm	gap	
 arm9	overlay_04	0x0215a12c	arm	call	static:020df5e0
 arm9	overlay_04	0x0215a160	arm	call	static:020e5c20
 arm9	overlay_04	0x0215a194	arm	call	static:020df61c
 arm9	overlay_04	0x0215a1c8	arm	call	overlay_04:02164c78
+arm9	overlay_04	0x0215a1f0	arm	gap	
+arm9	overlay_04	0x0215a268	arm	gap	
+arm9	overlay_04	0x0215a290	arm	gap	
+arm9	overlay_04	0x0215a2bc	arm	gap	
+arm9	overlay_04	0x0215a318	arm	gap	
 arm9	overlay_04	0x0215a374	arm	call	overlay_04:02164a44
 arm9	overlay_04	0x0215a3ac	arm	call	overlay_04:02164a30
 arm9	overlay_04	0x0215a3e4	arm	call	overlay_04:02164a3c
 arm9	overlay_04	0x0215a63c	arm	call	static:020d7034
+arm9	overlay_04	0x0215a6d4	arm	gap	
+arm9	overlay_04	0x0215a778	arm	gap	
+arm9	overlay_04	0x0215a790	arm	gap	
 arm9	overlay_04	0x0215a7a8	arm	call	static:020e96ec
+arm9	overlay_04	0x0215a8c0	arm	gap	
+arm9	overlay_04	0x0215a8dc	arm	gap	
+arm9	overlay_04	0x0215a90c	arm	gap	
+arm9	overlay_04	0x0215a93c	arm	gap	
+arm9	overlay_04	0x0215a95c	arm	gap	
 arm9	overlay_04	0x0215a968	arm	call	static:020e507c
 arm9	overlay_04	0x0215a9f8	arm	call	static:020e8fb8
 arm9	overlay_04	0x0215aac4	arm	pointer	static:021381bc
+arm9	overlay_04	0x0215ab28	arm	gap	
 arm9	overlay_04	0x0215ab4c	arm	call	overlay_04:0215a6b4
 arm9	overlay_04	0x0215acac	arm	call	static:020d6478
 arm9	overlay_04	0x0215ad54	arm	call	static:020d66fc
@@ -7620,6 +8659,8 @@ arm9	overlay_04	0x02161228	arm	call	overlay_04:021622d8
 arm9	overlay_04	0x021613a0	arm	call	overlay_04:021622d4
 arm9	overlay_04	0x021615d0	arm	call	overlay_04:021622d0
 arm9	overlay_04	0x02161aac	arm	call	static:020d701c
+arm9	overlay_04	0x021627bc	arm	gap	
+arm9	overlay_04	0x021627d0	arm	gap	
 arm9	overlay_04	0x021627ec	arm	pointer	static:02138314
 arm9	overlay_04	0x021628b0	arm	pointer	static:02138310
 arm9	overlay_04	0x021629b0	arm	pointer	static:0213830c
@@ -7643,6 +8684,9 @@ arm9	overlay_04	0x021640ec	arm	pointer	static:021382c8
 arm9	overlay_04	0x02164180	arm	pointer	static:021382c4
 arm9	overlay_04	0x02164274	arm	pointer	static:021382c0
 arm9	overlay_04	0x021643f4	arm	pointer	static:021382bc
+arm9	overlay_04	0x02164570	arm	gap	
+arm9	overlay_04	0x02164580	arm	gap	
+arm9	overlay_04	0x02164590	arm	gap	
 arm9	overlay_04	0x021645a0	arm	pointer	static:021382ac
 arm9	overlay_04	0x02164634	arm	pointer	static:021382a8
 arm9	overlay_04	0x02164754	arm	pointer	static:021382a4
@@ -7655,6 +8699,7 @@ arm9	overlay_04	0x02164d64	arm	call	overlay_04:02164ce0
 arm9	overlay_04	0x02164f00	arm	pointer	static:021383b8
 arm9	overlay_04	0x02165024	arm	pointer	static:021369a4
 arm9	overlay_04	0x021653bc	arm	pointer	static:02136968
+arm9	overlay_04	0x02165850	arm	gap	
 arm9	overlay_04	0x02165860	arm	pointer	static:021383a4
 arm9	overlay_04	0x02165c5c	arm	pointer	static:021383ac
 arm9	overlay_04	0x02165d30	arm	pointer	overlay_04:0216585c
@@ -7674,8 +8719,19 @@ arm9	overlay_04	0x02167358	arm	pointer	static:021383bc
 arm9	overlay_04	0x021673a4	arm	call	overlay_04:02167378
 arm9	overlay_04	0x02167770	arm	pointer	static:02138350
 arm9	overlay_04	0x0216779c	arm	pointer	static:0213834c
+arm9	overlay_04	0x021677c8	arm	gap	
+arm9	overlay_04	0x021677e4	arm	gap	
+arm9	overlay_04	0x02167800	arm	gap	
+arm9	overlay_04	0x0216781c	arm	gap	
+arm9	overlay_04	0x02167838	arm	gap	
+arm9	overlay_04	0x02167854	arm	gap	
+arm9	overlay_04	0x02167870	arm	gap	
 arm9	overlay_04	0x0216788c	arm	pointer	overlay_04:021677dc
+arm9	overlay_04	0x02167b30	arm	gap	
+arm9	overlay_04	0x02167b44	arm	gap	
+arm9	overlay_04	0x02167b58	arm	gap	
 arm9	overlay_04	0x02167b6c	arm	pointer	static:021363ac
+arm9	overlay_04	0x02167b94	arm	gap	
 arm9	overlay_04	0x02167ba8	arm	pointer	overlay_04:02167b40
 arm9	overlay_04	0x021680b4	arm	call	overlay_04:02167c18
 arm9	overlay_04	0x021681d0	arm	pointer	static:0213833c
@@ -7794,8 +8850,14 @@ arm9	overlay_04	0x0216c5c8	arm	call	overlay_04:0216dac0
 arm9	overlay_04	0x0216c600	arm	call	overlay_04:0216cbd8
 arm9	overlay_04	0x0216c614	arm	call	overlay_04:02167de8
 arm9	overlay_04	0x0216c628	arm	call	overlay_04:021680c0
+arm9	overlay_04	0x0216c670	arm	gap	
 arm9	overlay_04	0x0216c6a0	arm	call	static:020df620
+arm9	overlay_04	0x0216c7ac	arm	gap	
+arm9	overlay_04	0x0216c808	arm	gap	
+arm9	overlay_04	0x0216c834	arm	gap	
+arm9	overlay_04	0x0216c860	arm	gap	
 arm9	overlay_04	0x0216c87c	arm	call	static:020d7870
+arm9	overlay_04	0x0216ca50	arm	gap	
 arm9	overlay_04	0x0216ca64	arm	call	static:020d7868
 arm9	overlay_04	0x0216cafc	arm	call	overlay_04:02167dd8
 arm9	overlay_04	0x0216cb0c	arm	pointer	overlay_04:0216d9d8
@@ -7803,10 +8865,20 @@ arm9	overlay_04	0x0216d64c	arm	call	overlay_04:0216c724
 arm9	overlay_04	0x0216d698	arm	call	overlay_04:0216c760
 arm9	overlay_04	0x0216d6e0	arm	call	overlay_04:0216c6ec
 arm9	overlay_04	0x0216d7bc	arm	call	overlay_04:0216c968
+arm9	overlay_04	0x0216da20	arm	gap	
+arm9	overlay_04	0x0216da30	arm	gap	
+arm9	overlay_04	0x0216da40	arm	gap	
+arm9	overlay_04	0x0216da50	arm	gap	
+arm9	overlay_04	0x0216da60	arm	gap	
+arm9	overlay_04	0x0216da70	arm	gap	
+arm9	overlay_04	0x0216da80	arm	gap	
 arm9	overlay_04	0x0216da90	arm	call	overlay_04:0216c64c
 arm9	overlay_04	0x0216daa4	arm	pointer	overlay_04:0216da2c
 arm9	overlay_04	0x0216dd30	arm	pointer	overlay_04:0216d9e4
 arm9	overlay_05	0x0215a0c0	arm	pointer	static:02000b10
+arm9	overlay_05	0x0215a1f0	arm	call	static:021062c0
+arm9	overlay_05	0x0215a408	arm	gap	
+arm9	overlay_05	0x0215a418	arm	gap	
 arm9	overlay_05	0x0215a428	arm	pointer	overlay_05:0215a414
 arm9	overlay_05	0x0215a838	arm	pointer	static:021381d8
 arm9	overlay_05	0x0215a858	arm	pointer	static:021381d4
@@ -7814,7 +8886,9 @@ arm9	overlay_05	0x0215a878	arm	pointer	static:021381d0
 arm9	overlay_05	0x0215a898	arm	pointer	static:021381cc
 arm9	overlay_05	0x0215a8b8	arm	pointer	static:021381c8
 arm9	overlay_05	0x0215a8d8	arm	pointer	static:021381c4
+arm9	overlay_05	0x0215a8f8	arm	gap	
 arm9	overlay_05	0x0215a914	arm	pointer	overlay_05:0215a910
+arm9	overlay_05	0x0215aac4	arm	gap	
 arm9	overlay_05	0x0215aadc	arm	pointer	static:021381b8
 arm9	overlay_05	0x0215ab7c	arm	pointer	static:021381b4
 arm9	overlay_05	0x0215abb8	arm	pointer	overlay_05:0215aad4
@@ -7886,19 +8960,27 @@ arm9	overlay_05	0x0216109c	arm	pointer	overlay_05:0215fe78
 arm9	overlay_05	0x02161240	arm	pointer	overlay_05:0215fe74
 arm9	overlay_05	0x021613b4	arm	call	overlay_05:021623e8
 arm9	overlay_05	0x02161550	arm	call	overlay_05:021614a4
+arm9	overlay_05	0x0216167c	arm	gap	
 arm9	overlay_05	0x021616f0	arm	call	overlay_05:02162e08
 arm9	overlay_05	0x02161788	arm	call	overlay_05:021628f0
 arm9	overlay_05	0x02161b00	arm	call	overlay_05:02161a58
 arm9	overlay_05	0x02161c88	arm	call	overlay_05:02161a40
 arm9	overlay_05	0x02161e0c	arm	call	overlay_05:0215fee0
+arm9	overlay_05	0x02162328	arm	gap	
 arm9	overlay_05	0x0216233c	arm	pointer	overlay_05:02162f64
 arm9	overlay_05	0x021626e4	arm	call	overlay_05:021640b8
 arm9	overlay_05	0x0216271c	arm	call	overlay_05:0216447c
 arm9	overlay_05	0x021627dc	arm	call	overlay_05:02163c0c
 arm9	overlay_05	0x02162898	arm	call	overlay_05:02164474
+arm9	overlay_05	0x02162958	arm	gap	
+arm9	overlay_05	0x0216296c	arm	gap	
+arm9	overlay_05	0x0216299c	arm	gap	
 arm9	overlay_05	0x021629e0	arm	call	overlay_05:021628dc
 arm9	overlay_05	0x02162a44	arm	call	static:020d70d8
+arm9	overlay_05	0x02162d54	arm	gap	
+arm9	overlay_05	0x02162d6c	arm	gap	
 arm9	overlay_05	0x02162d80	arm	call	static:020d78e4
+arm9	overlay_05	0x02162f84	arm	gap	
 arm9	overlay_05	0x02162f94	arm	pointer	static:02136e24
 arm9	overlay_05	0x02162fe0	arm	pointer	static:02136e20
 arm9	overlay_05	0x02163024	arm	pointer	static:02136e1c
@@ -7969,6 +9051,8 @@ arm9	overlay_05	0x021650ec	arm	call	overlay_05:021650dc
 arm9	overlay_05	0x021652ec	arm	call	static:020e524c
 arm9	overlay_05	0x02165328	arm	call	overlay_05:0215ec80
 arm9	overlay_05	0x02165450	arm	pointer	overlay_05:02165590
+arm9	overlay_05	0x021654d0	arm	gap	
+arm9	overlay_05	0x021654e0	arm	gap	
 arm9	overlay_05	0x021654f0	arm	pointer	overlay_05:021654dc
 arm9	overlay_05	0x02165598	arm	pointer	overlay_05:021652e4
 arm9	overlay_05	0x02165784	arm	pointer	overlay_05:021652e0
@@ -7980,6 +9064,10 @@ arm9	overlay_06	0x0215a150	arm	pointer	static:02138410
 arm9	overlay_06	0x0215a2b0	arm	pointer	static:0213840c
 arm9	overlay_06	0x0215a340	arm	pointer	static:02138408
 arm9	overlay_06	0x0215a3d0	arm	pointer	static:021361c8
+arm9	overlay_06	0x0215a62c	arm	gap	
+arm9	overlay_06	0x0215a638	arm	gap	
+arm9	overlay_06	0x0215a644	arm	gap	
+arm9	overlay_06	0x0215a650	arm	gap	
 arm9	overlay_06	0x0215a65c	arm	pointer	overlay_06:0215a634
 arm9	overlay_06	0x0215a8d4	arm	pointer	static:02138460
 arm9	overlay_06	0x0215a908	arm	pointer	static:0213845c
@@ -7998,6 +9086,12 @@ arm9	overlay_06	0x0215d7b8	arm	pointer	static:02138430
 arm9	overlay_06	0x0215dc34	arm	call	overlay_06:0215a8f4
 arm9	overlay_06	0x0215e168	arm	call	overlay_06:0215dd94
 arm9	overlay_06	0x0215e890	arm	call	overlay_06:0215e030
+arm9	overlay_06	0x0215eaa8	arm	gap	
+arm9	overlay_06	0x0215eab4	arm	gap	
+arm9	overlay_06	0x0215eac0	arm	gap	
+arm9	overlay_06	0x0215eacc	arm	gap	
+arm9	overlay_06	0x0215ead8	arm	gap	
+arm9	overlay_06	0x0215eae4	arm	gap	
 arm9	overlay_06	0x0215eaf0	arm	pointer	overlay_06:0215eab0
 arm9	overlay_06	0x0215f030	arm	call	overlay_06:0215ec84
 arm9	overlay_06	0x0215f1e8	arm	pointer	static:021383f4
@@ -8006,7 +9100,13 @@ arm9	overlay_06	0x0215f260	arm	call	overlay_06:0215cfd4
 arm9	overlay_06	0x0215f404	arm	call	overlay_06:0215ee00
 arm9	overlay_06	0x0215f544	arm	call	overlay_06:0215eb20
 arm9	overlay_06	0x0215f7f8	arm	call	static:020424c4
+arm9	overlay_06	0x021600a8	arm	gap	
 arm9	overlay_06	0x0216010c	arm	call	static:02122bec
+arm9	overlay_06	0x021601ac	arm	gap	
+arm9	overlay_06	0x021601cc	arm	gap	
+arm9	overlay_06	0x021601e0	arm	gap	
+arm9	overlay_06	0x021601f4	arm	gap	
+arm9	overlay_06	0x02160208	arm	gap	
 arm9	overlay_06	0x0216021c	arm	call	overlay_06:0215ec24
 arm9	overlay_06	0x02160284	arm	call	overlay_06:0215d3d4
 arm9	overlay_06	0x021602bc	arm	pointer	overlay_06:021609f4
@@ -8019,6 +9119,7 @@ arm9	overlay_06	0x02160fb4	arm	call	overlay_06:02160af8
 arm9	overlay_06	0x021610c8	arm	call	overlay_06:0216295c
 arm9	overlay_06	0x02161310	arm	call	overlay_06:0215c258
 arm9	overlay_06	0x02161348	arm	call	static:020249f4
+arm9	overlay_06	0x021613c8	arm	gap	
 arm9	overlay_06	0x021613d4	arm	pointer	overlay_06:021613d0
 arm9	overlay_06	0x02161878	arm	call	overlay_06:021629b8
 arm9	overlay_06	0x02161bfc	arm	pointer	overlay_06:021625e8
@@ -8026,16 +9127,20 @@ arm9	overlay_06	0x02161c84	arm	pointer	overlay_06:021625b8
 arm9	overlay_06	0x02161cb0	arm	call	overlay_06:02161ca4
 arm9	overlay_06	0x02161f3c	arm	call	overlay_06:02161c9c
 arm9	overlay_06	0x0216230c	arm	call	overlay_06:021629e4
+arm9	overlay_06	0x021625ec	arm	gap	
 arm9	overlay_06	0x021625f0	arm	call	overlay_06:02162988
 arm9	overlay_06	0x02162738	arm	pointer	overlay_06:021627a4
 arm9	overlay_06	0x02162764	arm	call	overlay_06:021607a8
+arm9	overlay_06	0x021627ac	arm	gap	
 arm9	overlay_06	0x021627c8	arm	call	static:020d7420
+arm9	overlay_06	0x02162804	arm	gap	
 arm9	overlay_06	0x02162808	arm	call	static:020d7900
 arm9	overlay_06	0x02162a50	arm	call	static:0211ede4
 arm9	overlay_06	0x02162aa8	arm	call	overlay_06:02162d0c
 arm9	overlay_06	0x02162bac	arm	call	overlay_06:02162a7c
 arm9	overlay_06	0x02162f18	arm	pointer	static:0211ee94
 arm9	overlay_06	0x02163070	arm	pointer	static:0211eea8
+arm9	overlay_06	0x02163428	arm	gap	
 arm9	overlay_06	0x0216343c	arm	call	static:020d7914
 arm9	overlay_06	0x02163620	arm	pointer	static:021370a0
 arm9	overlay_06	0x02163654	arm	pointer	static:0213709c
@@ -8066,6 +9171,8 @@ arm9	overlay_06	0x02163cc0	arm	pointer	static:0213703c
 arm9	overlay_06	0x02163cf4	arm	pointer	static:02137038
 arm9	overlay_06	0x02163d28	arm	pointer	static:02137034
 arm9	overlay_06	0x02163d54	arm	pointer	static:02137030
+arm9	overlay_06	0x02163dec	arm	gap	
+arm9	overlay_06	0x02163df0	arm	gap	
 arm9	overlay_07	0x0215a0c0	arm	call	overlay_07:0215c0e8
 arm9	overlay_07	0x0215a2fc	arm	pointer	overlay_07:0215a7f0
 arm9	overlay_07	0x0215a45c	arm	pointer	overlay_07:0215ba30
@@ -8077,6 +9184,7 @@ arm9	overlay_07	0x0215ae7c	arm	pointer	overlay_07:0215b15c
 arm9	overlay_07	0x0215b114	arm	pointer	overlay_07:0215b308
 arm9	overlay_07	0x0215b160	arm	pointer	overlay_07:0215a9e0
 arm9	overlay_07	0x0215b30c	arm	pointer	overlay_07:0215bf9c
+arm9	overlay_07	0x0215b564	arm	gap	
 arm9	overlay_07	0x0215b568	arm	pointer	overlay_07:0215a9dc
 arm9	overlay_07	0x0215b598	arm	pointer	overlay_07:0215bd40
 arm9	overlay_07	0x0215b8ac	arm	pointer	overlay_07:0215b910
@@ -8103,6 +9211,7 @@ arm9	overlay_07	0x0215c0e0	arm	call	overlay_07:0215d128
 arm9	overlay_07	0x0215c208	arm	call	overlay_07:0215c1d0
 arm9	overlay_07	0x0215c3bc	arm	call	overlay_07:0215c1c0
 arm9	overlay_07	0x0215c56c	arm	pointer	overlay_07:0215c7d0
+arm9	overlay_07	0x0215c7d8	arm	gap	
 arm9	overlay_07	0x0215c7f4	arm	pointer	overlay_07:0215cf74
 arm9	overlay_07	0x0215c838	arm	pointer	overlay_07:0215cf6c
 arm9	overlay_07	0x0215cb60	arm	pointer	overlay_07:0215cf70
@@ -8132,11 +9241,16 @@ arm9	overlay_07	0x0215d974	arm	call	overlay_07:0215d800
 arm9	overlay_07	0x0215dab8	arm	call	overlay_07:0215d73c
 arm9	overlay_07	0x0215de74	arm	pointer	static:021381ec
 arm9	overlay_08	0x0215a0c0	arm	pointer	static:02000b10
+arm9	overlay_08	0x0215a170	arm	gap	
+arm9	overlay_08	0x0215a174	arm	gap	
 arm9	overlay_08	0x0215a190	arm	call	overlay_08:0215a0cc
 arm9	overlay_08	0x0215a2dc	arm	call	overlay_08:0215a2a8
 arm9	overlay_08	0x0215a464	arm	pointer	overlay_08:0215a460
 arm9	overlay_08	0x0215a67c	arm	pointer	overlay_08:0215a454
+arm9	overlay_08	0x0215a6bc	arm	gap	
+arm9	overlay_08	0x0215a774	arm	pointer	overlay_08:0215a2d4
 arm9	overlay_09	0x0215a0c0	arm	pointer	static:02000b10
+arm9	overlay_09	0x0215a168	arm	gap	
 arm9	overlay_09	0x0215a16c	arm	pointer	overlay_09:0215a158
 arm9	overlay_09	0x0215a380	arm	call	overlay_09:0215a180
 arm9	overlay_09	0x0215a49c	arm	call	overlay_09:0215a0c8
@@ -8145,22 +9259,30 @@ arm9	overlay_09	0x0215ab14	arm	call	overlay_09:0215aa44
 arm9	overlay_09	0x0215ab20	arm	call	overlay_09:0215a5d4
 arm9	overlay_09	0x0215abe0	arm	call	overlay_09:0215a190
 arm9	overlay_09	0x0215ad04	arm	pointer	overlay_09:0215a92c
+arm9	overlay_09	0x0215ad30	arm	gap	
 arm9	overlay_10	0x0215a0c0	arm	pointer	static:02000b10
 arm9	overlay_10	0x0215a17c	arm	pointer	overlay_10:0215a178
 arm9	overlay_10	0x0215a1b0	arm	pointer	overlay_10:0215a174
 arm9	overlay_10	0x0215b39c	arm	call	overlay_10:0215a75c
 arm9	overlay_10	0x0215b5b8	arm	call	overlay_10:0215a0c8
 arm9	overlay_10	0x0215b7c4	arm	call	overlay_10:0215b71c
+arm9	overlay_10	0x0215ba80	arm	pointer	overlay_10:0215b7b0
 arm9	overlay_11	0x0215a0c0	arm	pointer	static:02000b10
+arm9	overlay_11	0x0215a188	arm	gap	
 arm9	overlay_11	0x0215a1a4	arm	pointer	overlay_11:0215a180
 arm9	overlay_11	0x0215a78c	arm	call	overlay_11:0215a0cc
 arm9	overlay_11	0x0215a8ec	arm	call	overlay_11:0215a8a4
 arm9	overlay_11	0x0215aabc	arm	pointer	overlay_11:0215aab0
 arm9	overlay_11	0x0215ab68	arm	call	overlay_11:0215a88c
 arm9	overlay_11	0x0215ac4c	arm	pointer	overlay_11:0215ac40
+arm9	overlay_11	0x0215ad84	arm	gap	
+arm9	overlay_11	0x0215ad94	arm	gap	
+arm9	overlay_11	0x0215ada4	arm	gap	
 arm9	overlay_11	0x0215adb4	arm	pointer	overlay_11:0215ad90
 arm9	overlay_11	0x0215aeec	arm	pointer	overlay_11:0215ad68
 arm9	overlay_11	0x0215b234	arm	pointer	overlay_11:0215aaac
+arm9	overlay_11	0x0215b274	arm	gap	
+arm9	overlay_11	0x0215b344	arm	pointer	overlay_11:0215a8e0
 arm9	overlay_12	0x0215a0c0	arm	pointer	static:02000b10
 arm9	overlay_12	0x0215a228	arm	pointer	overlay_12:0215a224
 arm9	overlay_12	0x0215a248	arm	pointer	overlay_12:0215a220
@@ -8168,16 +9290,21 @@ arm9	overlay_12	0x0215a328	arm	call	overlay_12:0215a0cc
 arm9	overlay_12	0x0215a4fc	arm	call	overlay_12:0215a3d4
 arm9	overlay_12	0x0215a590	arm	call	overlay_12:0215a3a4
 arm9	overlay_12	0x0215a6c0	arm	call	overlay_12:0215a394
+arm9	overlay_12	0x0215a7b0	arm	pointer	overlay_12:0215a4ec
+arm9	overlay_13	0x0215a0c0	arm	gap	
 arm9	overlay_14	0x0215a0c0	arm	pointer	static:02000b10
 arm9	overlay_14	0x0215a190	arm	pointer	overlay_14:0215a18c
 arm9	overlay_14	0x0215a1d8	arm	pointer	overlay_14:0215a188
 arm9	overlay_14	0x0215a4e4	arm	call	overlay_14:0215a0cc
 arm9	overlay_14	0x0215a73c	arm	call	overlay_14:0215a67c
+arm9	overlay_14	0x0215a80c	arm	pointer	overlay_14:0215a724
 arm9	overlay_15	0x0215a0c0	arm	pointer	static:02000b10
+arm9	overlay_15	0x0215a160	arm	gap	
 arm9	overlay_15	0x0215a164	arm	pointer	overlay_15:0215a154
 arm9	overlay_15	0x0215a53c	arm	call	overlay_15:0215a0c8
 arm9	overlay_15	0x0215a698	arm	call	overlay_15:0215a654
 arm9	overlay_15	0x0215a8d8	arm	pointer	overlay_15:0215a8d4
+arm9	overlay_15	0x0215aa5c	arm	pointer	overlay_15:0215a690
 arm9	overlay_15	0x0215aa60	arm	pointer	overlay_15:0215a8cc
 arm9	overlay_16	0x0215a0c0	arm	call	overlay_16:0215ac08
 arm9	overlay_16	0x0215a448	arm	call	overlay_16:0215a904
@@ -8187,6 +9314,9 @@ arm9	overlay_16	0x0215a780	arm	pointer	overlay_16:0215a77c
 arm9	overlay_16	0x0215a7c4	arm	pointer	overlay_16:0215a778
 arm9	overlay_16	0x0215ac24	arm	call	overlay_16:0215a6d0
 arm9	overlay_16	0x0215ad28	arm	call	overlay_16:0215ac90
+arm9	overlay_16	0x0215ae60	arm	pointer	overlay_16:0215ad14
+arm9	overlay_17	0x0215a0c0	arm	gap	
+arm9	overlay_18	0x0215a0c0	arm	gap	
 arm9	overlay_19	0x0215a0c0	arm	pointer	overlay_19:0215ad64
 arm9	overlay_19	0x0215aa74	arm	call	overlay_19:0215ca9c
 arm9	overlay_19	0x0215aae8	arm	call	overlay_19:0215c8d4
@@ -8211,106 +9341,306 @@ arm9	overlay_19	0x0215b1f4	arm	call	overlay_19:0215aa38
 arm9	overlay_19	0x0215b1fc	arm	call	overlay_19:0215f148
 arm9	overlay_19	0x0215b404	arm	call	overlay_19:0215a384
 arm9	overlay_19	0x0215b438	arm	pointer	overlay_19:0215f60c
+arm9	overlay_19	0x0215b460	arm	gap	
+arm9	overlay_19	0x0215b464	arm	gap	
+arm9	overlay_19	0x0215b468	arm	gap	
+arm9	overlay_19	0x0215b46c	arm	gap	
+arm9	overlay_19	0x0215b470	arm	gap	
+arm9	overlay_19	0x0215b474	arm	gap	
+arm9	overlay_19	0x0215b480	arm	gap	
 arm9	overlay_19	0x0215b484	arm	pointer	overlay_19:0215f5d4
+arm9	overlay_19	0x0215b4ac	arm	gap	
+arm9	overlay_19	0x0215b4b0	arm	gap	
+arm9	overlay_19	0x0215b4b4	arm	gap	
+arm9	overlay_19	0x0215b4b8	arm	gap	
+arm9	overlay_19	0x0215b4bc	arm	gap	
+arm9	overlay_19	0x0215b4c0	arm	gap	
+arm9	overlay_19	0x0215b4c4	arm	gap	
 arm9	overlay_19	0x0215b4c8	arm	pointer	overlay_19:0215f59c
 arm9	overlay_19	0x0215b530	arm	pointer	overlay_19:0215b47c
 arm9	overlay_19	0x0215b63c	arm	pointer	overlay_19:0215f608
+arm9	overlay_19	0x0215b664	arm	gap	
+arm9	overlay_19	0x0215b668	arm	gap	
+arm9	overlay_19	0x0215b66c	arm	gap	
+arm9	overlay_19	0x0215b670	arm	gap	
+arm9	overlay_19	0x0215b674	arm	gap	
+arm9	overlay_19	0x0215b678	arm	gap	
+arm9	overlay_19	0x0215b684	arm	gap	
 arm9	overlay_19	0x0215b688	arm	pointer	overlay_19:0215f5d0
+arm9	overlay_19	0x0215b6b0	arm	gap	
+arm9	overlay_19	0x0215b6b4	arm	gap	
+arm9	overlay_19	0x0215b6b8	arm	gap	
+arm9	overlay_19	0x0215b6bc	arm	gap	
+arm9	overlay_19	0x0215b6c0	arm	gap	
+arm9	overlay_19	0x0215b6c4	arm	gap	
+arm9	overlay_19	0x0215b6c8	arm	gap	
 arm9	overlay_19	0x0215b6cc	arm	pointer	overlay_19:0215f598
 arm9	overlay_19	0x0215b72c	arm	pointer	overlay_19:0215b680
 arm9	overlay_19	0x0215b858	arm	pointer	overlay_19:0215f604
+arm9	overlay_19	0x0215b880	arm	gap	
+arm9	overlay_19	0x0215b884	arm	gap	
+arm9	overlay_19	0x0215b888	arm	gap	
+arm9	overlay_19	0x0215b88c	arm	gap	
+arm9	overlay_19	0x0215b890	arm	gap	
+arm9	overlay_19	0x0215b894	arm	gap	
+arm9	overlay_19	0x0215b8a0	arm	gap	
 arm9	overlay_19	0x0215b8a4	arm	pointer	overlay_19:0215f5cc
+arm9	overlay_19	0x0215b8cc	arm	gap	
+arm9	overlay_19	0x0215b8d0	arm	gap	
+arm9	overlay_19	0x0215b8d4	arm	gap	
+arm9	overlay_19	0x0215b8d8	arm	gap	
+arm9	overlay_19	0x0215b8dc	arm	gap	
+arm9	overlay_19	0x0215b8e0	arm	gap	
+arm9	overlay_19	0x0215b8e4	arm	gap	
 arm9	overlay_19	0x0215b8e8	arm	pointer	overlay_19:0215f594
 arm9	overlay_19	0x0215b950	arm	pointer	overlay_19:0215b89c
 arm9	overlay_19	0x0215ba3c	arm	pointer	overlay_19:0215f600
+arm9	overlay_19	0x0215ba64	arm	gap	
+arm9	overlay_19	0x0215ba68	arm	gap	
+arm9	overlay_19	0x0215ba6c	arm	gap	
+arm9	overlay_19	0x0215ba70	arm	gap	
+arm9	overlay_19	0x0215ba74	arm	gap	
+arm9	overlay_19	0x0215ba78	arm	gap	
+arm9	overlay_19	0x0215ba84	arm	gap	
 arm9	overlay_19	0x0215ba88	arm	pointer	overlay_19:0215f5c8
+arm9	overlay_19	0x0215bab0	arm	gap	
+arm9	overlay_19	0x0215bab4	arm	gap	
+arm9	overlay_19	0x0215bab8	arm	gap	
+arm9	overlay_19	0x0215babc	arm	gap	
+arm9	overlay_19	0x0215bac0	arm	gap	
+arm9	overlay_19	0x0215bac4	arm	gap	
+arm9	overlay_19	0x0215bac8	arm	gap	
 arm9	overlay_19	0x0215bacc	arm	pointer	overlay_19:0215f590
 arm9	overlay_19	0x0215bb28	arm	pointer	overlay_19:0215ba80
 arm9	overlay_19	0x0215bc14	arm	pointer	overlay_19:0215f5fc
+arm9	overlay_19	0x0215bc3c	arm	gap	
+arm9	overlay_19	0x0215bc40	arm	gap	
+arm9	overlay_19	0x0215bc44	arm	gap	
+arm9	overlay_19	0x0215bc48	arm	gap	
+arm9	overlay_19	0x0215bc4c	arm	gap	
+arm9	overlay_19	0x0215bc50	arm	gap	
+arm9	overlay_19	0x0215bc54	arm	gap	
 arm9	overlay_19	0x0215bc58	arm	pointer	overlay_19:0215f5c4
+arm9	overlay_19	0x0215bc80	arm	gap	
+arm9	overlay_19	0x0215bc84	arm	gap	
+arm9	overlay_19	0x0215bc88	arm	gap	
+arm9	overlay_19	0x0215bc8c	arm	gap	
+arm9	overlay_19	0x0215bc90	arm	gap	
+arm9	overlay_19	0x0215bc94	arm	gap	
+arm9	overlay_19	0x0215bc98	arm	gap	
 arm9	overlay_19	0x0215bc9c	arm	pointer	overlay_19:0215f58c
 arm9	overlay_19	0x0215bed0	arm	pointer	overlay_19:0215f5f8
+arm9	overlay_19	0x0215bef8	arm	gap	
+arm9	overlay_19	0x0215befc	arm	gap	
 arm9	overlay_19	0x0215bf00	arm	pointer	overlay_19:0215f31c
 arm9	overlay_19	0x0215c0ac	arm	call	overlay_19:0215c088
 arm9	overlay_19	0x0215c238	arm	pointer	overlay_19:0215f318
+arm9	overlay_19	0x0215c2ac	arm	gap	
+arm9	overlay_19	0x0215c2b0	arm	gap	
 arm9	overlay_19	0x0215c2b4	arm	pointer	overlay_19:0215f5c0
+arm9	overlay_19	0x0215c2dc	arm	gap	
+arm9	overlay_19	0x0215c2e0	arm	gap	
+arm9	overlay_19	0x0215c2e4	arm	gap	
+arm9	overlay_19	0x0215c2e8	arm	gap	
+arm9	overlay_19	0x0215c2ec	arm	gap	
+arm9	overlay_19	0x0215c2f0	arm	gap	
 arm9	overlay_19	0x0215c2f4	arm	pointer	overlay_19:0215f588
 arm9	overlay_19	0x0215c398	arm	pointer	overlay_19:0215f5f4
+arm9	overlay_19	0x0215c3c0	arm	gap	
 arm9	overlay_19	0x0215c3c4	arm	pointer	overlay_19:0215f560
+arm9	overlay_19	0x0215c8a4	arm	gap	
+arm9	overlay_19	0x0215c8a8	arm	gap	
 arm9	overlay_19	0x0215c8ac	arm	pointer	overlay_19:0215f554
+arm9	overlay_19	0x0215ca68	arm	gap	
 arm9	overlay_19	0x0215ca6c	arm	pointer	overlay_19:0215f54c
+arm9	overlay_19	0x0215cb3c	arm	gap	
 arm9	overlay_19	0x0215cb40	arm	pointer	overlay_19:0215f5bc
+arm9	overlay_19	0x0215cb68	arm	gap	
+arm9	overlay_19	0x0215cb6c	arm	gap	
+arm9	overlay_19	0x0215cb84	arm	gap	
+arm9	overlay_19	0x0215cb88	arm	gap	
 arm9	overlay_19	0x0215cb8c	arm	pointer	overlay_19:0215f534
+arm9	overlay_19	0x0215cd70	arm	gap	
+arm9	overlay_19	0x0215cd74	arm	gap	
 arm9	overlay_19	0x0215cd78	arm	pointer	overlay_19:0215f528
 arm9	overlay_19	0x0215cdbc	arm	pointer	overlay_19:0215f584
 arm9	overlay_19	0x0215ce90	arm	pointer	overlay_19:0215f5f0
+arm9	overlay_19	0x0215ceb8	arm	gap	
+arm9	overlay_19	0x0215cebc	arm	gap	
+arm9	overlay_19	0x0215cec0	arm	gap	
+arm9	overlay_19	0x0215cec4	arm	gap	
+arm9	overlay_19	0x0215cec8	arm	gap	
+arm9	overlay_19	0x0215cecc	arm	gap	
 arm9	overlay_19	0x0215ced0	arm	pointer	overlay_19:0215f5b8
+arm9	overlay_19	0x0215cef8	arm	gap	
+arm9	overlay_19	0x0215cefc	arm	gap	
+arm9	overlay_19	0x0215cf00	arm	gap	
+arm9	overlay_19	0x0215cf04	arm	gap	
+arm9	overlay_19	0x0215cf08	arm	gap	
+arm9	overlay_19	0x0215cf0c	arm	gap	
 arm9	overlay_19	0x0215cf10	arm	pointer	overlay_19:0215f580
 arm9	overlay_19	0x0215cf6c	arm	pointer	overlay_19:0215f5ec
+arm9	overlay_19	0x0215cf94	arm	gap	
+arm9	overlay_19	0x0215cf98	arm	gap	
 arm9	overlay_19	0x0215cf9c	arm	pointer	overlay_19:0215f28c
+arm9	overlay_19	0x0215d804	arm	gap	
+arm9	overlay_19	0x0215d808	arm	gap	
+arm9	overlay_19	0x0215d80c	arm	gap	
 arm9	overlay_19	0x0215d810	arm	pointer	overlay_19:0215f5b4
+arm9	overlay_19	0x0215d838	arm	gap	
+arm9	overlay_19	0x0215d83c	arm	gap	
+arm9	overlay_19	0x0215d840	arm	gap	
+arm9	overlay_19	0x0215d844	arm	gap	
+arm9	overlay_19	0x0215d848	arm	gap	
+arm9	overlay_19	0x0215d84c	arm	gap	
 arm9	overlay_19	0x0215d850	arm	pointer	overlay_19:0215f57c
 arm9	overlay_19	0x0215da14	arm	pointer	overlay_19:0215f5e8
+arm9	overlay_19	0x0215da3c	arm	gap	
+arm9	overlay_19	0x0215da40	arm	gap	
+arm9	overlay_19	0x0215da44	arm	gap	
+arm9	overlay_19	0x0215da48	arm	gap	
+arm9	overlay_19	0x0215da4c	arm	gap	
+arm9	overlay_19	0x0215da50	arm	gap	
 arm9	overlay_19	0x0215da54	arm	pointer	overlay_19:0215f5b0
+arm9	overlay_19	0x0215da7c	arm	gap	
+arm9	overlay_19	0x0215da80	arm	gap	
+arm9	overlay_19	0x0215da84	arm	gap	
+arm9	overlay_19	0x0215da88	arm	gap	
+arm9	overlay_19	0x0215da8c	arm	gap	
+arm9	overlay_19	0x0215da90	arm	gap	
 arm9	overlay_19	0x0215da94	arm	pointer	overlay_19:0215f578
 arm9	overlay_19	0x0215db9c	arm	pointer	overlay_19:0215f5e4
+arm9	overlay_19	0x0215dbc4	arm	gap	
+arm9	overlay_19	0x0215dbc8	arm	gap	
+arm9	overlay_19	0x0215dbcc	arm	gap	
+arm9	overlay_19	0x0215dbd0	arm	gap	
+arm9	overlay_19	0x0215dbd4	arm	gap	
+arm9	overlay_19	0x0215dbd8	arm	gap	
 arm9	overlay_19	0x0215dbdc	arm	pointer	overlay_19:0215f5ac
+arm9	overlay_19	0x0215dc04	arm	gap	
+arm9	overlay_19	0x0215dc08	arm	gap	
+arm9	overlay_19	0x0215dc0c	arm	gap	
+arm9	overlay_19	0x0215dc10	arm	gap	
+arm9	overlay_19	0x0215dc14	arm	gap	
+arm9	overlay_19	0x0215dc18	arm	gap	
 arm9	overlay_19	0x0215dc1c	arm	pointer	overlay_19:0215f574
 arm9	overlay_19	0x0215dcc0	arm	pointer	overlay_19:0215f5e0
+arm9	overlay_19	0x0215dce8	arm	gap	
+arm9	overlay_19	0x0215dcec	arm	gap	
+arm9	overlay_19	0x0215dcf0	arm	gap	
+arm9	overlay_19	0x0215dcf4	arm	gap	
+arm9	overlay_19	0x0215dcf8	arm	gap	
+arm9	overlay_19	0x0215dcfc	arm	gap	
 arm9	overlay_19	0x0215dd00	arm	pointer	overlay_19:0215f5a8
+arm9	overlay_19	0x0215dd28	arm	gap	
+arm9	overlay_19	0x0215dd2c	arm	gap	
+arm9	overlay_19	0x0215dd30	arm	gap	
+arm9	overlay_19	0x0215dd34	arm	gap	
+arm9	overlay_19	0x0215dd38	arm	gap	
+arm9	overlay_19	0x0215dd3c	arm	gap	
 arm9	overlay_19	0x0215dd40	arm	pointer	overlay_19:0215f570
 arm9	overlay_19	0x0215dde8	arm	pointer	overlay_19:0215f5dc
+arm9	overlay_19	0x0215e5e8	arm	gap	
 arm9	overlay_19	0x0215e5ec	arm	pointer	overlay_19:0215f520
+arm9	overlay_19	0x0215e6f0	arm	gap	
+arm9	overlay_19	0x0215e6f4	arm	gap	
 arm9	overlay_19	0x0215e6f8	arm	pointer	overlay_19:0215f514
 arm9	overlay_19	0x0215e8f4	arm	pointer	overlay_19:0215f510
+arm9	overlay_19	0x0215e96c	arm	gap	
+arm9	overlay_19	0x0215e970	arm	gap	
 arm9	overlay_19	0x0215e974	arm	pointer	overlay_19:0215f5a4
+arm9	overlay_19	0x0215e99c	arm	gap	
+arm9	overlay_19	0x0215e9b4	arm	gap	
+arm9	overlay_19	0x0215e9d8	arm	gap	
+arm9	overlay_19	0x0215e9f0	arm	gap	
 arm9	overlay_19	0x0215ea08	arm	pointer	overlay_19:0215f4f4
 arm9	overlay_19	0x0215ea54	arm	pointer	overlay_19:0215f4f0
+arm9	overlay_19	0x0215eac8	arm	gap	
 arm9	overlay_19	0x0215eae0	arm	pointer	overlay_19:0215f4e8
 arm9	overlay_19	0x0215eb2c	arm	pointer	overlay_19:0215f56c
 arm9	overlay_19	0x0215ecd4	arm	pointer	overlay_19:0215f5d8
+arm9	overlay_19	0x0215ecfc	arm	gap	
+arm9	overlay_19	0x0215ed00	arm	gap	
+arm9	overlay_19	0x0215ed04	arm	gap	
+arm9	overlay_19	0x0215ed08	arm	gap	
+arm9	overlay_19	0x0215ed0c	arm	gap	
+arm9	overlay_19	0x0215ed10	arm	gap	
 arm9	overlay_19	0x0215ed14	arm	pointer	overlay_19:0215f5a0
+arm9	overlay_19	0x0215ed3c	arm	gap	
+arm9	overlay_19	0x0215ed40	arm	gap	
+arm9	overlay_19	0x0215ed44	arm	gap	
+arm9	overlay_19	0x0215ed48	arm	gap	
+arm9	overlay_19	0x0215ed4c	arm	gap	
+arm9	overlay_19	0x0215ed50	arm	gap	
+arm9	overlay_19	0x0215ed54	arm	gap	
 arm9	overlay_19	0x0215ed58	arm	pointer	static:02130f0c
+arm9	overlay_19	0x0215ee18	arm	gap	
+arm9	overlay_19	0x0215ee1c	arm	gap	
 arm9	overlay_19	0x0215ee38	arm	call	overlay_19:0215ed64
 arm9	overlay_19	0x0215ef84	arm	call	overlay_19:0215ef3c
+arm9	overlay_19	0x0215f25c	arm	pointer	overlay_19:0215ef78
 arm9	overlay_19	0x0215f260	arm	call	overlay_19:0215be94
 arm9	overlay_20	0x0215a0c0	arm	pointer	static:02000b10
+arm9	overlay_20	0x0215a170	arm	gap	
+arm9	overlay_20	0x0215a174	arm	gap	
 arm9	overlay_20	0x0215a190	arm	call	overlay_20:0215a0cc
 arm9	overlay_20	0x0215a2dc	arm	call	overlay_20:0215a2a8
+arm9	overlay_20	0x0215a47c	arm	gap	
 arm9	overlay_20	0x0215a488	arm	pointer	overlay_20:0215a46c
+arm9	overlay_20	0x0215a4c8	arm	gap	
+arm9	overlay_20	0x0215a5dc	arm	pointer	overlay_20:0215a2d4
 arm9	overlay_21	0x0215a0c0	arm	pointer	static:02000b10
+arm9	overlay_21	0x0215a1a4	arm	gap	
 arm9	overlay_21	0x0215a1d0	arm	pointer	overlay_21:0215a198
 arm9	overlay_21	0x0215a3dc	arm	call	overlay_21:0215a2f0
 arm9	overlay_21	0x0215a4d4	arm	call	overlay_21:0215a0cc
 arm9	overlay_21	0x0215a644	arm	pointer	static:021383fc
+arm9	overlay_21	0x0215a70c	arm	pointer	overlay_21:0215a634
 arm9	overlay_22	0x0215a0c0	arm	pointer	static:02000b10
+arm9	overlay_22	0x0215a178	arm	gap	
+arm9	overlay_22	0x0215a184	arm	gap	
 arm9	overlay_22	0x0215a1a0	arm	call	overlay_22:0215a0cc
 arm9	overlay_22	0x0215a288	arm	call	overlay_22:0215a248
 arm9	overlay_22	0x0215a508	arm	call	overlay_22:0215a20c
+arm9	overlay_22	0x0215a5b8	arm	gap	
+arm9	overlay_22	0x0215a5fc	arm	gap	
+arm9	overlay_22	0x0215a61c	arm	gap	
 arm9	overlay_22	0x0215a628	arm	pointer	overlay_22:0215a4ec
+arm9	overlay_22	0x0215a690	arm	gap	
+arm9	overlay_22	0x0215a748	arm	pointer	overlay_22:0215a280
 arm9	overlay_24	0x0215a0c0	arm	pointer	static:02000b10
+arm9	overlay_24	0x0215a1e0	arm	gap	
 arm9	overlay_24	0x0215a1e4	arm	pointer	overlay_24:0215a1d8
 arm9	overlay_24	0x0215a278	arm	call	overlay_24:0215a0cc
 arm9	overlay_25	0x0215a0c0	arm	call	overlay_25:0215a5d8
+arm9	overlay_25	0x0215a0e8	arm	call	static:020df6a8
 arm9	overlay_25	0x0215a264	arm	call	overlay_25:0215a150
 arm9	overlay_25	0x0215a3ec	arm	call	overlay_25:0215a180
 arm9	overlay_25	0x0215a4f0	arm	pointer	static:02130f54
+arm9	overlay_25	0x0215a5bc	arm	gap	
 arm9	overlay_25	0x0215a5c0	arm	pointer	overlay_25:0215a5b4
 arm9	overlay_25	0x0215a5f0	arm	call	overlay_25:0215a4fc
+arm9	overlay_26	0x0215a0c0	arm	gap	
 arm9	overlay_27	0x0215a0c0	arm	pointer	static:02000b10
 arm9	overlay_27	0x0215a224	arm	pointer	overlay_27:0215a220
 arm9	overlay_27	0x0215a26c	arm	pointer	overlay_27:0215a21c
 arm9	overlay_27	0x0215a328	arm	call	overlay_27:0215a0cc
 arm9	overlay_27	0x0215a54c	arm	call	overlay_27:0215a4d4
+arm9	overlay_27	0x0215a61c	arm	pointer	overlay_27:0215a53c
 arm9	overlay_28	0x0215a0c0	arm	call	overlay_28:0215a530
+arm9	overlay_28	0x0215a0e8	arm	call	static:020df6a8
 arm9	overlay_28	0x0215a260	arm	call	overlay_28:0215a150
 arm9	overlay_28	0x0215a3a0	arm	call	overlay_28:0215a180
 arm9	overlay_28	0x0215a448	arm	pointer	static:02130f64
+arm9	overlay_28	0x0215a514	arm	gap	
 arm9	overlay_28	0x0215a518	arm	pointer	overlay_28:0215a50c
 arm9	overlay_28	0x0215a548	arm	call	overlay_28:0215a454
 arm9	overlay_28	0x0215a730	arm	call	overlay_28:0215a248
 arm9	overlay_28	0x0215a734	arm	pointer	overlay_28:0215a910
+arm9	overlay_28	0x0215a778	arm	call	static:020c2864
+arm9	overlay_28	0x0215a790	arm	call	static:020e5c90
 arm9	overlay_28	0x0215a918	arm	pointer	overlay_28:0215ae40
+arm9	overlay_28	0x0215a95c	arm	call	static:020e5128
 arm9	overlay_28	0x0215ab44	arm	pointer	overlay_28:0215ae44
 arm9	overlay_28	0x0215ab88	arm	call	overlay_28:0215a2d4
 arm9	overlay_28	0x0215abb8	arm	call	overlay_28:0215a2b0
@@ -8325,6 +9655,7 @@ arm9	overlay_28	0x0215adf8	arm	call	overlay_28:0215a28c
 arm9	overlay_28	0x0215ae48	arm	call	overlay_28:0215a40c
 arm9	overlay_28	0x0215ae64	arm	call	overlay_28:0215a4dc
 arm9	overlay_28	0x0215aea8	arm	call	overlay_28:0215a5d8
+arm9	overlay_28	0x0215afbc	arm	gap	
 arm9	overlay_28	0x0215afc0	arm	pointer	overlay_28:0215b30c
 arm9	overlay_28	0x0215b0a8	arm	pointer	overlay_28:0215b798
 arm9	overlay_28	0x0215b0ec	arm	pointer	overlay_28:0215b310
@@ -8332,6 +9663,7 @@ arm9	overlay_28	0x0215b1a0	arm	pointer	overlay_28:0215b348
 arm9	overlay_28	0x0215b314	arm	pointer	overlay_28:0215b4d0
 arm9	overlay_28	0x0215b34c	arm	pointer	overlay_28:0215b4cc
 arm9	overlay_28	0x0215b4d4	arm	pointer	overlay_28:0215bca0
+arm9	overlay_28	0x0215b670	arm	gap	
 arm9	overlay_28	0x0215b674	arm	pointer	overlay_28:0215bbc8
 arm9	overlay_28	0x0215b6a4	arm	pointer	overlay_28:0215bc38
 arm9	overlay_28	0x0215b6d4	arm	call	overlay_28:0215ae20
@@ -8356,3 +9688,4 @@ arm9	overlay_29	0x0215a268	arm	pointer	overlay_29:0215a1fc
 arm9	overlay_29	0x0215a2e4	arm	call	overlay_29:0215a0cc
 arm9	overlay_29	0x0215a3a8	arm	call	overlay_29:0215a360
 arm9	overlay_29	0x0215a464	arm	call	overlay_29:0215a350
+arm9	overlay_29	0x0215a554	arm	pointer	overlay_29:0215a3a0

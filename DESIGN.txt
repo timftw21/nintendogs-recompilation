@@ -116,7 +116,8 @@ bytes against the overlay image, records the resident overlay and runs its
 static initialisers as the original does. Calls into the region from outside
 it dispatch on the resident overlay. A call to an overlay that is not
 resident, or to code in RAM that matches no translated image, stops the run
-with its address and bytes.
+with its address and bytes. Unloading runs only the overlay's exit callbacks
+and leaves its bytes in RAM, so it does not change the resident overlay.
 
 Preserve guest addresses, memory layouts and CPU behaviour:
 
@@ -124,15 +125,16 @@ Preserve guest addresses, memory layouts and CPU behaviour:
   (src/cpu/layout.h), and a host pointer is that base plus the 32-bit guest
   address. Physical memories are shared pages mapped into views (file mappings
   on Windows, memfd on Linux): main RAM (4 MB) with its mirrors through
-  0x02FFFFFF, so the SDK's shared area at the top of the mirror (0x027FFxxx)
-  is a plain access; shared WRAM, remapped between the CPUs when WRAMCNT
-  changes; VRAM banks A-I, remapped when VRAMCNT changes (section 4); palettes
-  and OAM. The ARM9's view adds ITCM and DTCM where CP15 places them (DTCM
-  covers main RAM there, for the ARM9 only). The ARM7's view adds its 64 KB
-  WRAM. Loads and stores are plain host accesses, and both sides are
-  little-endian. Unaligned word loads rotate, and halfword loads follow each
-  core's rule. Faults become structured guest crash reports. Generated code
-  builds with -fwrapv and -fno-strict-aliasing.
+  0x02FFFFFF, so the SDK's shared area at the top of the mirror (0x027FFxxx) is
+  a plain access; shared WRAM, remapped between the CPUs when WRAMCNT changes;
+  VRAM banks A-I, remapped when VRAMCNT changes (section 4); palettes and OAM.
+  The ARM9's view adds ITCM and DTCM where CP15 places them (DTCM covers main
+  RAM there, for the ARM9 only). The ARM7's view adds its 64 KB WRAM,
+  contiguous with the shared WRAM below it: the ARM7's main code block runs
+  from 0x037F8000 across 0x03800000. Loads and stores are plain host accesses,
+  and both sides are little-endian. Unaligned word loads rotate, and halfword
+  loads follow each core's rule. Faults become structured guest crash reports.
+  Generated code builds with -fwrapv and -fno-strict-aliasing.
 - I/O: memory-mapped registers (0x04000000 on both CPUs, 0x04800000 for
   wireless on the ARM7) are not memory. An access whose address is a known
   constant calls the register's handler directly. An access whose base
@@ -154,11 +156,11 @@ Preserve guest addresses, memory layouts and CPU behaviour:
   drive the memory views. Cache maintenance has no effect, since host memory
   is coherent. Wait-for-interrupt is a halt.
 - Interrupts: each CPU's IME, IE and IF are native state. A pending, enabled
-  interrupt is taken at the next safe point: a loop back-edge, a call or a
-  wait. The check is one load and a branch. Taking it runs the BIOS's
-  dispatch natively, which calls the handler the game stored (the ARM9's at
-  the top of DTCM, 0x027C3FFC; the ARM7's at 0x03FFFFFC, a mirror of the top
-  of its WRAM) in IRQ mode on the IRQ stack, as the BIOS would.
+  interrupt is taken at the next safe point: a function entry, a loop back-edge
+  or a wait. The check is one load and a branch. Taking it runs the BIOS's
+  dispatch natively, which calls the handler the game stored (the ARM9's at the
+  top of DTCM, 0x027C3FFC; the ARM7's at 0x03FFFFFC, a mirror of the top of its
+  WRAM) in IRQ mode on the IRQ stack, as the BIOS would.
 - Threads: the SDK's threads switch by saving and loading whole register
   contexts, which native call stacks cannot follow. Each guest thread runs on
   its own host fiber. The SDK's context save, load and switch routines,
@@ -166,8 +168,10 @@ Preserve guest addresses, memory layouts and CPU behaviour:
   fiber per CPU runs at a time, as on the single-core hardware. A return to
   anywhere but the caller (a loaded context, or a longjmp) goes through this
   binding or is reported.
-- Calls: a direct call through a veneer skips the veneer but leaves R12 as the
-  veneer would.
+- Calls and returns: each generated function returns the guest address
+  control goes back to (bit 0: Thumb), and the caller checks it against its
+  own return address; native bindings return it too. A veneer is translated
+  as a function of its own that tail-calls its target.
 
 3. DS hardware and system bindings
 
@@ -214,14 +218,14 @@ translated code.
   with their interrupts and error flags.
 - Card: the card bus serves ROM reads from the verified file through the card
   registers, with their data-ready and completion interrupts. The card's KEY2
-  encryption is invisible to software and is not emulated. A transfer takes
-  the time the game's card clock settings imply, on the virtual clock
-  (instant loading is an enhancement). The backup chip on the card's SPI bus
-  is emulated by its
-  command set; its type is established from the game's identification call
-  and recorded. Saves are the raw backup image in data/user/save/, compatible
-  with flash-cart and emulator .sav files, written atomically when the game
-  finishes a write or erase sequence. Headless runs use a scratch save.
+  encryption is invisible to software and is not emulated. A transfer takes the
+  time the game's card clock settings imply, on the virtual clock (instant
+  loading is an enhancement). The backup chip on the card's SPI bus is emulated
+  by its command set: the game identifies it as type 0x1202, a 2 Mbit (256 KB)
+  flash (knowledge/hints/sdk_functions.tsv). Saves are the raw backup image in
+  data/user/save/, compatible with flash-cart and emulator .sav files, written
+  atomically when the game finishes a write or erase sequence. Headless runs
+  use a scratch save.
 - SPI (ARM7): power management (backlights, the sound and microphone
   amplifiers and the microphone gain, LEDs, a battery that is always good),
   the firmware flash (the synthesised image above) and the touch-screen
@@ -247,8 +251,10 @@ or poll. Generation finds polling loops, whose only exit depends on a time
 register (VCOUNT, DISPSTAT, a timer), an IPC or geometry status flag, or memory
 the other CPU writes. Such a loop waits for its event instead of spinning: the
 clock jumps to the next event, or the other CPU runs.
-knowledge/polling_loops.tsv lists each one, and the hang watchdog names any
-loop the analysis missed.
+knowledge/polling_loops.tsv lists each one (137 in this build, mostly SPI,
+shared-memory and divider waits; none polls VCOUNT, DISPSTAT or a timer, as
+the game waits for VBlank through the SDK's thread library), and the hang
+watchdog names any loop the analysis missed.
 
 Both CPUs run on one host thread in a fixed order, switching at waits, IPC
 operations and polling loops, so every run with the same inputs is identical.
@@ -391,9 +397,10 @@ the park; the shops; all three competitions at every class; items, toys
 (including the music boxes and the bubble blower), bathing, brushing and
 accessories; Bark Mode; day changes and real-time effects across sessions;
 and save/reload. Touch and microphone input are sampled at the hardware's
-points (sections 14 and 15), and the game keeps its own cadence (confirm from
-its VBlank waits whether its 3D updates every frame or every other). Play the
-full game through before release.
+points (sections 14 and 15), and the game keeps its own cadence (its
+per-frame routine waits for a number of VBlanks read from memory at run time,
+so the first frames settle 60 or 30 Hz). Play the full game through before
+release.
 
 7. Performance
 
@@ -440,8 +447,9 @@ structured JSON results and failure exit codes:
   inspect          address to CPU, image (ARM9, ITCM, DTCM, overlay, ARM7),
                    function, bytes and disassembly; NitroFS files, models,
                    textures, palettes and sound-archive entries
-  recompile        analysis, generation, CPU test generation and coverage
-                   reports
+  recompile        --stage analysis|generate|all: exploration, function
+                   bodies and C++ generation, with coverage, transfer,
+                   polling-loop and overlay reports; CPU test generation
   cpu              --smoke: translated routines against the host;
                    --unicorn, --unicorn-functions: instruction and function
                    cases against Unicorn
@@ -730,7 +738,8 @@ recompilation emulates the controller and supplies the stylus.
 On the DS, the microphone feeds the touch-screen controller's AUX channel
 through an amplifier in the power-management chip. The ARM7 component samples
 it from a timer interrupt, at the rate and resolution (8 or 12 bits) the game
-requests, into a buffer in main RAM that the ARM9's microphone library reads.
+requests (Nintendogs asks for about 8 kHz: 4,189 timer clocks), into a buffer
+in main RAM that the ARM9's microphone library reads.
 Nintendogs listens for the dog's name and the voice commands it learns from
 the player, and for blowing (the bubble blower); the census confirms every
 use from the game's microphone calls.

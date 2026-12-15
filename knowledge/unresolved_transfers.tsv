@@ -155,23 +155,19 @@ arm9	static	0x020378a4	arm	indirect call	blx r1
 arm9	static	0x02037f14	arm	indirect call	blx r1
 arm9	static	0x0203b7b0	arm	indirect call	blx r1
 arm9	static	0x02040a34	arm	indirect call	blx r1
-arm9	static	0x0205dfbc	arm	indirect branch (unbounded table)	add pc, pc, r2, lsl #2
-arm9	static	0x0205e1b0	arm	indirect branch (unbounded table)	add pc, pc, r2, lsl #2
 arm9	static	0x0205e49c	arm	indirect call	blx r0
 arm9	static	0x0205e4d8	arm	indirect call	blx r0
 arm9	static	0x0205e548	arm	indirect call	blx r0
 arm9	static	0x0205e7f4	arm	indirect call	blx r5
 arm9	static	0x0205e8d8	arm	indirect call	blx r12
+arm9	static	0x0205eb4c	arm	indirect call	blx r2
 arm9	static	0x0205ef04	arm	indirect call	blx r9
 arm9	static	0x0205ef48	arm	indirect call	blx r9
-arm9	static	0x0205ef9c	arm	indirect branch (unbounded table)	addpl pc, pc, r0, lsl #2
-arm9	static	0x0205efe4	arm	indirect branch (unbounded table)	addpl pc, pc, r0, lsl #2
 arm9	static	0x0205f574	arm	indirect call	blx r9
 arm9	static	0x0205f624	arm	indirect call	blx r9
 arm9	static	0x0205f660	arm	indirect call	blx r9
 arm9	static	0x0205f6a0	arm	indirect call	blx r9
 arm9	static	0x0205f708	arm	indirect call	blx r9
-arm9	static	0x020618c8	arm	indirect branch (unbounded table)	addpl pc, pc, r0, lsl #2
 arm9	static	0x02061ed8	arm	indirect call	blx r4
 arm9	static	0x02063878	arm	indirect call	blx r2
 arm9	static	0x020638a4	arm	indirect call	blx r0
@@ -186,8 +182,6 @@ arm9	static	0x02065cb0	arm	indirect call	blx r6
 arm9	static	0x02065e9c	arm	indirect call	blx r1
 arm9	static	0x020662dc	arm	indirect call	blx r6
 arm9	static	0x020665b8	arm	indirect call	blx r2
-arm9	static	0x020693e8	arm	indirect branch (unbounded table)	addls pc, pc, r0, lsl #2
-arm9	static	0x02069650	arm	indirect branch (unbounded table)	addls pc, pc, r0, lsl #2
 arm9	static	0x0206c51c	arm	indirect call	blx r4
 arm9	static	0x0206c5b4	arm	indirect call	blx r8
 arm9	static	0x0206c8a0	arm	indirect call	blx r1
@@ -268,6 +262,7 @@ arm9	static	0x0207f170	arm	indirect call	blx r7
 arm9	static	0x0207f20c	arm	indirect call	blx r6
 arm9	static	0x0207f558	arm	indirect call	blx r2
 arm9	static	0x0207f570	arm	indirect call	blx r2
+arm9	static	0x0208088c	arm	indirect call	blx r2
 arm9	static	0x02081264	arm	indirect call	blx r5
 arm9	static	0x02081510	arm	indirect call	blx r11
 arm9	static	0x020815b4	arm	indirect call	blx r9
@@ -306,11 +301,8 @@ arm9	static	0x020a00a0	arm	indirect call	blx r2
 arm9	static	0x020a0900	arm	indirect call	blx r2
 arm9	static	0x020a0d60	arm	indirect call	blx r2
 arm9	static	0x020a165c	arm	indirect call	blx r2
-arm9	static	0x020a6238	arm	indirect branch (unbounded table)	addpl pc, pc, r1, lsl #2
 arm9	static	0x020a629c	arm	indirect call	blx r1
 arm9	static	0x020a6428	arm	indirect call	blx r1
-arm9	static	0x020a6b1c	arm	indirect branch (unbounded table)	addpl pc, pc, r1, lsl #2
-arm9	static	0x020a6d94	arm	indirect branch (unbounded table)	addpl pc, pc, r1, lsl #2
 arm9	static	0x020a6e80	arm	indirect call	blx r1
 arm9	static	0x020a6f98	arm	indirect call	blx r4
 arm9	static	0x020a7094	arm	indirect call	blx r2
@@ -332,7 +324,6 @@ arm9	static	0x020b0068	arm	indirect call	blx r2
 arm9	static	0x020b00d4	arm	indirect call	blx r3
 arm9	static	0x020b0110	arm	indirect call	blx r2
 arm9	static	0x020b0170	arm	indirect call	blx r2
-arm9	static	0x020b081c	arm	indirect branch (unbounded table)	addls pc, pc, r6, lsl #2
 arm9	static	0x020b2420	arm	indirect call	blx r7
 arm9	static	0x020b9174	arm	indirect call	blx r2
 arm9	static	0x020bd7ec	arm	indirect call	blx r3
@@ -363,7 +354,6 @@ arm9	static	0x020cb408	arm	indirect call	blx r2
 arm9	static	0x020cb6c4	arm	indirect call	blx r2
 arm9	static	0x020cb9a8	arm	indirect call	blx r2
 arm9	static	0x020cc32c	arm	indirect call	blx r3
-arm9	static	0x020cc910	arm	indirect branch (unbounded table)	addpl pc, pc, r0, lsl #2
 arm9	static	0x020ccb88	arm	indirect call	blx r2
 arm9	static	0x020d2d5c	arm	indirect call	blx r1
 arm9	static	0x020d2ef0	arm	indirect call	blx r1
@@ -371,10 +361,7 @@ arm9	static	0x020d37cc	arm	indirect call	blx r1
 arm9	static	0x020d6468	arm	indirect call	blx r1
 arm9	static	0x020d65fc	arm	indirect call	blx r1
 arm9	static	0x020d6670	arm	indirect call	blx r1
-arm9	static	0x020d8090	arm	indirect branch (unbounded table)	addpl pc, pc, r0, lsl #2
 arm9	static	0x020dc060	arm	indirect call	blx r1
-arm9	static	0x020de688	arm	indirect branch (unbounded table)	addpl pc, pc, r0, lsl #2
-arm9	static	0x020de6bc	arm	indirect branch (unbounded table)	addpl pc, pc, r0, lsl #2
 arm9	static	0x020de9e0	arm	indirect call	blx r1
 arm9	static	0x020dea90	arm	indirect call	blx r1
 arm9	static	0x020f39b4	arm	indirect call	blx r3
@@ -383,8 +370,6 @@ arm9	static	0x020f5fc8	arm	indirect call	blx r3
 arm9	static	0x020f6444	arm	indirect call	blx r3
 arm9	static	0x020f664c	arm	indirect call	blx r3
 arm9	static	0x020f666c	arm	indirect call	blx r3
-arm9	static	0x020fbeac	arm	indirect branch (unbounded table)	addpl pc, pc, r1, lsl #2
-arm9	static	0x02100d58	arm	indirect branch (unbounded table)	addpl pc, pc, r0, lsl #2
 arm9	static	0x02107270	arm	indirect call	blx r1
 arm9	static	0x021075e8	arm	indirect call	blx r1
 arm9	static	0x021080d0	arm	indirect call	blx r1
@@ -419,6 +404,7 @@ arm9	itcm	0x01ffb4c4	arm	indirect call	blx r1
 arm9	itcm	0x01ffb710	arm	indirect call	blx r1
 arm9	itcm	0x01ffbbc0	arm	indirect call	blx r1
 arm9	itcm	0x01ffdce0	arm	indirect branch	bx r0
+arm9	itcm	0x01ffdda4	arm	indirect call	bx r3
 arm9	itcm	0x01ffdfb4	arm	indirect call	blx r1
 arm9	itcm	0x01ffdfc8	arm	indirect call	blx r1
 arm9	itcm	0x01ffe410	arm	indirect call	blx r3
@@ -426,47 +412,52 @@ arm9	itcm	0x01ffe7d4	arm	indirect call	blx r3
 arm9	itcm	0x01ffe9cc	arm	indirect call	blx r4
 arm9	itcm	0x01ffe9e8	arm	indirect call	blx r1
 arm9	itcm	0x01ffea68	arm	indirect call	blx r2
-arm7	wram	0x037f85d8	arm	indirect branch	bx r0
-arm7	wram	0x037f8968	arm	indirect branch	bx r1
-arm7	wram	0x037f8a1c	arm	indirect branch	bx r1
-arm7	wram	0x037f8db0	arm	indirect branch	bx r2
-arm7	wram	0x037fa8e8	arm	indirect branch	bx r2
-arm7	wram	0x037fa950	arm	indirect branch	bx r2
-arm7	wram	0x037fa974	arm	indirect branch	bx r2
+arm7	wram	0x037f85d8	arm	indirect call	bx r0
+arm7	wram	0x037f8968	arm	indirect call	bx r1
+arm7	wram	0x037f8a1c	arm	indirect call	bx r1
+arm7	wram	0x037f8db0	arm	indirect call	bx r2
+arm7	wram	0x037fa8e8	arm	indirect call	bx r2
+arm7	wram	0x037fa950	arm	indirect call	bx r2
+arm7	wram	0x037fa974	arm	indirect call	bx r2
 arm7	wram	0x037fb4a0	arm	indirect branch	bx r0
-arm7	wram	0x037fb5f4	arm	indirect branch	bx r2
-arm7	wram	0x037fb6e8	arm	indirect branch	bx r1
-arm7	wram	0x037fbacc	arm	indirect branch	bx r7
-arm7	wram	0x037fbb54	arm	indirect branch	bx r6
-arm7	wram	0x037fbeac	arm	indirect branch	bx r2
-arm7	wram	0x037fbec8	arm	indirect branch	bx r2
-arm7	wram	0x037fd244	arm	indirect branch	bx r5
-arm7	wram	0x037fd7f8	arm	indirect branch	bx r7
-arm7	wram	0x037fe280	arm	indirect branch	bx r3
-arm7	wram	0x037fef78	arm	indirect branch	bx r1
-arm7	wram	0x037ff678	arm	indirect branch	bx r3
-arm7	wram	0x037ff768	arm	indirect branch	bx r3
-arm7	wram	0x037ff8c0	arm	indirect branch	bx r3
-arm7	wram	0x037ffbec	arm	indirect branch	bx r3
-arm7	wram	0x037ffd0c	arm	indirect branch	bx r3
-arm7	wram	0x03802cfc	arm	indirect branch	bx r1
-arm7	wram	0x03802d60	arm	indirect branch	bx r1
-arm7	wram	0x03803394	arm	indirect branch	bx r6
-arm7	wram	0x0380395c	arm	indirect branch	bx r6
+arm7	wram	0x037fb564	arm	indirect call	bx r3
+arm7	wram	0x037fb5f4	arm	indirect call	bx r2
+arm7	wram	0x037fb6e8	arm	indirect call	bx r1
+arm7	wram	0x037fbacc	arm	indirect call	bx r7
+arm7	wram	0x037fbb54	arm	indirect call	bx r6
+arm7	wram	0x037fbeac	arm	indirect call	bx r2
+arm7	wram	0x037fbec8	arm	indirect call	bx r2
+arm7	wram	0x037fd244	arm	indirect call	bx r5
+arm7	wram	0x037fd7f8	arm	indirect call	bx r7
+arm7	wram	0x037fe280	arm	indirect call	bx r3
+arm7	wram	0x037fef78	arm	indirect call	bx r1
+arm7	wram	0x037ff678	arm	indirect call	bx r3
+arm7	wram	0x037ff768	arm	indirect call	bx r3
+arm7	wram	0x037ff8c0	arm	indirect call	bx r3
+arm7	wram	0x037ffbec	arm	indirect call	bx r3
+arm7	wram	0x037ffd0c	arm	indirect call	bx r3
+arm7	wram	0x03802cfc	arm	indirect call	bx r1
+arm7	wram	0x03802d60	arm	indirect call	bx r1
+arm7	wram	0x03803394	arm	indirect call	bx r6
+arm7	wram	0x0380395c	arm	indirect call	bx r6
 arm7	wram	0x03806554	arm	indirect branch	bx r0
-arm7	wram	0x03806fd8	arm	indirect branch (unbounded table)	add pc, pc, r2, lsl #2
-arm7	wram	0x038071cc	arm	indirect branch (unbounded table)	add pc, pc, r2, lsl #2
 arm7	wram	0x038075f8	arm	indirect branch	bx r12
-arm7	main	0x027e1b3c	arm	indirect branch (unbounded table)	addpl pc, pc, r0, lsl #2
-arm7	main	0x027e1d8c	arm	indirect branch	bx r1
-arm7	main	0x027e9a6c	arm	indirect branch	bx r9
-arm7	main	0x027e9b48	arm	indirect branch	bx r9
-arm7	main	0x027e9bb0	arm	indirect branch	bx r9
-arm7	main	0x027f0a8c	arm	indirect branch	bx r2
-arm7	main	0x027f1754	arm	indirect branch	bx r2
+arm7	main	0x027e1d8c	arm	indirect call	bx r1
+arm7	main	0x027e9a6c	arm	indirect call	bx r9
+arm7	main	0x027e9a88	arm	indirect call	bx r9
+arm7	main	0x027e9ac8	arm	indirect call	bx r9
+arm7	main	0x027e9b04	arm	indirect call	bx r9
+arm7	main	0x027e9b48	arm	indirect call	bx r9
+arm7	main	0x027e9b5c	arm	indirect call	bx r9
+arm7	main	0x027e9bb0	arm	indirect call	bx r9
+arm7	main	0x027e9bd0	arm	indirect call	bx r9
+arm7	main	0x027f0a8c	arm	indirect call	bx r2
+arm7	main	0x027f1754	arm	indirect call	bx r2
 arm9	overlay_00	0x0215a1bc	arm	indirect call	blx r1
 arm9	overlay_00	0x0215a29c	arm	indirect call	blx r1
 arm9	overlay_06	0x02162754	arm	indirect call	blx r1
+arm9	overlay_06	0x02163dec	arm	indirect branch	
+arm9	overlay_06	0x02163df0	arm	indirect branch	ldrbt pc, [r9], #3321
 arm9	overlay_07	0x0215a390	arm	indirect call	blx r3
 arm9	overlay_07	0x0215a3c0	arm	indirect call	blx r3
 arm9	overlay_07	0x0215a418	arm	indirect call	blx r3
