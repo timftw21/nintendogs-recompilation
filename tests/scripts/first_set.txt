@@ -1,0 +1,49 @@
+ndogs-input-script 1
+# The first reference set (DESIGN.txt section 6): boot, the logos, the house intro, knocking, the kennel, choosing the first puppy, and the home.
+# The same script drives nintendogs-tool and tools/melonds-frames. melonDS models CPU time, so its load phases run about 150 frames longer than ours; each step below waits for a
+# screen both emulators have reached by then, and the inputs sit well apart. Coordinates are on the bottom screen (256x192). Everything here needs the buttons and the stylus only.
+at 900
+mark knock_ready
+press a 4              # knock: A on "Please knock!" (touch does not knock)
+at 1700
+mark kennel_welcome
+tap 208 164 4          # the arrow of "Welcome to the Nintendogs kennel!"
+at 1900
+tap 208 164 4          # "There are always plenty of puppies ..."
+at 2100
+tap 208 164 4          # "Go on in and try to find the puppy that's right for you!"
+at 2400
+mark kennel_buy_look
+tap 45 75 4            # Buy
+at 2700
+mark breed_list
+tap 130 53 4           # Miniature Dachshund
+at 3000
+mark which_dog
+tap 40 78 4            # the first of the three puppies
+at 3400
+mark dog_details
+tap 73 160 4           # Confirm
+at 3900
+mark dog_confirm
+tap 71 165 4           # Yes: "Is this the dog you'd like?"
+at 4300
+mark chosen
+tap 208 164 4          # "You've chosen your puppy!"
+at 4700
+mark new_life
+tap 208 164 4          # "Your new life with your new puppy is about to begin."
+at 7900
+mark home_came_home
+tap 208 164 4          # "Your puppy has come home with you!"
+at 8100
+tap 208 164 4          # "She appears a little nervous ..."
+at 8300
+tap 208 164 4          # "Spend some time with your puppy ..."
+at 8500
+mark home_whistle_tip
+tap 208 164 4          # "Touch the Whistle icon ..."
+at 8700
+tap 208 164 4          # the arrow of that tip
+at 9000
+mark home

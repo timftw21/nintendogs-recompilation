@@ -4,6 +4,9 @@
 
 #include "system/run.h"
 
+#include "common/frame_list.h"
+#include "system/compare_command.h"
+
 #include "system/devices.h"
 
 #include <algorithm>
@@ -30,6 +33,7 @@
 #include "system/io.h"
 #include "system/machine.h"
 #include "system/observe.h"
+#include "system/video_system.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -165,6 +169,9 @@ void write_cpu_state(JsonWriter& json, const Machine& m, int i) {
     for (int k = 0; k < 15; ++k) json.value(hex32(c.r[k]));
     json.end_array();
     json.field("cpsr", hex32(c.flags | c.cpsr)).field("spsr", hex32(c.spsr));
+    json.key("calls_that_unwound_to_an_outer_frame").begin_array();
+    for (u32 k = 0; k < c.outer_return_sites; ++k) json.begin_object().field("site", hex32(c.outer_returns[k].site)).field("expected_return", hex32(c.outer_returns[k].expected)).field("returned_to", hex32(c.outer_returns[k].got)).field("count", c.outer_returns[k].count).end_object();
+    json.end_array();
     json.field("ime", m.ime[i]).field("ie", hex32(m.ie[i])).field("if", hex32(m.ifl[i])).field("irq_pending", c.pending != 0);
     json.field("slices", s.slices).field("polls", s.polls).field("halts", s.halts).field("irqs_taken", s.irqs_taken).field("thread_switches", s.thread_switches).field("fibers_created", s.fibers_created);
     json.end_object();
@@ -306,7 +313,7 @@ void write_report(JsonWriter& json, const RunState& rs, const char* outcome, con
             .field("sound_mixer_steps_if_it_ran_all_the_time", m.now / 1024).field("sound_channel_starts", d.sound_channel_starts).field("sound_capture_starts", d.sound_capture_starts).field("sound_steps_taken_with_the_master_disabled", d.sound_steps_master_off)
             .field("card_rom_blocks", d.card_blocks).field("card_rom_bytes", d.card_bytes)
             .field("backup_spi_bytes", d.backup_bytes).field("backup_programs", d.backup_programs)
-            .field("geometry_commands", d.geometry_commands).field("geometry_swap_buffers", d.geometry_swaps).field("geometry_fifo_high_water", d.geometry_fifo_high)
+            .field("geometry_commands", d.geometry_commands).field("geometry_swap_buffers", d.geometry_swaps).field("swaps_with_w_buffering", m.stats.swaps_w_buffering).field("swap_depth_mode_changes", m.stats.swap_depth_mode_changes).field("swap_depth_mode_first_change", m.stats.swap_depth_mode_changes ? std::format("swap {} (frame {})", m.stats.swap_depth_mode_first_change_swap, m.stats.swap_depth_mode_first_change_frame) : std::string("none")).field("geometry_fifo_high_water", d.geometry_fifo_high)
             .field("wifi_baseband_transfers", d.wifi_bb).field("wifi_rf_transfers", d.wifi_rf)
             .field("mirror_canary_violations", m.mirror_canary_violations())
             .end_object();
@@ -344,6 +351,7 @@ void write_report(JsonWriter& json, const RunState& rs, const char* outcome, con
     }
     observe_finish(m);
     observe_report(m, json);
+    video_report(m, json);
     if (m.options.profile) {
         const Machine::Profile& p = m.prof;
         const double seconds = m.host_seconds, ticks_per_second = p.loop_ticks && seconds > 0 ? static_cast<double>(p.loop_ticks) / seconds : 1.0;
@@ -431,6 +439,7 @@ LONG CALLBACK fault_handler(PEXCEPTION_POINTERS info) {
         const u64 base = reinterpret_cast<u64>(arena_ptr(i == 0 ? Cpu::arm9 : Cpu::arm7, 0));
         if (address >= base && address < base + layout::kSpace) cpu = i, guest = address - base;
     }
+    if (video_capture_fault(m, cpu, static_cast<u32>(guest), write)) return EXCEPTION_CONTINUE_EXECUTION;   // a page of a display capture (owned by the GPU, or being written by the capture now): the access goes on
     StopDetail d;
     const Symbol* s = symbol_of(info->ContextRecord->Rip);
     d.pc = s ? s->guest : 0;
@@ -458,7 +467,8 @@ void watchdog_main() {
     u64 last = progress_of(m);
     auto since = std::chrono::steady_clock::now();
     for (;;) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        // 100 ms between looks, in slices of 5: the thread is joined when the run ends (a detached one could look at the machine after it was freed: a rare crash at exit)
+        for (int slice = 0; slice < 20 && !rs.finished.load(); ++slice) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         if (rs.finished.load()) return;
         const u64 now = progress_of(m);
         if (now != last) {
@@ -621,10 +631,48 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
     mo.save_path = scratch_save;
     mo.state_hashes = options.state_hashes;
     mo.snapshot_spec = options.snapshot;
-    mo.report_dir = paths.local / "reports";
     mo.snapshot_dir = paths.local / "snapshots";
+    if (!options.capture.empty()) {
+        // A capture is a snapshot of the frame (knowledge/snapshot_format.txt: one format) kept in its own folder, with a summary line for every VBlank (video_system.cpp).
+        for (u64 f : parse_frame_list(options.capture, "--capture")) mo.snapshot_spec += (mo.snapshot_spec.empty() ? "" : ",") + std::to_string(f);
+        mo.snapshot_dir = paths.local / "captures";
+        mo.capture_summary_file = paths.local / "captures" / "summary.tsv";
+    }
+    mo.report_dir = paths.local / "reports";
     mo.watch_file = paths.knowledge / "hints" / "watch.tsv";
     mo.profile = options.profile;
+    mo.video_gpu = options.render || options.check_video || (!options.no_render && !options.reference);
+    mo.video_reference = options.reference;
+    mo.video_check = options.check_video;
+    mo.vk_validation = options.vk_validation;
+    mo.eager_capture = options.eager_capture;
+    mo.screenshot_dir = options.screenshot_dir.empty() ? paths.local / "screenshots" : utf8_path(options.screenshot_dir);
+    mo.script_file = options.script;
+    if (!options.frame_hashes.empty()) mo.frame_hashes_file = utf8_path(options.frame_hashes);
+    for (size_t at = 0; at < options.ram_dump.size();) {
+        size_t end = options.ram_dump.find(',', at);
+        if (end == std::string::npos) end = options.ram_dump.size();
+        const std::string item = options.ram_dump.substr(at, end - at);
+        at = end + 1;
+        const size_t colon = item.find(':');
+        if (colon == std::string::npos || colon == 0 || colon + 1 >= item.size()) fail("--ram-dump wants FRAME:FILE, not '{}'", item);
+        mo.ram_dumps.emplace_back(std::strtoull(item.c_str(), nullptr, 10), utf8_path(item.substr(colon + 1)));
+    }
+    for (size_t at = 0; at < options.vram_hashes.size();) {
+        size_t end = options.vram_hashes.find(',', at);
+        if (end == std::string::npos) end = options.vram_hashes.size();
+        const std::string token = options.vram_hashes.substr(at, end - at);
+        at = end + 1;
+        if (token.empty()) continue;
+        const u64 frame = std::strtoull(token.c_str(), nullptr, 0);
+        if (!frame) fail("--vram-hashes: '{}' is not a frame number", token);
+        mo.vram_hash_frames.push_back(frame);
+    }
+    if (options.screenshots == "refs") {   // the frames the reference catalogue wants for this script (its scenes' search windows)
+        for (u64 f : reference_windows(paths.knowledge / "references.json", options.script)) mo.screenshot_frames.push_back(f);
+    } else {
+        for (u64 f : parse_frame_list(options.screenshots, "--screenshots")) mo.screenshot_frames.push_back(f);
+    }
     mo.max_frames = options.frames;
     {
         // YYYY-MM-DDTHH:MM:SS to seconds since 2000-01-01 (days from civil dates, after Howard Hinnant's algorithm).
@@ -651,12 +699,12 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
     AddVectoredExceptionHandler(1, fault_handler);
 #endif
     std::thread watchdog(watchdog_main);
-    watchdog.detach();
     std::thread sampler;
     if (options.profile) sampler = std::thread(profile_main);
 
     const Machine::Exit why = machine_ptr->run();
     rs.finished = true;
+    if (watchdog.joinable()) watchdog.join();
     if (sampler.joinable()) sampler.join();
     card_save_flush(*machine_ptr, scratch_save);
     const bool done = why == Machine::Exit::FramesDone;

@@ -59,6 +59,9 @@ const char* stop_reason_name(StopReason reason) {
         case StopReason::OverlayMismatch: return "overlay_mismatch";
         case StopReason::ImageMismatch: return "image_mismatch";
         case StopReason::MemoryLimit: return "memory_limit";
+        case StopReason::UnsupportedVideo: return "unsupported_video";
+        case StopReason::VideoMismatch: return "video_mismatch";
+        case StopReason::GpuFault: return "gpu_fault";
     }
     return "?";
 }
@@ -88,6 +91,9 @@ const char* stop_reason_text(StopReason reason) {
         case StopReason::OverlayMismatch: return "the bytes of a loaded overlay differ from the extracted overlay image";
         case StopReason::ImageMismatch: return "RAM after the start-up code differs from the extracted images";
         case StopReason::MemoryLimit: return "the run passed its host memory limit";
+        case StopReason::UnsupportedVideo: return "a frame uses a video feature the pipeline does not implement";
+        case StopReason::VideoMismatch: return "the GPU composer and the CPU reference differ on a frame";
+        case StopReason::GpuFault: return "a Vulkan call failed or a GPU wait timed out";
     }
     return "";
 }

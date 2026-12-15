@@ -5,6 +5,7 @@
 #include "cpu/stop.h"
 #include "system/devices.h"
 #include "system/observe.h"
+#include "system/video_system.h"
 
 namespace ndogs {
 
@@ -55,6 +56,9 @@ void register_video(std::vector<IoReg>& regs) {
             x.cpus = 1;
             x.name = r.name;
             x.device = "display";
+            // The readable display registers are plain bits: a byte of one reads as that byte of the halfword (the game reads WININ of engine B a byte at a time from 0x02007848; melonDS's
+            // GPU2D Read8 serves DISPCNT, BGxCNT and WININ/WINOUT bytes the same way). DISP3DCNT has write-1-to-clear flags, so it stays whole-register.
+            x.subword = r.readable && r.offset != 0x060;
             if (r.readable) x.read = [](Machine& m, int, u32 a) -> u32 {
                 const u32 off = a - 0x04000000;
                 for (const Reg& q : kRegs)
@@ -65,8 +69,13 @@ void register_video(std::vector<IoReg>& regs) {
                 const u32 off = a - 0x04000000;
                 for (const Reg& q : kRegs)
                     if (q.offset == (off & 0xFFF) && (off < 0x1000 || !q.engine_a_only)) {
-                        store(m, off, q.width, v & q.mask);
-                        observe_display_write(m, cpu, off, q.width, v & q.mask);
+                        u32 val = v & q.mask;
+                        if (off == 0x060) {   // DISP3DCNT: bits 12 and 13 are status flags the game clears by writing 1 (GBATEK, DS 3D Display Control; melonDS GPU3D.cpp Write16)
+                            val = (val & 0x4FFF) | (load(m, 0x060, 2) & 0x3000);
+                            val &= ~(v & 0x3000);
+                        }
+                        store(m, off, q.width, val);
+                        observe_display_write(m, cpu, off, q.width, val);
                     }
             };
             regs.push_back(x);
@@ -108,7 +117,8 @@ void register_video(std::vector<IoReg>& regs) {
         x.ignored = true;
         regs.push_back(x);
     }
-    // DISPCAPCNT (engine A): display capture. Its start bit begins a capture of the rendered frame: not implemented until the renderer exists (step 4).
+    // DISPCAPCNT (engine A): display capture (GBATEK, DS Video Capture and Main Memory Display Mode). Bit 31 starts a capture at the next scanline 0 and reads as set (busy) until the
+    // capture ends at scanline 192; system/video_system.cpp runs the capture and clears the bit. Without a renderer the start stops the run.
     IoReg cap;
     cap.address = 0x04000064;
     cap.width = 4;
@@ -117,7 +127,7 @@ void register_video(std::vector<IoReg>& regs) {
     cap.device = "display";
     cap.read = [](Machine& m, int, u32) -> u32 { return load(m, 0x064, 4); };
     cap.write = [](Machine& m, int, u32, u32 v) {
-        if (v & 0x80000000u) {
+        if ((v & 0x80000000u) && !(m.video->reference || m.video->gpu)) {
             if (m.options.survey) {  // a diagnostic run records it and goes on
                 FrontierEntry f;
                 f.cpu = 0;
@@ -128,18 +138,18 @@ void register_video(std::vector<IoReg>& regs) {
                 f.what = "DISPCAPCNT (display capture started)";
                 f.device = "display";
                 m.note_frontier(f);
-                store(m, 0x064, 4, v & 0x7FFFFFFF & 0xEF3F1F7F);
+                store(m, 0x064, 4, v & 0x6F3F1F1F);   // no capture unit runs in a diagnostic run: the busy bit is never set
                 return;
             }
             StopDetail d;
             d.address = 0x04000064;
             d.width = 4;
             d.value = v;
-            d.text = "display capture is started: the capture unit needs the 2D renderer (step 4)";
+            d.text = "display capture is started and no renderer is running: the capture unit needs one (run with --render or --reference)";
             guest_stop(*m.ctx[0], StopReason::UnimplementedRegisterBit, d);
         }
-        store(m, 0x064, 4, v & 0x7FFFFFFF & 0xEF3F1F7F);
-        observe_display_write(m, 0, 0x064, 4, v & 0x7FFFFFFF & 0xEF3F1F7F);
+        store(m, 0x064, 4, v & 0xEF3F1F1F);
+        observe_display_write(m, 0, 0x064, 4, v & 0xEF3F1F1F);
     };
     regs.push_back(cap);
     // POWCNT1 (ARM9): bit 0 LCDs, 1 engine A, 2 3D rendering, 3 3D geometry, 9 engine B, 15 which engine drives which screen (GBATEK, DS Power Control).
@@ -150,7 +160,10 @@ void register_video(std::vector<IoReg>& regs) {
     pw.name = "POWCNT1";
     pw.device = "display";
     pw.read = [](Machine& m, int, u32) -> u32 { return m.powcnt1; };
-    pw.write = [](Machine& m, int, u32, u32 v) { m.powcnt1 = static_cast<u16>(v & 0x820F); };
+    pw.write = [](Machine& m, int cpu, u32, u32 v) {
+        m.powcnt1 = static_cast<u16>(v & 0x820F);
+        video_log_write(m, cpu, video::kLogPowcnt1, 2, m.powcnt1);
+    };
     regs.push_back(pw);
 }
 

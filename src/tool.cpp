@@ -27,6 +27,9 @@
 #include "recompiler/recompile.h"
 #include "system/hardware_names.h"
 #include "system/run.h"
+#include "system/compare_command.h"
+#include "system/frame_command.h"
+#include "system/video_commands.h"
 #include "system/machine.h"
 
 using namespace ndogs;
@@ -48,12 +51,28 @@ commands:
              reports data/local/reports/recompile.json and knowledge/recompile_summary.json (needs extract). --stage
              tests writes the CPU test functions to data/local/generated_tests instead.
   run        [--frames n] [--survey] [--watchdog-ms n] [--rtc 2000-01-01T00:00:00] [--state-hashes] [--snapshot list] [--profile]
+             [--render] [--reference] [--check-video] [--no-render] [--screenshots list] [--screenshot-dir dir] [--frame-hashes file] [--ram-dump frame:file,..] [--capture frames] [--vk-validation] [--eager-capture] [--vram-hashes list] [--script file]
              boot the translated game on the machine, headless and muted, and run it until it stops, the frames are done or it hangs: the report
              names the stop, the progress, the hardware coverage by device, the ranked queue of what nothing implements yet and the run-time
              dispatch targets. --survey records unimplemented registers and SWIs and goes on (a diagnostic run, never a result). Needs recompile.
              --state-hashes writes data/local/reports/state_hashes.tsv (a hash of every memory and of the device state at each VBlank). --snapshot takes a
              comma list of frame numbers, first-display and first-swap and writes raw video state to data/local/snapshots (format: knowledge/snapshot_format.txt).
+             A run composes both 2D engines and the 3D engine on the GPU at every VBlank by default (--render says so; --no-render runs with no renderer, where display capture stops the run), --reference with the CPU reference, --check-video with both and compares them bit for bit; --screenshots takes a
+             comma list of frames (N, A-B or A-B/STEP) and writes a 256x192 PNG of each screen of those frames to data/local/screenshots or --screenshot-dir; --capture takes frames (N, A-B or A-B/STEP): each frame's full state is written in the snapshot format to data/local/captures/frame_<n>_frame (read it with `frame`), and data/local/captures/summary.tsv gets a line for every VBlank of the run; --frame-hashes writes a TSV with an FNV-1a hash of both screens at every VBlank (what `compare` aligns frames with); --vk-validation turns the Vulkan validation layer on.
              --profile times the scheduler, the events and the I/O handlers and samples where the host spends its time.
+  gx         --check [--frames n] [--snapshot-dir dir]... [--vk-validation] | --geometry | --bench-dirty
+             hold the GPU's 2D composer to the CPU reference: every known-answer case through the GPU and through both against each other, the harness's own controls, each
+             snapshot directory rendered by both and compared pixel by pixel, and with --frames the game run for that many frames with every frame composed by both and compared.
+             --geometry runs the geometry engine's known answers (matrices, stacks, lighting, the test commands, primitive assembly, clipping, the swap) and the rasteriser's on the CPU reference.
+             --bench-dirty times the ways of finding the VRAM pages the CPUs wrote (write watch, scans, write protection) on this host
+  replay     <snapshot dir> [--renderer gpu|reference] [--screen both|top|bottom|a|b] [--layer all|bg0|bg1|bg2|bg3|obj|backdrop] [--vk-validation]
+             render a video snapshot (data/local/snapshots, written by run --snapshot) with no CPUs: PNGs of 256x192 in data/local/replay
+  compare    <a.png> <b.png> [--tolerance n] [--out dir] | --refs file --ours dir [--scene id,..] [--script file] [--out dir] | --reference-frames [--refs file] [--script file] [--out dir] | --sheet dir --frames list --out file.png [--cols n]
+             image comparison per screen at 256x192 with masks and tolerances: two images; or every scene of the reference catalogue (knowledge/references.json) against our run's frames (data/local/compare:
+             side by side with the difference); or a contact sheet of the frames `run --screenshots` wrote
+  frame      <capture dir> [--polygons] [--lines] | <capture dir> --pixel top|bottom|a|b,x,y
+             read a frame capture (run --capture, run --snapshot: knowledge/snapshot_format.txt): both engines' per-line register state, the polygons with their attributes and the problems the CPU
+             reference finds; --pixel traces one pixel through the layers, the 3D polygons that reached it and the texels that coloured it
   boot       --plan
              the static boot path on both CPUs, the SWIs and registers it reaches, and the hardware frontier ranked by device (needs extract)
   cpu        [--smoke] [--unicorn] [--unicorn-functions] [--only text] [--cases n] [--functions n]
@@ -183,6 +202,7 @@ int command_selftest(JsonWriter& result) {
     cpu_selftests(check);
     recompiler_selftests(check);
     system_selftests(check);
+    video_selftests(check);
 #ifdef NDOGS_HAVE_GUEST
     {
         // The generated tables: every table sorted by address with no duplicates, and every entry a function.
@@ -244,6 +264,10 @@ struct RecompileArgs {
 };
 CpuOptions g_cpu_options;
 RunOptions g_run_options;
+GxOptions g_gx_options;
+ReplayOptions g_replay_options;
+CompareOptions g_compare_options;
+FrameOptions g_frame_options;
 bool g_boot_plan = false;
 
 int command_inspect(const InstallPaths& paths, const InspectOptions& o, JsonWriter& result) {
@@ -342,6 +366,64 @@ int main(int argc, char** argv) {
             g_run_options.state_hashes = true;
             continue;
         }
+        if (arg == "--render") {
+            g_run_options.render = true;
+            continue;
+        }
+        if (arg == "--reference") {
+            g_run_options.reference = true;
+            continue;
+        }
+        if (arg == "--vram-hashes") {
+            if (i + 1 >= argc) {
+                std::print(stderr, "--vram-hashes needs a value\n{}", kUsage);
+                return 2;
+            }
+            g_run_options.vram_hashes = argv[++i];
+            continue;
+        }
+        if (arg == "--no-render") {
+            g_run_options.no_render = true;
+            continue;
+        }
+        if (arg == "--reference-frames") {
+            g_compare_options.reference_frames = true;
+            continue;
+        }
+        if (arg == "--polygons") {
+            g_frame_options.polygons = true;
+            continue;
+        }
+        if (arg == "--lines") {
+            g_frame_options.lines = true;
+            continue;
+        }
+        if (arg == "--eager-capture") {
+            g_run_options.eager_capture = true;
+            continue;
+        }
+        if (arg == "--check-video") {
+            g_run_options.check_video = true;
+            continue;
+        }
+        if (arg == "--vk-validation") {
+            g_run_options.vk_validation = true;
+            g_gx_options.vk_validation = true;
+            g_replay_options.vk_validation = true;
+            continue;
+        }
+        if (arg == "--geometry") {
+            g_gx_options.geometry = true;
+            continue;
+        }
+        if (arg == "--bench-dirty") {
+            g_gx_options.bench_dirty = true;
+            continue;
+        }
+        if (arg == "--check") {
+            g_gx_options.check = true;
+            continue;
+        }
         if (arg == "--profile") {
             g_run_options.profile = true;
             continue;
@@ -360,7 +442,26 @@ int main(int argc, char** argv) {
         else if (arg == "--shard-window") recompile.options.shard_window = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
         else if (arg == "--rtc") g_run_options.rtc = value;
         else if (arg == "--snapshot") g_run_options.snapshot = value;
-        else if (arg == "--frames") g_run_options.frames = std::strtoull(value.c_str(), nullptr, 0);
+        else if (arg == "--screenshots") g_run_options.screenshots = value;
+        else if (arg == "--screenshot-dir") g_run_options.screenshot_dir = value;
+        else if (arg == "--capture") g_run_options.capture = value;
+        else if (arg == "--frame-hashes") g_run_options.frame_hashes = value;
+        else if (arg == "--ram-dump") g_run_options.ram_dump = value;
+        else if (arg == "--script") g_run_options.script = g_compare_options.script = value;
+        else if (arg == "--refs") g_compare_options.refs = value;
+        else if (arg == "--pixel") g_frame_options.pixel = value;
+        else if (arg == "--ours") g_compare_options.ours = value;
+        else if (arg == "--scene") g_compare_options.scenes = value;
+        else if (arg == "--tolerance") g_compare_options.tolerance = std::atoi(value.c_str());
+        else if (arg == "--sheet") g_compare_options.sheet = value;
+        else if (arg == "--frames" && command == "compare") g_compare_options.frames = value;
+        else if (arg == "--cols") g_compare_options.cols = std::atoi(value.c_str());
+        else if (arg == "--out") g_compare_options.out = value;
+        else if (arg == "--snapshot-dir") g_gx_options.snapshots.push_back(value);
+        else if (arg == "--renderer") g_replay_options.renderer = value;
+        else if (arg == "--screen") g_replay_options.screen = value;
+        else if (arg == "--layer") g_replay_options.layer = value;
+        else if (arg == "--frames") g_run_options.frames = g_gx_options.frames = std::strtoull(value.c_str(), nullptr, 0);
         else if (arg == "--watchdog-ms") g_run_options.watchdog_ms = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
         else if (arg == "--only") g_cpu_options.only = value;
         else if (arg == "--cases") g_cpu_options.cases = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
@@ -377,6 +478,20 @@ int main(int argc, char** argv) {
         }
         inspect.cpu = positional[0];
         inspect.address = positional[1];
+    } else if (command == "frame") {
+        if (positional.size() != 1) {
+            std::print(stderr, "frame needs a capture directory\n{}", kUsage);
+            return 2;
+        }
+        g_frame_options.directory = positional[0];
+    } else if (command == "compare") {
+        g_compare_options.images = positional;
+    } else if (command == "replay") {
+        if (positional.size() != 1) {
+            std::print(stderr, "replay needs a snapshot directory\n{}", kUsage);
+            return 2;
+        }
+        g_replay_options.directory = positional[0];
     } else if (!positional.empty()) {
         std::print(stderr, "unexpected argument {}\n{}", positional[0], kUsage);
         return 2;
@@ -400,6 +515,23 @@ int main(int argc, char** argv) {
             fail("this nintendogs-tool was built without the translated game: run recompile --stage all, then build again");
 #endif
         }
+        else if (command == "gx") {
+            std::function<int(u64, bool, JsonWriter&)> live;
+#ifdef NDOGS_HAVE_GUEST
+            live = [&](u64 frames, bool validation, JsonWriter& out) {
+                tables_install(&guest_tables());
+                RunOptions o;
+                o.frames = frames;
+                o.check_video = true;
+                o.vk_validation = validation;
+                return command_run(paths, o, out);
+            };
+#endif
+            code = command_gx(paths, g_gx_options, live, result);
+        }
+        else if (command == "replay") code = command_replay(paths, g_replay_options, result);
+        else if (command == "compare") code = command_compare(paths, g_compare_options, result);
+        else if (command == "frame") code = command_frame(paths, g_frame_options, result);
         else if (command == "boot") {
             if (!g_boot_plan) {
                 std::print(stderr, "boot needs --plan\n{}", kUsage);

@@ -1,6 +1,11 @@
 // The geometry engine's command side (DESIGN.txt sections 3 and 4): see GeometryState in devices.h for what is and is not modelled.
 
 #include <algorithm>
+#ifdef _WIN32
+#include <intrin.h>
+#else
+#include <x86intrin.h>
+#endif
 
 #include "cpu/stop.h"
 #include "system/devices.h"
@@ -50,57 +55,39 @@ u64 next_vblank_at_or_after(u64 t) {
 u32 fifo_count(const GeometryState& g) { return g.size > 4 ? g.size - 4 : 0; }  // the pipe holds the first four entries (GBATEK, DS 3D Geometry Commands)
 
 void execute(Machine& m, GeometryState& g, const Command& c, u64 start) {
-    // The first entry's parameter for the commands with one; the command's other parameters are dropped with their entries.
-    const u32 param = g.ring[g.head].param;
+    // The command's parameters, from its FIFO entries (a command without parameters took one dummy entry).
+    u32 params[32] = {};
+    const u32 n = entries_of(c);
+    for (u32 i = 0; i < n && i < 32; ++i) params[i] = g.ring[(g.head + i) % GeometryState::kRing].param;
     ++g.executed;
     ++m.stats.geometry_commands;
-    observe_gx(m, c.id, c.params ? param : 0);
-    auto set_error = [&] { g.stack_error = true; };
+    observe_gx(m, c.id, c.params ? params[0] : 0);
+    if (!g.tick_origin) g.tick_origin = __rdtsc(), g.clock_origin = std::chrono::steady_clock::now();
+    const u64 t0 = __rdtsc();
+    g.engine.command(c.id, params);
+    g.engine_ticks += __rdtsc() - t0;
+    ++g.engine_commands_timed;
     switch (c.id) {
-        case 0x10: g.matrix_mode = static_cast<u8>(param & 3); break;
-        case 0x11:  // MTX_PUSH: the matrix is copied to the entry the pointer shows, then the pointer moves up
-            g.stack_busy_until = start + c.cycles;
-            if (g.matrix_mode == 0) {
-                if (g.projection_level != 0) set_error();
-                g.projection_level = 1;
-            } else if (g.matrix_mode == 3) {
-                g.texture_level ^= 1;
-            } else {
-                if (g.position_level >= 0x1F) set_error();  // entries 1Fh..3Fh are invalid (GBATEK, DS 3D Matrix Stack)
-                g.position_level = static_cast<u8>((g.position_level + 1) & 0x3F);
-            }
-            break;
-        case 0x12: {  // MTX_POP: the pointer moves down by the signed 6-bit parameter, the matrix loads from where it lands
-            g.stack_busy_until = start + c.cycles;
-            if (g.matrix_mode == 0) {
-                g.projection_level = static_cast<u8>(g.projection_level ^ 1);  // the parameter is ignored: the offset is +1
-                if (g.projection_level != 0) set_error();                       // the entry above 0 is invalid
-            } else if (g.matrix_mode == 3) {
-                g.texture_level ^= 1;
-            } else {
-                int n = static_cast<int>(param & 0x3F);
-                if (n & 0x20) n -= 0x40;
-                g.position_level = static_cast<u8>((g.position_level - n) & 0x3F);
-                if (g.position_level >= 0x1F) set_error();
-            }
-            break;
-        }
-        case 0x13:
-        case 0x14:  // MTX_STORE and MTX_RESTORE: index 0-30 (31 overflows); the projection and texture stacks ignore the parameter
-            g.stack_busy_until = start + c.cycles;
-            if (g.matrix_mode != 0 && g.matrix_mode != 3 && (param & 0x1F) == 0x1F) set_error();
-            break;
-        case 0x29: g.polygon_attr = param; break;
-        case 0x50:
+        case 0x11: case 0x12: case 0x13: case 0x14: g.stack_busy_until = start + c.cycles; break;   // the matrix stack is busy while it moves matrices (GXSTAT bit 14)
+        case 0x50: {
             ++g.swaps;
             ++m.stats.geometry_swaps;
+            // Does the game ever change SWAP_BUFFERS bit 1 (Z-buffering or W-buffering) from one swap to the next? Each swap's own bit is the mode of the list it hands over (video/geometry.cpp
+            // do_swap); melonDS applies the previous swap's, which only matters if the bit changes. Counted so that a run says whether the question is live.
+            const u32 depth_bit = (c.params ? params[0] : 0) & 2;
+            if (depth_bit) ++m.stats.swaps_w_buffering;
+            if (g.swaps > 1 && depth_bit != g.last_swap_depth_bit && ++m.stats.swap_depth_mode_changes == 1)
+                m.stats.swap_depth_mode_first_change_swap = g.swaps, m.stats.swap_depth_mode_first_change_frame = m.frames + 1;
+            g.last_swap_depth_bit = depth_bit;
             g.engine_time = std::max(g.engine_time, next_vblank_at_or_after(start + c.cycles));  // the engine is held until the VBlank (GBATEK: the swap happens then)
             return;
-        case 0x70: case 0x71: case 0x72:
-            StopDetail d;
-            d.value = c.id;
-            d.text = "a geometry test command (BOX_TEST, POS_TEST, VEC_TEST) needs the geometry engine's math (step 4)";
-            guest_stop(*m.ctx[0], StopReason::UnimplementedRegisterBit, d);
+        }
+        case 0x70: case 0x71: case 0x72: g.test_busy_until = start + c.cycles; break;           // GXSTAT bit 0: a test command is running
+    }
+    // DISP3DCNT bit 13: polygon or vertex RAM overflowed (the engine dropped a polygon).
+    if (g.engine.ram_overflowed()) {
+        m.display_io[0x60 + 1] |= 0x20;
+        g.engine.clear_ram_overflow();
     }
 }
 
@@ -152,10 +139,12 @@ u32 geometry_status(Machine& m) {
     advance(m, m.now);
     const u32 count = fifo_count(g);
     u32 v = 0;
-    v |= static_cast<u32>(g.position_level & 0x1F) << 8;
-    v |= static_cast<u32>(g.projection_level & 1) << 13;
+    if (m.now < g.test_busy_until) v |= 1u;
+    if (g.engine.box_test_result()) v |= 2u;
+    v |= g.engine.position_stack_level() << 8;
+    v |= g.engine.projection_stack_level() << 13;
     if (m.now < g.stack_busy_until) v |= 1u << 14;
-    if (g.stack_error) v |= 1u << 15;
+    if (g.engine.stack_error()) v |= 1u << 15;
     v |= count << 16;
     if (count < 128) v |= 1u << 25;
     if (count == 0) v |= 1u << 26;
@@ -235,6 +224,33 @@ void geometry_write(Machine& m, int cpu, u8 cmd, u32 value) {
     m.note_change();
 }
 
+// The renderer's registers are latched at the VBlank (melonDS GPU3D.cpp VBlank(); GBATEK, DS 3D Display Control): DISP3DCNT, the alpha test reference (zero unless DISP3DCNT bit 2),
+// the clear colour and depth, the fog colour, offset and table, the toon table and the edge colours. A swap hands the polygon list over at the same moment.
+void geometry_vblank(Machine& m) {
+    GeometryState& g = G(m);
+    gx::RenderRegisters& r = g.regs;
+    auto u16at = [&](u32 a) { return static_cast<u32>(g.control[a] | (g.control[a + 1] << 8)); };
+    auto u32at = [&](u32 a) { return u16at(a) | (u16at(a + 2) << 16); };
+    r.dispcnt = static_cast<u32>(m.display_io[0x60] | (m.display_io[0x61] << 8));
+    r.alpha_ref = (r.dispcnt & 4) ? (g.control[0x340] & 0x1F) : 0;
+    r.clear1 = u32at(0x350);
+    r.clear2 = u32at(0x354);
+    r.fog_color = u32at(0x358);
+    r.fog_offset = (u16at(0x35C) & 0x7FFF) * 0x200;
+    r.fog_shift = (r.dispcnt >> 8) & 0xF;
+    for (u32 i = 0; i < 8; ++i) r.edge[i] = static_cast<u16>(u16at(0x330 + 2 * i));
+    r.fog_density[0] = g.control[0x360] & 0x7F;
+    for (u32 i = 0; i < 32; ++i) r.fog_density[1 + i] = g.control[0x360 + i] & 0x7F;
+    r.fog_density[33] = g.control[0x360 + 31] & 0x7F;
+    for (u32 i = 0; i < 32; ++i) r.toon[i] = static_cast<u16>(u16at(0x380 + 2 * i));
+    if (g.engine.swap_requested()) {
+        gx::Frame3D f;
+        g.engine.do_swap(f);
+        g.polygons = std::make_shared<const std::vector<gx::Polygon>>(std::move(f.polygons));
+        g.swap_attributes = f.swap_attributes;
+    }
+}
+
 void register_geometry(std::vector<IoReg>& regs) {
     auto add = [&](u32 address, u8 width, const char* name, IoReadFn r, IoWriteFn w, bool subword = false) {
         IoReg x;
@@ -263,8 +279,8 @@ void register_geometry(std::vector<IoReg>& regs) {
         [](Machine& m, int, u32, u32 v) {
             GeometryState& g = G(m);
             if (v & 0x8000) {  // writing 1 clears the error flag and resets the projection stack pointer
-                g.stack_error = false;
-                g.projection_level = 0;
+                g.engine.clear_stack_error();
+                g.engine.reset_projection_stack();
             }
             g.irq_mode = static_cast<u8>((v >> 30) & 3);
             if (g.irq_mode == 3) {
@@ -277,7 +293,30 @@ void register_geometry(std::vector<IoReg>& regs) {
             }
             if (irq_condition(g)) m.raise(0, irq::GeometryFifo);
         });
-    // The 3D engine's write-only controls (GBATEK, DS 3D I/O Map): stored for the renderer of step 4.
+    // RDLINES_COUNT (GBATEK, DS 3D Status: bits 0-5, the number of lines of the 3D image rendered ahead of the display, at most 46). MODEL (GBATEK gives no timing; melonDS returns a constant 46):
+    // the renderer starts at scanline 214 and renders one line a scanline, stops after line 191, and the display takes a line a scanline: 0 from the end of the visible lines to scanline 214, then 1, 2, ...
+    // up to 46, and during the visible lines 46 until the last 46 lines have been rendered, then the lines still to be displayed.
+    add(0x04000320, 2, "RDLINES_COUNT", [](Machine& m, int, u32) -> u32 {
+        const u32 line = m.video_line();
+        if (line < kVisibleLines) return std::min<u32>(46, kVisibleLines - line);
+        if (line < 214) return 0;
+        return std::min<u32>(46, line - 214 + 1);
+    }, nullptr, true);
+    // The results the game can read (GBATEK, DS 3D Status, DS 3D Test commands, DS 3D Matrix Stack): the polygon and vertex counts, the POS_TEST and VEC_TEST results, and the clip and
+    // vector matrices as the engine holds them now.
+    add(0x04000604, 4, "RAM_COUNT", [](Machine& m, int, u32) -> u32 { return G(m).engine.polygon_count() | (G(m).engine.vertex_count() << 16); }, nullptr, true);
+    for (u32 i = 0; i < 4; ++i)
+        add(0x04000620 + 4 * i, 4, "POS_RESULT", [](Machine& m, int, u32 a) -> u32 { return static_cast<u32>(G(m).engine.pos_result()[(a - 0x04000620) >> 2]); }, nullptr);
+    for (u32 i = 0; i < 3; ++i)
+        add(0x04000630 + 2 * i, 2, "VEC_RESULT", [](Machine& m, int, u32 a) -> u32 { return static_cast<u32>(G(m).engine.vec_result()[(a - 0x04000630) >> 1]) & 0xFFFF; }, nullptr);
+    for (u32 i = 0; i < 16; ++i)
+        add(0x04000640 + 4 * i, 4, "CLIPMTX_RESULT", [](Machine& m, int, u32 a) -> u32 { return static_cast<u32>(G(m).engine.clip_matrix()[(a - 0x04000640) >> 2]); }, nullptr);
+    for (u32 i = 0; i < 9; ++i)
+        add(0x04000680 + 4 * i, 4, "VECMTX_RESULT", [](Machine& m, int, u32 a) -> u32 {
+            static const u8 index[9] = {0, 1, 2, 4, 5, 6, 8, 9, 10};
+            return static_cast<u32>(G(m).engine.vector_matrix()[index[(a - 0x04000680) >> 2]]);
+        }, nullptr);
+    // The 3D engine's write-only controls (GBATEK, DS 3D I/O Map): stored for the renderer (latched at each VBlank: geometry_vblank).
     struct Control {
         u32 address;
         u8 width;
@@ -292,7 +331,11 @@ void register_geometry(std::vector<IoReg>& regs) {
     for (const Control& c : kControls)
         for (u32 off = 0; off < c.bytes; off += c.width) {
             if (c.width == 4) add(c.address + off, 4, c.name, nullptr, [](Machine& m, int, u32 a, u32 v) { std::memcpy(&G(m).control[(a - 0x04000000) & 0x3FF], &v, 4); });
-            else add(c.address + off, 2, c.name, nullptr, [](Machine& m, int, u32 a, u32 v) { const u16 h = static_cast<u16>(v); std::memcpy(&G(m).control[(a - 0x04000000) & 0x3FF], &h, 2); });
+            else add(c.address + off, 2, c.name, nullptr, [](Machine& m, int, u32 a, u32 v) {
+                const u16 h = static_cast<u16>(v);
+                std::memcpy(&G(m).control[(a - 0x04000000) & 0x3FF], &h, 2);
+                if (a == 0x04000610) G(m).engine.set_zero_dot_w_limit(((h & 0x7FFFu) * 0x200u) + 0x1FFu);   // DISP_1DOT_DEPTH: the W above which a zero-dot polygon is dropped
+            });
         }
 }
 

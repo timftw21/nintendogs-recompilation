@@ -1,0 +1,300 @@
+#version 450
+#extension GL_ARB_gpu_shader_int64 : require
+// The 3D engine's polygon pass: one invocation per scanline walks the polygon list in drawing order exactly as the CPU reference does (video/rasterizer_reference.cpp
+// render_polygon_scanline), with each polygon's edges set up afresh at this scanline (the reference steps them; both give the same edge state).
+
+layout(local_size_x = 64) in;
+
+#include "ppu_common.glsl"
+#include "r3d_common.glsl"
+
+// the current scanline and polygon
+int gY;
+uint gP;
+uint gPattr, gPolyattr, gPtex, gPpal;
+bool gWire, gShadow, gShadowMask, gFacing, gWbuf;
+int gDtMode;
+int gZl, gZr;
+int gRl, gGl, gBl, gSl, gTl, gRr, gGr, gBr, gSr, gTr;
+Interp gInterpX;
+int gXcov, gLcov, gRcov;
+uint gYtop, gYbot;
+
+void pushDown(uint addr) {
+    if (addr < uint(BUFSIZE)) {
+        r3dColor[addr + uint(BUFSIZE)] = r3dColor[addr];
+        r3dDepth[addr + uint(BUFSIZE)] = r3dDepth[addr];
+        r3dAttr[addr + uint(BUFSIZE)] = r3dAttr[addr];
+    }
+}
+
+// One pixel of one span: kind 0 the inside, 1 the left edge, 2 the right edge (melonDS GPU3D_Soft.cpp RenderPolygonScanline / RenderShadowMaskScanline).
+void pixelAt(int px, int edge, int kind) {
+    uint addr = uint(FIRSTPIXEL + gY * SW + px);
+    uint dstattr = r3dAttr[addr];
+    if (gShadowMask) {
+        interpSetX(gInterpX, px);
+        int z = interpolateZ(gInterpX, gZl, gZr);
+        if (!depthTest(gDtMode, int(r3dDepth[addr]), z, dstattr)) r3dStencil[gY * 256 + px] = 1u;
+        if ((dstattr & 0xFu) != 0u) {
+            addr += uint(BUFSIZE);
+            if (!depthTest(gDtMode, int(r3dDepth[addr]), z, r3dAttr[addr])) r3dStencil[gY * 256 + px] |= 2u;
+        }
+        return;
+    }
+    if (gShadow) {
+        uint st = r3dStencil[gY * 256 + px];
+        if (st == 0u) return;
+        if ((st & 1u) == 0u) addr += uint(BUFSIZE);
+        if ((st & 2u) == 0u) dstattr &= ~0xFu;
+    }
+    interpSetX(gInterpX, px);
+    int z = interpolateZ(gInterpX, gZl, gZr);
+    if (!depthTest(gDtMode, int(r3dDepth[addr]), z, dstattr)) {
+        if ((dstattr & 0xFu) == 0u || addr >= uint(BUFSIZE)) return;
+        addr += uint(BUFSIZE);
+        dstattr = r3dAttr[addr];
+        if (!depthTest(gDtMode, int(r3dDepth[addr]), z, dstattr)) return;
+    }
+    uint cr = uint(interpolate(gInterpX, gRl, gRr)), cg = uint(interpolate(gInterpX, gGl, gGr)), cb = uint(interpolate(gInterpX, gBl, gBr));
+    int s = (interpolate(gInterpX, gSl, gSr) << 16) >> 16, t = (interpolate(gInterpX, gTl, gTr) << 16) >> 16;
+    uint color = renderPixel(gPattr, gPtex, gPpal, cr >> 3, cg >> 3, cb >> 3, s, t);
+    uint alpha = color >> 24;
+    if (alpha <= rAlphaRef()) return;
+    if (alpha == 31u) {
+        uint attr = gPolyattr | uint(edge);
+        bool aa = (rDispcnt() & 16u) != 0u;
+        if (kind == 1) {
+            if (aa) {
+                int cov = gLcov;
+                if (cov < 0) {
+                    cov = gXcov >> 5;
+                    if (cov > 31) cov = 31;
+                    gXcov += gLcov & 0x3FF;
+                }
+                attr |= uint(cov) << 8;
+                pushDown(addr);
+            }
+        } else if (kind == 2) {
+            if (aa) {
+                int cov = gRcov;
+                if (cov < 0) {
+                    cov = 0x1F - (gXcov >> 5);
+                    if (cov < 0) cov = 0;
+                    gXcov += gRcov & 0x3FF;
+                }
+                attr |= uint(cov) << 8;
+                pushDown(addr);
+            }
+        } else if (aa && (attr & 0xFu) != 0u) {
+            attr |= 0x1Fu << 8;
+            pushDown(addr);
+        }
+        r3dDepth[addr] = uint(z);
+        r3dColor[addr] = color;
+        r3dAttr[addr] = attr;
+    } else {
+        if ((gPattr & (1u << 11)) == 0u) z = -1;
+        plotTranslucent(addr, color, z, gPolyattr, gShadow);
+        if ((dstattr & 0xFu) != 0u && addr < uint(BUFSIZE)) plotTranslucent(addr + uint(BUFSIZE), color, z, gPolyattr, gShadow);
+    }
+}
+
+struct RPoly {
+    Slope l, r;
+    int xl, xr;
+    uint curvl, curvr, nextvl, nextvr;
+};
+
+void setupLeft(inout RPoly rp, int y) {
+    uint nverts = (pw(gP, 3u)) & 0xFFu, vbot = (pw(gP, 3u) >> 16) & 0xFFu;
+    while (y >= vy(gP, rp.nextvl) && rp.curvl != vbot) {
+        rp.curvl = rp.nextvl;
+        if (gFacing) {
+            rp.nextvl = rp.curvl + 1u;
+            if (rp.nextvl >= nverts) rp.nextvl = 0u;
+        } else {
+            rp.nextvl = rp.curvl - 1u;
+            if (int(rp.nextvl) < 0) rp.nextvl = nverts - 1u;
+        }
+    }
+    rp.l.side = false;
+    rp.xl = slopeSetup(rp.l, vx(gP, rp.curvl), vx(gP, rp.nextvl), vy(gP, rp.curvl), vy(gP, rp.nextvl), vw(gP, rp.curvl), vw(gP, rp.nextvl), y, gWbuf);
+}
+
+void setupRight(inout RPoly rp, int y) {
+    uint nverts = (pw(gP, 3u)) & 0xFFu, vbot = (pw(gP, 3u) >> 16) & 0xFFu;
+    while (y >= vy(gP, rp.nextvr) && rp.curvr != vbot) {
+        rp.curvr = rp.nextvr;
+        if (gFacing) {
+            rp.nextvr = rp.curvr - 1u;
+            if (int(rp.nextvr) < 0) rp.nextvr = nverts - 1u;
+        } else {
+            rp.nextvr = rp.curvr + 1u;
+            if (rp.nextvr >= nverts) rp.nextvr = 0u;
+        }
+    }
+    rp.r.side = true;
+    rp.xr = slopeSetup(rp.r, vx(gP, rp.curvr), vx(gP, rp.nextvr), vy(gP, rp.curvr), vy(gP, rp.nextvr), vw(gP, rp.curvr), vw(gP, rp.nextvr), y, gWbuf);
+}
+
+void renderPolygon(int y, bool prevMaskInit) {
+    uint w3 = pw(gP, 3u);
+    uint nverts = w3 & 0xFFu, vtop = (w3 >> 8) & 0xFFu, vbot = (w3 >> 16) & 0xFFu, flags = w3 >> 24;
+    gFacing = (flags & 1u) != 0u;
+    gWbuf = (flags & 4u) != 0u;
+    gShadow = (flags & 8u) != 0u;
+    gShadowMask = (flags & 16u) != 0u;
+    gPattr = pw(gP, 0u);
+    gPtex = pw(gP, 1u);
+    gPpal = pw(gP, 2u);
+    gYtop = pw(gP, 4u);
+    gYbot = pw(gP, 5u);
+    gPolyattr = gPattr & 0x3F008000u;
+    if (!gFacing) gPolyattr |= 1u << 4;
+    uint polyalpha = (gPattr >> 16) & 0x1Fu;
+    gWire = polyalpha == 0u;
+    if ((gPattr & (1u << 14)) != 0u) gDtMode = gWbuf ? 3 : 2;
+    else if (gFacing) gDtMode = 1;
+    else gDtMode = 0;
+
+    // fresh edge state at this scanline
+    RPoly rp;
+    rp.curvl = vtop;
+    rp.curvr = vtop;
+    if (gFacing) {
+        rp.nextvl = rp.curvl + 1u;
+        if (rp.nextvl >= nverts) rp.nextvl = 0u;
+        rp.nextvr = rp.curvr - 1u;
+        if (int(rp.nextvr) < 0) rp.nextvr = nverts - 1u;
+    } else {
+        rp.nextvl = rp.curvl - 1u;
+        if (int(rp.nextvl) < 0) rp.nextvl = nverts - 1u;
+        rp.nextvr = rp.curvr + 1u;
+        if (rp.nextvr >= nverts) rp.nextvr = 0u;
+    }
+    rp.l.side = false;
+    rp.r.side = true;
+    rp.l.increment = 0; rp.r.increment = 0;
+    if (int(gYtop) == int(gYbot)) {
+        uint vt = 0u, vb = 0u;
+        uint i = 1u;
+        if (vx(gP, i) < vx(gP, vt)) vt = i;
+        if (vx(gP, i) > vx(gP, vb)) vb = i;
+        i = nverts - 1u;
+        if (vx(gP, i) < vx(gP, vt)) vt = i;
+        if (vx(gP, i) > vx(gP, vb)) vb = i;
+        rp.curvl = vt; rp.nextvl = vt;
+        rp.curvr = vb; rp.nextvr = vb;
+        rp.xl = slopeSetupDummy(rp.l, vx(gP, rp.curvl), gWbuf);
+        rp.xr = slopeSetupDummy(rp.r, vx(gP, rp.curvr), gWbuf);
+    } else {
+        setupLeft(rp, y);
+        setupRight(rp, y);
+    }
+
+    uint ilcur, ilnext, ircur, irnext;
+    int xstart = rp.xl, xend = rp.xr;
+    int wl = interpolate(rp.l.interp, vw(gP, rp.curvl), vw(gP, rp.nextvl)), wr = interpolate(rp.r.interp, vw(gP, rp.curvr), vw(gP, rp.nextvr));
+    int zl = interpolateZ(rp.l.interp, vz(gP, rp.curvl), vz(gP, rp.nextvl)), zr = interpolateZ(rp.r.interp, vz(gP, rp.curvr), vz(gP, rp.nextvr));
+    if (rp.r.increment == 0 && (rp.l.increment != 0 || xstart != xend) && xend != 0) --xend;
+    bool swapped = xstart > xend;
+    int lLen = 0, rLen = 0, lCov = 0, rCov = 0;
+    uint dc = rDispcnt();
+    bool alwaysFill = (dc & 0x30u) != 0u || ((polyalpha < 31u) && (dc & 8u) != 0u) || gWire;
+    bool lFill, rFill;
+    Interp interpStart, interpEnd;
+    if (swapped) {
+        ilcur = rp.curvr; ilnext = rp.nextvr; ircur = rp.curvl; irnext = rp.nextvl;
+        interpStart = rp.r.interp; interpEnd = rp.l.interp;
+        slopeEdgeParams(rp.r, true, lLen, lCov);
+        slopeEdgeParams(rp.l, true, rLen, rCov);
+        int tmp = xstart; xstart = xend; xend = tmp;
+        tmp = wl; wl = wr; wr = tmp;
+        tmp = zl; zl = zr; zr = tmp;
+        if (alwaysFill) { lFill = true; rFill = true; }
+        else {
+            int lnx = vx(gP, ilnext), rnx = vx(gP, irnext);
+            lFill = (rp.r.negative || !rp.r.xmajor) || ((y == int(gYbot) - 1) && rp.r.xmajor && (lnx != rnx));
+            rFill = (!rp.l.negative && rp.l.xmajor) || (!(rp.l.negative && rp.l.xmajor) && rp.r.increment == 0) || ((y == int(gYbot) - 1) && rp.l.xmajor && (lnx != rnx));
+        }
+    } else {
+        ilcur = rp.curvl; ilnext = rp.nextvl; ircur = rp.curvr; irnext = rp.nextvr;
+        interpStart = rp.l.interp; interpEnd = rp.r.interp;
+        slopeEdgeParams(rp.l, false, lLen, lCov);
+        slopeEdgeParams(rp.r, false, rLen, rCov);
+        if (alwaysFill) { lFill = true; rFill = true; }
+        else {
+            int lnx = vx(gP, ilnext), rnx = vx(gP, irnext);
+            lFill = ((rp.l.negative || !rp.l.xmajor) || ((y == int(gYbot) - 1) && rp.l.xmajor && (lnx != rnx))) || ((rp.l.increment == rp.r.increment) && (xstart + lLen == xend + 1));
+            rFill = (!rp.r.negative && rp.r.xmajor) || (rp.r.increment == 0) || ((y == int(gYbot) - 1) && rp.r.xmajor && (lnx != rnx));
+        }
+    }
+    if (gShadowMask) {
+        if (gWire) polyalpha = 31u;
+        if (polyalpha <= rAlphaRef()) return;
+    } else {
+        gRl = interpolate(interpStart, vr(gP, ilcur), vr(gP, ilnext)); gGl = interpolate(interpStart, vg(gP, ilcur), vg(gP, ilnext)); gBl = interpolate(interpStart, vb(gP, ilcur), vb(gP, ilnext));
+        gSl = interpolate(interpStart, vs(gP, ilcur), vs(gP, ilnext)); gTl = interpolate(interpStart, vt(gP, ilcur), vt(gP, ilnext));
+        gRr = interpolate(interpEnd, vr(gP, ircur), vr(gP, irnext)); gGr = interpolate(interpEnd, vg(gP, ircur), vg(gP, irnext)); gBr = interpolate(interpEnd, vb(gP, ircur), vb(gP, irnext));
+        gSr = interpolate(interpEnd, vs(gP, ircur), vs(gP, irnext)); gTr = interpolate(interpEnd, vt(gP, ircur), vt(gP, irnext));
+    }
+    gZl = zl; gZr = zr; gLcov = lCov; gRcov = rCov;
+    int yedge = 0;
+    if (y == int(gYtop)) yedge = 4;
+    else if (y == int(gYbot) - 1) yedge = 8;
+    interpSetup(gInterpX, xstart, xend + 1, wl, wr, gWbuf, false);
+    int x = xstart;
+    if (x < 0) x = 0;
+    gXcov = 0;
+    // part 1: the left edge
+    int xlimit = xstart + lLen;
+    if (xlimit > xend + 1) xlimit = xend + 1;
+    if (xlimit > 256) xlimit = 256;
+    if (lCov < 0) {
+        gXcov = (lCov >> 12) & 0x3FF;
+        if (gXcov == 0x3FF) gXcov = 0;
+    }
+    if (!lFill) x = xlimit;
+    else for (; x < xlimit; ++x) pixelAt(x, yedge | 1, 1);
+    // part 2: the inside
+    xlimit = xend - rLen + 1;
+    if (xlimit > xend + 1) xlimit = xend + 1;
+    if (xlimit > 256) xlimit = 256;
+    if (gWire && yedge == 0) x = max(x, xlimit);
+    else for (; x < xlimit; ++x) pixelAt(x, yedge, 0);
+    // part 3: the right edge
+    xlimit = xend + 1;
+    if (xlimit > 256) xlimit = 256;
+    if (rCov < 0) {
+        gXcov = (rCov >> 12) & 0x3FF;
+        if (gXcov == 0x3FF) gXcov = 0;
+    }
+    if (rFill) for (; x < xlimit; ++x) pixelAt(x, yedge | 2, 2);
+}
+
+void main() {
+    int y = int(gl_GlobalInvocationID.x);
+    if (y >= 192) return;
+    gMap = lineInfo[0].z;
+    gE = 0u;
+    gY = y;
+    uint npolys = r3dRegs[7];
+    bool prevMask = false;   // each scanline starts with a clear stencil row and no shadow mask behind it
+    for (uint i = 0u; i < 256u; ++i) r3dStencil[y * 256 + int(i)] = 0u;
+    for (uint p = 0u; p < npolys; ++p) {
+        uint w3 = pw(p, 3u);
+        if (((w3 >> 24) & 32u) != 0u) continue;   // degenerate
+        int ytop = pwi(p, 4u), ybot = pwi(p, 5u);
+        if (!(y >= ytop && (y < ybot || (y == ytop && ybot == ytop)))) continue;
+        gP = p;
+        bool mask = ((w3 >> 24) & 16u) != 0u;
+        if (mask) {
+            if (!prevMask) for (uint i = 0u; i < 256u; ++i) r3dStencil[y * 256 + int(i)] = 0u;
+            prevMask = true;
+        } else {
+            prevMask = false;
+        }
+        renderPolygon(y, prevMask);
+    }
+}

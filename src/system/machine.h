@@ -112,6 +112,8 @@ struct SoundState;
 struct CardState;
 struct GeometryState;
 struct Observer;
+namespace input_script { struct Script; }
+struct VideoSystem;
 using IoReadFn = u32 (*)(Machine&, int cpu, u32 address);
 using IoWriteFn = void (*)(Machine&, int cpu, u32 address, u32 value);
 
@@ -149,6 +151,16 @@ struct MachineOptions {
     bool state_hashes = false;                 // a hash of every memory and of the device state at each VBlank
     std::string snapshot_spec;                 // comma list of frame numbers, `first-display` and `first-swap`: raw video snapshots
     std::filesystem::path report_dir, snapshot_dir, watch_file;
+    // Video (system/video_system.h): which renderers run at each VBlank.
+    bool video_gpu = false, video_reference = false, video_check = false, vk_validation = false;
+    std::string script_file;   // run --script
+    std::filesystem::path frame_hashes_file;   // run --frame-hashes
+    std::filesystem::path capture_summary_file;   // run --capture: a line for every VBlank
+    std::vector<std::pair<u64, std::filesystem::path>> ram_dumps;   // run --ram-dump: main RAM written at the start of the scanline after this many VBlanks (the end of that frame)
+    std::vector<u64> vram_hash_frames;   // --vram-hashes: at these VBlanks every captured page is synced and VRAM hashed (the lazy/eager equivalence check)
+    bool eager_capture = false;   // --eager-capture: after a display capture, read its result back from the GPU at once instead of when the guest first touches it
+    std::vector<u64> screenshot_frames;
+    std::filesystem::path screenshot_dir;
     bool profile = false;                      // time the scheduler, the events and the I/O handlers (costs about 30 ns a measurement)
     std::filesystem::path save_path;  // the backup image the card serves (a headless run uses a scratch image)
 };
@@ -248,6 +260,8 @@ public:
     u16 powcnt1 = 0x820F, powcnt2 = 0x0001, wifiwaitcnt = 0x0030;
     u16 keyinput = 0x03FF, extkeyin = 0x007F;    // no key pressed, the lid open
     u16 keycnt[2] = {};
+    std::unique_ptr<input_script::Script> script;   // run --script: the scripted input (system/input_script.cpp)
+    size_t script_next = 0, script_applied = 0;
     u32 dma_fill[4] = {};
     // The display engines' registers (system/video.cpp): engine A at 0x04000000-0x0400006F, engine B at 0x04001000-0x0400106F. Stored for the renderer (step 4).
     u8 display_io[0x1070] = {};
@@ -261,6 +275,7 @@ public:
         u64 spi_bytes = 0, rtc_commands = 0, sound_steps = 0, sound_channel_starts = 0, sound_steps_master_off = 0, sound_capture_starts = 0;
         u64 card_blocks = 0, card_bytes = 0, backup_bytes = 0, backup_programs = 0, backup_erases = 0;
         u64 geometry_commands = 0, geometry_swaps = 0, geometry_fifo_high = 0, wifi_bb = 0, wifi_rf = 0;
+        u64 swaps_w_buffering = 0, swap_depth_mode_changes = 0, swap_depth_mode_first_change_swap = 0, swap_depth_mode_first_change_frame = 0;   // SWAP_BUFFERS bit 1 (W-buffering) across the game's swaps
     } stats;
 
     // The guest address of the I/O instruction the machine is handling for each CPU (0 outside one): a stop a device handler raises names it.
@@ -268,6 +283,7 @@ public:
 
     // ---- observation (system/observe.h) and profiling
     std::unique_ptr<Observer> obs;
+    std::unique_ptr<VideoSystem> video;
     void configure_observer();  // from the options: snapshots, state hashes, the watched guest variables
     std::chrono::steady_clock::time_point run_start;
     bool in_dma = false;                       // a DMA transfer is running (its register writes are the DMA's)
@@ -376,5 +392,7 @@ void machine_install(Machine* m);
 // The thread-switch checks (system/threads.cpp): null when a resume or a park is right, else a sentence for the ThreadFault stop.
 const char* thread_resume_fault(const Machine::ThreadPair& pair, ParkedThread::Kind kind, u32 target, u32 cpsr, u32 interrupted_pc);
 const char* thread_park_fault(const Machine::ThreadPair& pair, u32 caller);
+// The one return a thread's entry function may make: to the exit address its context was made with (system/threads.cpp thread_entry).
+bool thread_return_is_exit(u32 back, u32 exit_target);
 
 }  // namespace ndogs

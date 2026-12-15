@@ -27,6 +27,10 @@ arm9	static	0x02067da4	0x02067e3c	0x02067e44	divsqrt	0x04000280	DIVCNT	ldrh r2, 
 arm9	static	0x02067ef8	0x02067f64	0x02067f6c	divsqrt	0x040002b0	SQRTCNT	ldrh r2, [r6]	ands r2, r2, #32768 ; bne #-0x10	no
 arm9	static	0x02067ef8	0x02067f7c	0x02067f84	divsqrt	0x04000280	DIVCNT	ldrh r2, [r3]	ands r2, r2, #32768 ; bne #-0x10	no
 arm9	static	0x02068038	0x02068074	0x0206807c	divsqrt	0x040002b0	SQRTCNT	ldrh r0, [r3]	ands r0, r0, #32768 ; bne #-0x10	no
+arm9	static	0x0206a78c	0x0206a7a8	0x0206a7b4	gxstat	0x04000600	GXSTAT	bl #-0x1e4	cmp r0, #0 ; bne #-0x14	no
+arm9	static	0x0206a78c	0x0206a7bc	0x0206a7c8	gxstat	0x04000600	GXSTAT	bl #-0x224	cmp r0, #0 ; bne #-0x14	no
+arm9	static	0x0206a838	0x0206a854	0x0206a860	gxstat	0x04000600	GXSTAT	bl #-0x290	cmp r0, #0 ; bne #-0x14	no
+arm9	static	0x0206a838	0x0206a868	0x0206a874	gxstat	0x04000600	GXSTAT	bl #-0x2d0	cmp r0, #0 ; bne #-0x14	no
 arm9	static	0x0206a8e8	0x0206a8fc	0x0206a904	gxstat	0x04000600	GXSTAT	ldr r0, [r1]	ands r0, r0, #134217728 ; bne #-0x10	no
 arm9	static	0x0206a91c	0x0206a928	0x0206a930	gxstat	0x04000600	GXSTAT	ldr r0, [r2]	ands r0, r0, #134217728 ; bne #-0x10	no
 arm9	static	0x0206a9a4	0x0206a9c0	0x0206a9c8	gxstat	0x04000600	GXSTAT	ldr r0, [r1]	ands r0, r0, #134217728 ; bne #-0x10	no
@@ -46,11 +50,19 @@ arm9	static	0x0206cfe0	0x0206d038	0x0206d040	memory	computed address		ldr r0, [r
 arm9	static	0x0206d308	0x0206d3bc	0x0206d3d8	ipcsync	0x04000180	IPCSYNC	ldrh r0, [r3]	cmp r5, #0 ; ble #0x10	yes
 arm9	static	0x0206d414	0x0206d418	0x0206d420	memory	0x0214f570		ldr r0, [r12]	cmp r0, #1 ; beq #-0x10	no
 arm9	static	0x0206db24	0x0206db74	0x0206db84	memory	computed address		bl #-0x910	cmp r0, #0 ; beq #-0x18	no
+arm9	static	0x02075030	0x020752d4	0x020752e0	gxstat	0x04000600	GXSTAT	bl #-0xab9c	cmp r0, #0 ; bne #-0x14	no
+arm9	static	0x02075838	0x02075aec	0x02075af8	gxstat	0x04000600	GXSTAT	bl #-0xb3b4	cmp r0, #0 ; bne #-0x14	no
+arm9	static	0x02075838	0x02075c90	0x02075c9c	gxstat	0x04000600	GXSTAT	bl #-0xb5a0	cmp r0, #0 ; bne #-0x14	no
+arm9	static	0x02075eac	0x02075fe4	0x02075ff0	gxstat	0x04000600	GXSTAT	bl #-0xb8ac	cmp r0, #0 ; bne #-0x14	no
+arm9	static	0x02076244	0x02076378	0x02076384	gxstat	0x04000600	GXSTAT	bl #-0xbc40	cmp r0, #0 ; bne #-0x14	no
 arm9	static	0x02077a10	0x02077a14	0x02077a1c	memory	0x02153de4		ldr r1, [r0]	cmp r1, #0 ; bne #-0x10	no
+arm9	static	0x02077e78	0x02077eb4	0x02077ec0	gxstat	0x04000600	GXSTAT	bl #-0xd77c	cmp r0, #0 ; bne #-0x14	no
+arm9	static	0x02077e78	0x02077ed8	0x02077ee4	gxstat	0x04000600	GXSTAT	bl #-0xd7e8	cmp r0, #0 ; bne #-0x14	no
 arm9	static	0x0207f9bc	0x0207f9cc	0x0207f9e0	memory	0x02153ea4		ldr r1, [r1, #0xc]	cmp r1, #0 ; beq #0x4	no
 arm9	static	0x02080cfc	0x02080d30	0x02080d40	memory	computed address		bl #-0x13acc	cmp r0, #0 ; beq #-0x18	no
 arm9	static	0x02089c5c	0x02089c90	0x02089c98	divsqrt	0x040002b0	SQRTCNT	ldrh r0, [r2]	ands r0, r0, #32768 ; bne #-0x10	no
 arm9	static	0x02089c5c	0x02089ca0	0x02089ca8	divsqrt	0x040002b0	SQRTCNT	ldrh r0, [r1]	ands r0, r0, #32768 ; bne #-0x10	no
+arm9	itcm	0x01ffe698	0x01ffea40	0x01ffea4c	gxstat	0x04000600	GXSTAT	bl #0x6bcf8	cmp r0, #0 ; bne #-0x14	no
 arm7	wram	0x037fa370	0x037fa434	0x037fa474	io	0x04808268	WIFI+0x8268	ldrh r3, [r1]	cmp r8, #14 ; bhi #0x18	no
 arm7	wram	0x037fa370	0x037fa4c4	0x037fa504	io	0x04808268	WIFI+0x8268	ldrh r2, [r1]	cmp r8, #20 ; bhi #0x18	no
 arm7	wram	0x037fa370	0x037fa544	0x037fa550	io	0x0480819c	WIFI+0x819c	ldrh r0, [r1]	cmp r0, #3 ; beq #-0x14	no
@@ -99,6 +111,7 @@ arm7	main	0x027e99ac	0x027e99f0	0x027e9a00,0x027e9a10	io	0x0480803c	WIFI+0x803c	
 arm7	main	0x027ebcdc	0x027ebce4	0x027ebcec,0x027ebcf8,0x027ebd04	io	0x0480819c	WIFI+0x819c	ldrh r0, [r2]	cmp r0, #5 ; beq #-0x28	no
 arm7	main	0x027ebd14	0x027ebd64	0x027ebd6c	memory	computed address		ldr r0, [sp, #0x4]	cmp r0, #0 ; bne #-0x10	no
 arm7	main	0x027ee804	0x027eea18	0x027eea20	io	0x04808004	WIFI+0x8004	ldrh r0, [r1]	cmp r0, #0 ; bne #-0x10	no
+arm7	main	0x027f4984	0x027f4990	0x027f49a8,0x027f49b4	memory	computed address		ldr r0, [sp]	ands r0, r0, #1 ; bne #-0x2c	no
 arm7	main	0x027f4f7c	0x027f4f80	0x027f4f88	spi	0x040001c0	SPICNT	ldrh r0, [r1]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	main	0x027f4f7c	0x027f4fa4	0x027f4fac	spi	0x040001c0	SPICNT	ldrh r0, [r1]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	main	0x027f4fbc	0x027f4fc0	0x027f4fc8	spi	0x040001c0	SPICNT	ldrh r1, [r2]	ands r1, r1, #128 ; bne #-0x10	no

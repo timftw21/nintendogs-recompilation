@@ -255,6 +255,23 @@ void stop_return_mismatch(Context& c, u32 got, u32 expected, u32 site) {
     guest_stop(c, StopReason::ReturnMismatch, d);
 }
 
+u32 unwind_return(Context& c, u32 got, u32 expected, u32 site, u32 callee, u32 listed_callee) {
+    if (callee == listed_callee) {
+        for (const ReturnFrame* f = c.frames; f; f = f->outer) {
+            if (f->expected != got) continue;
+            u32 k = 0;
+            while (k < c.outer_return_sites && !(c.outer_returns[k].site == site && c.outer_returns[k].got == got)) ++k;
+            if (k == c.outer_return_sites && k < Context::kOuterReturnSites) {
+                c.outer_returns[k] = {site, expected, got, 0};
+                ++c.outer_return_sites;
+            }
+            if (k < Context::kOuterReturnSites) ++c.outer_returns[k].count;
+            return got;
+        }
+    }
+    stop_return_mismatch(c, got, expected, site);
+}
+
 void stop_not_entry(Context& c, u32 target, u32 site, const char* text) { guest_stop(c, StopReason::NotAnEntry, site, target, text); }
 void stop_flow_off_end(Context& c, u32 pc) { guest_stop(c, StopReason::FlowOffEnd, pc, pc); }
 

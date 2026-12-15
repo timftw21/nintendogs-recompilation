@@ -21,6 +21,8 @@ implementation order.
   on `PATH`
 - Visual Studio 2022 or newer with the C++ build tools (for the MSVC runtime
   and the Windows SDK), and CMake and Ninja (Visual Studio's own are found)
+- The Vulkan SDK 1.4.357 or newer (`VULKAN_SDK` set; the build compiles its
+  shaders with its glslc) and a Vulkan 1.3 GPU with 64-bit shader integers
 - Your dump of *Nintendogs: Best Friends* (USA), game code AD5E: a `.nds` file,
   either the full 256 Mbit dump or a trimmed copy
 
@@ -52,6 +54,10 @@ the input is unsupported, 2 on a usage error and 3 on an internal error.
 | `recompile --stage all` | translates every reached instruction of both CPUs into C++ in `data/local/generated/`; the next build compiles it into the tool |
 | `recompile --stage tests` | writes the CPU test functions to `data/local/generated_tests/` |
 | `cpu --smoke`, `--unicorn`, `--unicorn-functions` | checks the translated CPU against the host and against Unicorn (build it first with `third_party\unicorn\build.cmd`) |
+| `boot --plan` | the static boot path on both CPUs and the hardware it reaches |
+| `run --frames n` | runs the game headless on the native DS machine, rendering both screens offscreen (`--screenshots`, `--script`, `--check-video` and more: see AGENTS.md) |
+| `gx --check`, `gx --geometry` | checks the GPU renderer against the CPU reference renderer, and the geometry engine's arithmetic |
+| `compare`, `replay`, `frame` | compares screenshots with references, re-renders snapshots, and takes captured frames apart |
 
 ## Legal
 

@@ -8,7 +8,9 @@
 #include "cpu/arena.h"
 #include "cpu/stop.h"
 #include "system/devices.h"
+#include "system/input_script.h"
 #include "system/observe.h"
+#include "system/video_system.h"
 #include "system/host.h"
 
 namespace ndogs {
@@ -47,7 +49,10 @@ Machine::Machine(const MachineOptions& o) : options(o) {
     card = std::make_unique<CardState>();
     gx = std::make_unique<GeometryState>();
     obs = std::make_unique<Observer>();
+    video = std::make_unique<VideoSystem>();
     configure_observer();
+    video_configure(*this);
+    if (!options.script_file.empty()) script = std::make_unique<InputScript>(parse_input_script(options.script_file));
     register_devices();
     if (const std::string e = remap_all(); !e.empty()) fail("the initial memory map: {}", e);
     // Line 0 is current at time 0; the first line start to come is line 1.
@@ -183,12 +188,20 @@ void Machine::fire(const Event& e) {
                 for (int i = 0; i < 2; ++i)
                     if (dispstat_enable[i] & 8) ++vblank_irqs[i], raise(i, irq::VBlank);
                 if (options.max_frames && frames >= options.max_frames) request_stop();
+                video_vblank(*this);    // the frame just drawn is composed from what the lines read
                 observe_vblank(*this);  // the state the visible lines were drawn from, before the VBlank's DMAs and the engine's next commands
+                video_end_vblank(*this);
+                geometry_vblank(*this);  // the renderer's registers are latched and a swapped polygon list becomes the one the next frame shows
                 dma_trigger(*this, 1);
                 geometry_event(*this, e.time);  // a SWAP_BUFFERS held the engine until this VBlank
                 if ((frames & 15) == 0) stall_check();
             }
             if (options.max_cycles && now >= options.max_cycles) request_stop();
+            input_script_line(*this, line);
+            if (line == 0 && !options.ram_dumps.empty())
+                for (const auto& [frame, file] : options.ram_dumps)
+                    if (frame == frames) write_file(file, std::span<const u8>(mem.physical(phys::kMainRam), phys::kMainRamSize));
+            if (line < kVisibleLines) video_scanline(*this, line);
             for (int i = 0; i < 2; ++i) {
                 if ((dispstat_enable[i] & 0x20) && vcount_target[i] == line) raise(i, irq::VCount);
                 if (line < kVisibleLines && ((dispstat_enable[i] & 0x10) || dma_waits_for_hblank(i))) schedule(e.time + kHBlankStartCycle, EventKind::HBlank, line);

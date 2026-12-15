@@ -1,0 +1,56 @@
+#pragma once
+// The GPU composer for the 2D engines (DESIGN.txt section 4): VRAM, palette and OAM mirrored in GPU buffers, a sprite pre-pass and one compute pass per frame that composes every
+// line of both engines exactly, and display capture as a compute pass that writes into the mirror. Offscreen: no surface, no swapchain. Every pipeline, descriptor and buffer is created
+// by the constructor; a frame only records and submits commands.
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "common/json.h"
+#include "video/types.h"
+
+namespace ndogs {
+
+struct GpuOptions {
+    bool validation = false;   // --vk-validation
+};
+
+// Where a Vulkan failure or a GPU wait that timed out goes: the machine installs a hook that ends the run with a stop report naming the last dispatches; without one (a tool that
+// replays a frame) the failure is thrown as Failure.
+void gpu_set_stop_hook(void (*hook)(const std::string& text));
+
+class GpuComposer {
+public:
+    explicit GpuComposer(const GpuOptions& options);
+    ~GpuComposer();
+    GpuComposer(const GpuComposer&) = delete;
+    GpuComposer& operator=(const GpuComposer&) = delete;
+
+    struct Result {
+        double cpu_seconds = 0;         // recording, submitting and, with a readback, waiting for the frame
+        // The newest frame whose GPU results were collected by this call: the frame two submissions back (its slot is reused now) or, with a readback, this frame.
+        u64 collected_frame = 0;        // 0: none yet
+        u32 flags = 0;                  // video::Flag bits the composition raised on that frame (data-dependent problems)
+        u32 sprite_limit_lines[2] = {};
+        double gpu_seconds = 0;         // the GPU time of that frame's passes
+        double gpu3d_seconds = 0;       // of which the 3D engine's three passes
+    };
+    // Composes one frame (`frame` names it in diagnostics). `dirty_pages`: the 4 KiB pages of in.vram that differ from what the mirror holds (the first call uploads everything).
+    // The frame must have no video::frame_problems. With `out`, waits (with a time limit) and reads back the screens, the composed engine A before brightness and, after a capture,
+    // the whole VRAM array.
+    Result render(const video::FrameInput& in, u64 frame, const std::vector<u32>& dirty_pages, video::FrameOutput* out);
+    // Waits for everything submitted and copies bytes of the mirrored VRAM out (after a capture the guest's copy of those bytes is stale: system/video_system.cpp syncs it).
+    void read_vram(u32 offset, u32 size, u8* destination);
+    // The mirror equals `vram` byte for byte (a check, not a steady-state operation).
+    bool mirror_equals(const u8* vram, u32& first_difference);
+    // Overwrites the mirror's `size` bytes at `offset` from `source` and waits (a tool path: the machine uploads through render()).
+    void write_vram(u32 offset, u32 size, const u8* source);
+    void report(JsonWriter& json) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace ndogs

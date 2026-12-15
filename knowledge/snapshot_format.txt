@@ -1,4 +1,4 @@
-ndogs-video-snapshot, format version 1
+ndogs-video-snapshot, format version 3
 =======================================
 
 Written by `nintendogs-tool run --snapshot <list>` to data/local/snapshots/frame_<NNNNNN>_<tag>/, one directory per snapshot (data/ is never committed).
@@ -6,34 +6,70 @@ The list is comma separated: frame numbers (frame f is the one that begins at th
 either screen shows its engine's picture: LCDs and the engine powered by POWCNT1 and the engine's display mode not "off") and `first-swap` (the VBlank at which the
 first SWAP_BUFFERS takes effect). The tag is `frame`, `first-display` or `first-swap`; a frame asked for in more than one way has the tags joined with `+`.
 
-Time of the snapshot: the start of that VBlank (scanline 192), before the VBlank's own DMA transfers and before the geometry engine executes anything more: the
-registers and memories are what the 192 visible lines of that frame were drawn from, and the logs hold everything that happened since the previous VBlank.
-Every multi-byte value is little endian. A change of this layout changes `version`.
+Time of the snapshot: the start of that VBlank (scanline 192), before the VBlank's own DMA transfers and before the geometry engine executes anything more. A snapshot is
+the INPUT of the 2D composition of the frame the 192 visible lines just drew: with no CPU, `nintendogs-tool replay <directory>` and `gx --check --snapshot-dir <directory>`
+rebuild the frame from it exactly (the PNGs of a replay are byte for byte those of the live run's --screenshots; checked for frames 19, 60, 100 and 156).
+Every multi-byte value is little endian. A change of this layout changes `version` (version 1, step 3, had one palette, one OAM and the final VRAM; version 2, step 4 phase 1, had
+no 3D polygon list; neither is written or read any more).
+
+What changed from version 1: the palette and the OAM are kept as the versions the frame used (a CPU store or a DMA between two scanlines makes a new version from the next
+scanline on); the VRAM banks are what they held when the visible lines began, not at the end; the registers of the previous VBlank and the log of every write since
+(registers, POWCNT1, VRAMCNT_A-I) let a renderer rebuild each scanline's registers; the window Y latches and the VRAMCNT/POWCNT1 of the previous VBlank are in state.bin.
+What changed in version 3 (step 4 phase 2): the 3D engine's polygon list (the one the last SWAP_BUFFERS handed over, which the 3D layer of THIS frame shows) and the registers it
+latched with it: gx_polygons.bin and gx_render_regs.bin, so that a 3D frame replays too.
 
 manifest.json
     format           "ndogs-video-snapshot"
-    version          1
-    frame, virtual_cycle (master clock, 33,513,982 Hz), scanline, tag
+    version          2
+    frame, virtual_cycle (master clock, 33,513,982 Hz), scanline, tag, taken
     files[]          file, bytes, sha256, what (the same description as below)
-    *_overflowed     a log that filled its fixed capacity (65,536 register writes, 16,384 DMA transfers, 1,048,576 geometry records) and dropped records
+    *_overflowed     a log that filled its fixed capacity (16,384 DMA transfers, 1,048,576 geometry records) and dropped records
     video_state      the decoded state: POWCNT1, which engine drives which screen, per screen the display mode, BG mode, enabled layers, BGxCNT values,
                      whether BG0 is the 3D layer (engine A), master brightness; the 3D state (on, DISP3DCNT); each VRAM bank's VRAMCNT and what it is mapped as
 
+state.bin   (80 bytes)
+    0  "NDSNAP03"            8   u32 version = 3            12  u64 frame                20  u64 virtual cycle
+    28 u16 POWCNT1           30  u8 VRAMCNT_A..I (9 bytes; both as this frame ended)
+    40 u32 DISPCAPCNT as it was at scanline 0 of the frame (bit 31: the capture runs during this frame)
+    44 u8 window Y latch of engine A, 45 of engine B (bit 0 window 0, bit 1 window 1), before the frame
+    48 u32 number of palette versions (palette_v0 .. ), 52 u32 number of OAM versions
+    56 u8 VRAMCNT_A..I (9 bytes) and 66 u16 POWCNT1 as the PREVIOUS VBlank left them: the state the frame's register log starts from
+    68 u32 sizeof(Polygon), 72 u32 polygon count, 76 u32 sizeof(RenderRegisters): the raw structs of gx_polygons.bin and gx_render_regs.bin (src/video/gx.h); a build whose structs are
+    another size refuses the snapshot (take it again)
+
 regs_engine_a.bin, regs_engine_b.bin   (0x70 bytes each)
-    The 2D engine registers as the game wrote them: byte i is the register byte at 0x04000000 + i (engine A) or 0x04001000 + i (engine B). DISPCNT is at 0x00,
-    BG0CNT-BG3CNT at 0x08-0x0F, BG scroll at 0x10-0x1F, the affine parameters and reference points at 0x20-0x3F, window registers 0x40-0x4B, MOSAIC 0x4C, BLDCNT 0x50,
-    BLDALPHA 0x52, BLDY 0x54, MASTER_BRIGHT 0x6C; engine A also holds DISP3DCNT (0x60), DISPCAPCNT (0x64) and DISP_MMEM_FIFO (0x68). Registers the hardware makes
-    write-only are stored too. DISPSTAT and VCOUNT are not 2D engine registers and are not here.
+    The 2D engine registers as the game wrote them, at this VBlank: byte i is the register byte at 0x04000000 + i (engine A) or 0x04001000 + i (engine B). DISPCNT is at
+    0x00, BG0CNT-BG3CNT at 0x08-0x0F, BG scroll at 0x10-0x1F, the affine parameters and reference points at 0x20-0x3F, window registers 0x40-0x4B, MOSAIC 0x4C, BLDCNT 0x50,
+    BLDALPHA 0x52, BLDY 0x54, MASTER_BRIGHT 0x6C; engine A also holds DISP3DCNT (0x60), DISPCAPCNT (0x64; bit 31 reads as cleared if the capture ended) and DISP_MMEM_FIFO
+    (0x68). Registers the hardware makes write-only are stored too. DISPSTAT and VCOUNT are not 2D engine registers and are not here.
+
+regs_base_engine_a.bin, regs_base_engine_b.bin   (0x70 bytes each)
+    The same registers at the previous VBlank: where the frame's register log starts.
 
 vram_bank_a.bin ... vram_bank_i.bin   (sizes 128K, 128K, 128K, 128K, 64K, 16K, 16K, 32K, 16K)
-    Each VRAM bank's raw bytes whatever its mapping; manifest.video_state.vram_banks gives each bank's VRAMCNT and what it is mapped as (GBATEK, DS Memory
-    Control: VRAMCNT_A-I, bits 0-2 MST, 3-4 OFS, 7 enable).
+    Each VRAM bank's raw bytes whatever its mapping, as they were when the visible lines began (the composition's input); manifest.video_state.vram_banks gives each bank's
+    VRAMCNT and what it is mapped as (GBATEK, DS Memory Control: VRAMCNT_A-I, bits 0-2 MST, 3-4 OFS, 7 enable). VRAM written by the CPUs while the visible lines were drawn is
+    not in them (the run reports it: knowledge/README.md, "Findings from step 4, phase 1").
 
-palette.bin   (2048 bytes)
-    engine A BG palette 0x000 (256 colours of 15 bits), engine A OBJ palette 0x200, engine B BG palette 0x400, engine B OBJ palette 0x600.
+palette_v0.bin, palette_v1.bin, ...   (2048 bytes each; state.bin says how many)
+    Version 0 is the palette at scanline 0: engine A BG palette 0x000 (256 colours of 15 bits), engine A OBJ palette 0x200, engine B BG palette 0x400, engine B OBJ palette 0x600.
+    A later version holds the palette from the first scanline that used it (line_versions.bin says which scanline uses which).
 
-oam.bin   (2048 bytes)
+oam_v0.bin, oam_v1.bin, ...   (2048 bytes each)
     The OAM: 128 entries of 4 halfwords per engine (engine A 0x000-0x3FF, engine B 0x400-0x7FF); every fourth halfword of the entries is also a rotation/scaling parameter.
+    Versions as for the palette.
+
+line_versions.bin   (384 bytes)
+    For scanlines 0-191: the palette version, then (second 192 bytes) the OAM version, that scanline is drawn with.
+
+gx_polygons.bin   (polygon count x sizeof(Polygon) bytes)
+    The polygons the rendering engine draws in this frame, in drawing order (opaque first, Y-sorted unless the swap asked for manual sorting), as the geometry engine made them: per
+    polygon its attributes, texture parameters, vertex count, the top and bottom vertex, the Y/X bounds, the facing/translucent/W-buffer/shadow flags, and per vertex the screen
+    position, the 9-bit colour, the 12.4 texture coordinates and the Z and W the polygon's own normalisation gives. Raw C structs (src/video/gx.h): tied to the build that wrote them.
+
+gx_render_regs.bin   (sizeof(RenderRegisters) bytes)
+    The registers the renderer latched at the VBlank that handed the list over: DISP3DCNT, the alpha test reference (zero unless DISP3DCNT bit 2), the clear colour and depth, the fog
+    colour, offset (times 0x200) and density table, the toon table, the edge colours.
 
 gx_control.bin   (1024 bytes)
     Byte i is the 3D control register byte at 0x04000000 + i for the write-only registers the game wrote: EDGE_COLOR 0x330 (16 bytes), ALPHA_TEST_REF 0x340,
@@ -49,14 +85,17 @@ gx_commands_since_swap.bin, gx_commands_previous_frame.bin   (records of 8 bytes
     Matrices and vertices are not processed by the machine: the stream is the renderer's input.
 
 display_writes.bin   (records of 12 bytes)
-    u16 scanline; u16 register offset (0x000-0x06F engine A, 0x1000-0x106F engine B); u8 width in bytes; u8 source (0 ARM9, 1 ARM7, 2 a DMA channel); u16 reserved
-    (0); u32 value (as stored, after the register's write mask). Every 2D register write since the previous VBlank, in order. Scanlines 192-262 belong to the previous
-    frame's VBlank (they set up this frame); 0-191 are this frame's visible lines. A renderer applies a record to its register copy when it reaches that scanline.
+    u16 scanline; u16 register offset (0x000-0x06F engine A, 0x1000-0x106F engine B, 0x2000 POWCNT1, 0x2100 + n VRAMCNT of bank n = A..I); u8 width in bytes; u8 source
+    (0 ARM9, 1 ARM7, 2 a DMA channel); u16 reserved (0); u32 value (as stored, after the register's write mask). Every such write since the previous VBlank, in order.
+    Scanlines 192-262 belong to the previous frame's VBlank (they set up this frame); 0-191 are this frame's visible lines. A write takes effect on the NEXT scanline (a
+    modelling decision, knowledge/README.md): the composition of scanline y sees the writes made on scanlines before y; the writes of scanlines 192-262 are in effect from scanline 0.
+    The log does not wrap: 65,536 entries a frame are kept, more stop the run.
 
 dma_log.bin   (records of 20 bytes)
     u16 scanline; u8 cpu (0 ARM9, 1 ARM7); u8 channel; u32 control (as the game wrote it, including the enable bit); u32 source; u32 destination; u32 units (halfwords or
-    words moved by this transfer). Every DMA transfer since the previous VBlank: HBlank DMAs into registers, palette, OAM or VRAM happen between scanlines and are not
-    visible in the final bytes of palette.bin, oam.bin and the VRAM banks; the log says when.
+    words moved by this transfer). Every DMA transfer since the previous VBlank (informational: the effects on registers are in display_writes.bin, and on palette, OAM and
+    VRAM in the versions).
 
-Limits: writes to palette, OAM and VRAM by the CPUs are not logged (only the final bytes and the DMA transfers are); a game that changes them mid-frame by CPU
-stores from an HBlank interrupt is not reproduced by this format (the display_writes log covers registers only).
+Limits: palette and OAM changes are seen per scanline (a change made during a scanline is in effect from the next one; the hardware reads them while it draws, a finer model
+than the scanline is not attempted). VRAM written by the CPUs between scanline 0 and the end of the visible lines is not in the snapshot: the run counts those frames and, when
+the CPU reference reads such a page, stops the frame (the line of the write is not known).

@@ -408,9 +408,222 @@ Reproduced on the final build by the command named with each item (clean build 0
   switches in 1,200 frames); run the muted mixer lazily (547 events a frame); rebuild the memory views only when CP15, WRAMCNT or VRAMCNT changed what they show; compute the card's word
   readiness from the clock at the read instead of an event per word and per byte.
 
+## Findings from step 4, phase 1: both 2D engines on Vulkan (2026-12-15)
+
+What exists: `src/video/` (the data both composers share: `types.h`; the front end `frontend.cpp` that turns a frame's register log into the registers of every scanline, the VRAM page maps and the
+window latches; the CPU reference `ppu_reference.cpp`; the known-answer tests `video_tests.cpp`; the snapshot reader and the pixel comparison), `src/graphics/` (Vulkan device `vk_device.*`, the GPU composer
+`ppu_gpu.*`, compute shaders `shaders/*.comp` compiled by the SDK's glslc at build time and embedded, PNG output) and `src/system/video_system.cpp` (the machine's side: per-line state, uploads, capture).
+Commands: `run --render | --reference | --check-video | --screenshots <frames> | --vk-validation | --eager-capture`, `replay <snapshot dir>`, `gx --check`, `gx --bench-dirty`.
+
+**Evidence (all reproducible).**
+- Frames 1-156 (3D off): `run --frames 156 --check-video` composes every frame with the CPU reference and the GPU and compares 2 x 256x192 pixels, the composed screen before brightness, the problem flags and
+  (after a capture) the VRAM: 156 frames, 0 mismatches (`run.json` `video.mismatches_between_gpu_and_reference`); with `--vk-validation` 0 validation errors or warnings. The run stops at frame 157, which
+  enables the 3D layer, naming it (`unsupported_video`: "the 3D layer (BG0 of engine A) is enabled: the rendering engine is step 4 phase 2"): a frame that needs a feature that does not exist yet is never drawn without it.
+- `gx --check`: 109 known-answer cases (each BG type: text 4/8bpp with flips, palette banks, scroll, the four sizes, extended palettes with slot select, mosaic, engine B; affine with wrap, magnification,
+  transposition; extended 16-bit-map, 256-colour bitmap and direct-colour bitmap in all four sizes; both large bitmap sizes; every sprite type: normal 4/8bpp in 1D and 2D mapping, flips, boundaries, X < 0,
+  vertical wrap, priorities, rotation/scaling with and without double size, bitmap OBJs in 1D and 2D, extended OBJ palettes, OBJ mosaic, both time limits; windows 0/1/OBJ with wrap, X2 = 0, X1 = X2 = 0, the
+  Y latch, effects switched off by a window; alpha blending, brightness up and down, clamps, semi-transparent OBJs; master brightness; display modes 0-3 and forced blank; capture modes 0-3, every size,
+  wrap in the bank, overlapping read and write ranges, refusals) pass on the GPU (`gpu_passed` 109); the GPU equals the CPU reference on all 109 (`gpu_equals_reference_on_every_case`); a renderer that draws
+  nothing fails all 109 (`control_...`: the harness can fail) and the comparison detects a one-pixel change in each output it compares. `selftest` (382 checks, all passing) holds the CPU reference to the
+  same 109 cases plus 26 front-end cases. Every expected value in them is worked out from GBATEK's rule in the case's comment, never from the code under test.
+- `replay`: `run --reference --snapshot 19,60,100,156 --screenshots 19,60,100,156` then `replay <dir>` for each: the PNGs are byte-for-byte the live run's (4 frames x 2 screens), and `gx --check --snapshot-dir ...` finds the GPU
+  and the reference identical on all four. The state hash series of `run --frames 156 --state-hashes` is identical with and without `--render` and `--check-video` (`5e8158a0...`): composing does not change the guest.
+- Screenshots (`data/local/screenshots`, 256x192 each): frame 19 is white on both screens (master brightness white), frame 60 the Nintendo logo on the upper screen and the copyright text on the lower one (14-15
+  colours each), frame 156 white again (the fade to the 3D intro).
+- Per-frame cost on the reference machine, frames 1-156: the GPU composer 0.035 ms of GPU time (median 0.0356, p99 0.0376), 0.03 ms of CPU time to record and submit (median 0.027, p99 0.093; `run --render`), the
+  CPU reference 1.80 ms, the machine-side tracking (dirty scan at scanline 0, the check at VBlank, the register rebuild) 0.036 ms. These frames are nearly empty; the numbers say what the machinery costs, not a
+  full scene.
+
+**Modelling decisions** (GBATEK is silent or ambiguous; each is in the code with its reason and checked by a case):
+- *Colour.* GBATEK gives no 5-to-6-bit rule: a 5-bit channel is shifted left one (white is 62, not 63), effects work in 6 bits with `>> 4`, the output widens 6 to 8 bits by bit replication (62 -> 251). Master brightness:
+  up `v + ((63 - v) * f >> 4)`, down `v - (v * f >> 4)`, factors above 16 count as 16 (truncating; hardware rounding is not documented). Verify against a hardware capture in phase 3.
+- *Effective scanline.* A register write on scanline y is in effect from y + 1 (VBlank writes from scanline 0). Affine reference points reload from BG2X/Y, BG3X/Y when written and at VBlank and advance by PB/PD after
+  each visible line. The window Y latch: set on the scanline numbered Y1, cleared on the one numbered Y2 (Y1 = Y2: never on), compared on the low 8 bits of a 0..262 counter and carried across frames
+  (so Y1 = 250, Y2 = 5 clears inside the VBlank); X: X2 = 0 means 256, X1 > X2 wraps, X1 = X2 = 0 is off. These live in the front end, which both composers share: known-answer cases cover it, but a mistake there would not be
+  seen by comparing the composers.
+- *Sprites.* The per-line time limit is the GBA rule applied to the DS (GBATEK gives it for the GBA only): 1210 cycles a line, 954 with DISPCNT bit 23, one cycle a pixel of a normal sprite's box and 10 + 2 a pixel
+  of a rotation/scaling sprite's box, sprites not on the line cost nothing, the pixels past the budget are cut. A bitmap OBJ with an alpha other than 15, an extended palette read from an unmapped bank and a large bitmap of
+  size 2 or 3 are flagged (the frame stops) because GBATEK gives no rule. OBJ mosaic blocks are screen-aligned. A window's effects bit (WININ/WINOUT bit 5) also switches off a semi-transparent OBJ's blend (GBATEK is silent); DISPCNT bit 7 (forced blank) shows white like display mode 0 (assumed to be as on the GBA).
+- *Capture.* The capture reads the composed graphics screen before master brightness (6 -> 5 bits by dropping the low bit, alpha 1), source B whole line before the line is written (so an overlapping range behaves
+  sequentially: `capture reads each line ...` case), blends truncating, wraps within the bank's 128 KiB, copies source B unchanged in mode 1. It runs in frame F when DISPCAPCNT bit 31 is set at scanline 0 of F;
+  the bit clears at scanline 192; a start during the visible lines runs in the next frame. Capture into a bank that is not LCDC, 128-pixel-wide captures (no stride in GBATEK), source A = 3D, a FIFO source with no
+  data are refused with the reason.
+- *Per-line state.* Palette and OAM changes between scanlines make a new version from the next scanline (up to 256 versions a frame; `run.json` `video.per_line_state` counts them: frames 1-156 have 1 OAM change on a
+  scanline and none in the palette); VRAMCNT writes during the visible lines make a new page map from the next scanline; POWCNT1 changing then stops the frame. The step 3 snapshot gap is closed for registers, palette,
+  OAM and VRAMCNT (snapshot format 2: `snapshot_format.txt`) and DETECTED for VRAM: VRAM written by a CPU between scanline 0 and VBlank is not in the frame (it is composed from VRAM as it was at scanline 0);
+  where the write landed on a page the composition read, the reference (which records the pages it reads) stops the frame; GPU-only runs count such frames (`frames_where_that_cannot_be_told_gpu_only`). Frames 1-156 have none.
+  Proposal for step 6: a store-address check in the emitter (`(address >> 26) == 1`, free on the fast path) would log the scanline of each VRAM store and make this exact; it needs the translated code regenerated.
+
+**Dirty pages (`gx --bench-dirty`, this host).** A GPU mirror of the nine banks is kept and only the pages written since the last frame are uploaded (frames 1-156: 17 pages after the first full upload of 164).
+`GetWriteWatch` does not work on the file-mapping views the machine's memory is made of (error 87). Candidates, measured: scanning the 164 pages against a shadow copy 11.4 us a scan, twice a frame (at scanline 0, which
+finds the pages to upload, and at VBlank, which finds mid-frame writes) plus a 0.05 us palette/OAM check on each scanline (9.9 us a frame); write protection costs 0.5-7.5 us to protect one page in 1-16 views and
+3.3-10.3 us for the protect + first write fault + unprotect round trip, and a page has to be protected again each time it was written and every view of the 4-8 mirrors a VRAM page has takes a call: 80-1,200 us a frame
+to re-arm everything, or per written page a fault in the middle of a guest store (a game streaming 30 tiles pays 30). The scan is chosen: 23 us a frame fixed, deterministic, no fault handler in the hot path, exact at scanline 0.
+
+**Display capture design (`--eager-capture` selects the simple alternative).** The capture is a compute pass on the GPU that writes into the VRAM mirror, so the next frame's composition reads it with no copy. The game
+must also see the exact bytes: the pages the capture wrote become GPU-owned and inaccessible to the CPUs (`VirtualProtect` on every view of both CPUs and on the host's own mapping, which the new views of a later VRAMCNT
+remap inherit); the first access of any kind (guest load or store, DMA, a device) faults, the fault handler waits for the GPU (time-limited), copies the pages into the guest's memory, lifts the protection and the access
+repeats. Nothing waits in a steady state in which the CPUs do not touch the captured pages (the usual 3D game: capture one frame, display it the next); when they do the cost is one sync, 0.22 ms for a 256x192
+capture (24 pages, `gx --check` `capture_sync.sync_ms`), at the access. It is deterministic: the access that syncs and what it reads are fixed by the guest's program, not by timing. The dirty scan skips owned pages;
+a guest write after the sync is found by the scan and uploaded. Runs that read VRAM themselves (`--reference`, `--check-video`, `--screenshots`, `--snapshot`, `--state-hashes`) use the eager mode. Tested by `gx --check`:
+a capture on the machine leaves 24 pages owned and protected; the first guest read sees `0x83e0` (the captured green) in both the first and the last word, one sync, protection gone; the mirror equals the guest's VRAM
+after a guest write; the lazy and the eager mode give identical words. End to end with the game needs the 3D layer (phase 2): the first capture is at frame 170. Windows only (Linux has no handler: lazy mode is off there).
+
+**Threads.** The composer runs synchronously in the emulation thread at VBlank (record, submit, no wait except for a read-back); pipelines, descriptors, buffers and command buffers are created in the constructor and
+never later; a wait has a 10 s limit and a failure or timeout stops the run as `gpu_fault` naming the last 24 dispatches (and, on NVIDIA, the checkpoint the GPU reached); `--vk-validation` counts validation messages by id
+in the report. A render thread is not added: the composer's cost per frame is 0.03 ms of CPU, below what a thread would save.
+
+**Open (phase 1).** The 3D layer, the 3D source of capture and the main memory display FIFO's DMA are refused. Frames after 156 need phase 2. The colour widening and the brightness rounding need a hardware reference.
+The front end is shared by both composers. The sprite time limit and the bitmap OBJ alpha are models.
+
+## Findings from step 4, phase 2: the geometry engine and the 3D rendering engine (2026-12-15)
+
+What exists: the geometry engine (`src/video/geometry.cpp`, `gx.h`: matrices and stacks, vertex transform, lighting, texture-coordinate transforms, primitive assembly with strips, culling,
+clipping, viewport, the test commands, the polygon and vertex RAM limits, the SWAP_BUFFERS list with opaque-first Y-sorting), driven from `system/geometry.cpp` behind step 3's FIFO, pipe and
+timing (the old command-counting model is gone: the engine runs each command with all its parameters when its time comes); every result register is computed (GXSTAT's stack bits, bit 0 test busy and
+bit 1 box-test result, RAM_COUNT, POS_RESULT, VEC_RESULT, CLIPMTX_RESULT, VECMTX_RESULT, DISP3DCNT's status bits 12-13); the CPU reference rasteriser (`rasterizer_reference.cpp`); the GPU
+rasteriser (`graphics/shaders/r3d_{clear,lines,final}.comp`, `r3d_common.glsl`, `ppu_gpu.cpp`); the 3D layer in both 2D composers (engine A BG0, alpha blend with the layer below, capture source A).
+Where GBATEK is silent the code follows melonDS 1.1 (GPU3D.cpp, GPU3D_Soft.cpp, GPU2D_Soft.cpp, read as evidence, rewritten here, each function naming its counterpart; none copied).
+
+**Evidence (reproducing commands).**
+- `gx --geometry`: 22 geometry cases (matrix load/multiply/scale/translate, stacks and their errors, mode 2, CLIPMTX, POS/VEC/BOX tests, lighting, primitive assembly, culling, the clipper's new vertices
+  worked out by hand, the viewport, texture coordinates, polygon RAM limit, the swap order) and 9 rasteriser cases on the CPU reference, all passing (`selftest` includes them: 416 checks).
+- `gx --check`: the same rasteriser cases pass on the GPU; the GPU equals the reference bit for bit on 400 random scenes built through the geometry engine (75,912 polygons, 19,660,800 pixels, 0 differing;
+  45,907 textured polygons of every format incl. 6,667 compressed 4x4, 36,582 translucent, 887 wireframe, 2,814 shadow and 1,971 shadow-mask polygons, 3,299 clipped or strip polygons, 109 W-buffer, 192
+  anti-aliased, 203 edge-marked, 156 fogged, 140 toon, 127 highlight and 40 clear-image scenes).
+- The game: `run --frames 3000 --check-video --vk-validation` composes every frame with the reference and the GPU: 3,000 frames (2,844 with 3D, 321,332 polygons), 0 mismatches of the screens, the 3D image,
+  the VRAM mirror and the captured VRAM, 0 validation messages. `replay` of snapshots 175, 300 and 399 (format 3 holds the polygon list) gives PNGs byte-for-byte equal to the live run's and
+  `gx --check --snapshot-dir` finds GPU and reference identical.
+- A plain `run` (the GPU renders by default; `--no-render` is the old stop) goes past frame 170 with display capture working and runs 30,000 frames (501 virtual seconds) without stopping, the frontier queue empty:
+  the game draws the intro (the house and door, 3D, from frame 157), captures 275 times in the first 1,200 frames and from about frame 450 waits at "Please knock!" for the touch screen: the next frontier is
+  scripted input (the touch, SPI and key registers are implemented and polled: `hardware.input` 3 of 4 hit). Screenshots: frames 158, 175, 300, 399, 600, 12000 in `data/local/screenshots`.
+- Lazy capture end to end: `run --frames 1500 --vram-hashes 171,172,200,300,500,700,1000,1190` in the lazy mode, with `--eager-capture` and with `--check-video` give the same VRAM hash at every one of those
+  frames and at the end (e.g. 171 `369370bd`, 300 `02097b93`, 1500 `651e02d7`). In the lazy mode a guest access caused 0 syncs in 30,000 frames (275 captures left on the GPU, at most 48 pages owned at once): the game
+  never reads a captured page itself in this scene; the 5 syncs in the hash run are the forced ones.
+- A guest access to the capture destination while the capture is writing (the destination's pages are protected from scanline 0 to VBlank of a capturing frame): 0 in the 275 captures of the run
+  (`display_capture.guest_accesses_to_the_destination_while_a_capture_wrote_it`); the reference and check runs would stop on one, GPU-only runs count it.
+- The state hash series is identical across runs and with `--check-video` and, for frames 1-169, with and without rendering (it changed from step 3's because the geometry engine's state is hashed now).
+
+**Bugs the checks found.** The vertex texture coordinate's second component was lost when a polygon was clipped (a 4-byte copy of two 4-byte fields): every texture had streaks until fixed; the default
+viewport's Y was inverted; the reference kept the previous frame's captured VRAM when a frame did not capture (the GPU did not); a detached watchdog thread could read the freed machine at exit (a segmentation
+fault in about 2 of 100 short runs with `--reference --snapshot`; the thread is joined now, 0 in 200).
+
+**Modelling decisions.** The 3D engine widens a 5-bit colour as `(c << 1) + 1` for c > 0 (31 -> 63), the 2D palette path as `c << 1` (31 -> 62): two rules, both from melonDS, to be checked against hardware in phase 3. The 3D
+layer's blend with the layer below is melonDS's ColorBlend5 with its rounding (`+ 0x10 >> 5`) whatever BLDCNT's effect and the window's effects bit say, while phase 1's 2D effects truncate (phase 3 decides
+both). The depth mode (SWAP_BUFFERS bit 1) applies to the list it swaps (melonDS uses the previous swap's). A polygon's registers are latched at the VBlank that swaps (melonDS VBlank()); the list drawn in frame F is
+the one swapped at the previous VBlank. The GPU draws each scanline from scratch (edges set up at that scanline, no state carried between scanlines): equal to the reference's stepping (which follows melonDS); the
+shadow stencil row is cleared at the start of each scanline in both (melonDS carries it, and the "previous polygon was a mask" flag, across scanlines: a case where the last polygon on a scanline is a mask differs).
+RDLINES_COUNT (0x04000320) is a model of the renderer running ahead of the display (0 until scanline 214, then up to 46, then the lines still to display; GBATEK gives no timing); the polygon-pipeline timing details are not modelled (the nominal per-command cycles of step 3 stay).
+
+**Measurements** (this host, the intro scene: 4,566 geometry commands and up to 449 polygons a frame). Geometry engine arithmetic 0.137 ms of host time per frame (rdtsc around each command, calibrated;
+includes the timer's own cost); CPU reference 2D + 3D 4.2 ms a frame; GPU composition median 3.35 ms (p99 5.6 ms), of which the three 3D passes median 3.18 ms (p99 5.5 ms, max 6.4 ms): one invocation per scanline
+walks the polygon list serially, which leaves the GPU nearly idle (a step 6 item: tiles or binning); the render call's CPU time median 1.5 ms is mostly the wait for the previous frame's GPU work; capture syncs
+0 a frame. Frames per host second 3,000 in 9.6 s (the render, not the machine, limits them).
+
+## Findings from step 4, phase 3: references, scripted input and the first reference set (2026-12-15)
+
+**What exists.** `tests/README-input-script.txt` (format version 1, parser `src/common/input_script.h`, shared with the harness) and `nintendogs-tool run --script`; `tools/melonds-frames/` (melonDS 1.1's core,
+headless; README there); `nintendogs-tool compare` and `knowledge/references.json` (42 scenes); `run --capture` and `frame`; `tests/first-set.cmd` runs the whole first set (harness, our run, compare) from the ROM: exit 0,
+42 of 42 scenes match. Reproduce: `cmd /c D:\nintendogs-recompilation\tests\first-set.cmd` (about 3 minutes).
+
+**Scripted input.** Events apply at the start of scanline 0 of their frame (`line` moves them), through KEYINPUT, EXTKEYIN (X, Y, the pen bit 6 low while down, the hinge bit 7), the touch controller (16 ADC counts a
+pixel: the synthesised calibration is exact, and melonDS's reading of a pixel is the same) and the key interrupt (KEYCNT bits 14-15), and the lid's opening raises the ARM7's interrupt 22. Deterministic: the same script
+gives the same state hashes. `mic`, `blow` and `voice` are rejected naming step 5. The script that reaches every first-set scene needs no microphone: A knocks (a stylus tap on the door does not), then taps on the
+dialogs' arrow at (208,164), Buy (45,75), the breed (130,53), the puppy (40,78), Confirm (73,160) and Yes (71,165); the puppy's name is taught by voice after the Whistle, so the set ends at the home screen.
+
+**The melonDS harness.** Direct boot with FreeBIOS and melonDS's generated firmware (no dumps). Matched to our synthesised machine: the 0x100 user-settings bytes (owner, birthday, language, touch calibration), the RTC
+(2000-01-01 00:00:00, 12-hour), a blank 2 Mbit flash save, and the wireless MAC address (below). Frame F is the F-th `RunFrame`; its framebuffers hold the 192 visible lines whose VBlank is number F: the numbering of
+`run --screenshots`. 9,150 frames take 84 s on melonDS, 40 s here (GPU rendering on).
+
+**Frame alignment.** The two timelines differ: translated code counts no cycles, so every load-bound wait (the logo hold, the card reads between scenes) is shorter here (the Nintendo logo holds 47 frames here, 170 in
+melonDS) while frame-counted animations are identical. After an input both game logics answer in the same frame (the offset returns to 0 after the knock). So `compare` aligns each scene on identity, not on a frame
+number: `run --frame-hashes` and the harness's `--hashes` write an FNV-1a of each screen for every frame; for a scene, the frames of ours inside the scene's search window whose two screens equal the reference's
+are the candidates, the one whose +-4 neighbours agree with the reference's neighbours best is chosen (ties: nearest the expected offset), and the two PNGs are then compared pixel by pixel per screen, with masks and a
+tolerance (default 0). When no frame is identical the nearest by differing pixels is taken from the images of the window (`run --screenshots refs` writes the windows the catalogue asks for). The diff is written as
+ours | reference | difference (`data/local/compare/<id>.png`).
+
+**Result.** 31 scenes, all of boot (white, logo fade in/steady/out, the fade into the house, the walk up to the door in 3D, "Please knock!", the door opening and the hall in 3D) and the kennel up to the breed list, match
+melonDS bit for bit on both screens, with the offsets -39 .. -188 frames in the load-bound boot and 0 from the knock on; 602 consecutive frames of 3D (the house walk) are identical. 11 scenes (the puppies, from
+"Which dog would you like?" to the home screen) have random content and are compared with the 3D view masked (and the three puppy faces / the dog's icon where the coat shows): those match too; the unmasked
+differences are exactly the 3D view and the coat colours. The timeline matches hash by hash in 2,758 of the first 8,900 melonDS frames and the bottom screen alone in 7,497.
+
+**Why the puppies differ (not a rendering difference).** The game draws the puppies' coats, personalities and movements from its random number generator. Its seed block is at 0x021A28D8: melonDS 37 00 00 01, ours
+1B 00 00 01 at frame 2700 (found by diffing the two machines' main RAM at the frame before the first visible difference: 62 words differ of 1M, tick counters and this). The low bytes are the wireless MAC address (it
+was 11 22 33 in melonDS's default firmware: with ours in both, the puppies' personalities and the text on their detail screen became identical), the high byte a time-dependent value; changing `--rtc` by 30 s changes the
+same words in both emulators by the same amount. What stays different is a value read at a different point of the frame: the translated code takes no time, melonDS's takes the cycles of the instructions before the
+read. By design (DESIGN.txt section 3), not a bug; those scenes cannot be reproduced exactly by an emulator that does not count CPU time, and `references.json` says so in `notes` and masks only what depends on it.
+
+**Fixes the first set forced.**
+- The bitmap sprite alpha: the boot fade (frames 360, 362, 364 of melonDS) differed because bitmap sprites blended with BLDALPHA's EVA/EVB; melonDS's rule (alpha 0 hides the sprite, otherwise EVA = alpha + 1, EVB = 16 - EVA,
+  BLDALPHA ignored, a second target needed below) makes the game's fade between two bitmap sprites smooth where BLDALPHA's flickers one frame in two. GBATEK gives no rule. Implemented in the reference and the GPU
+  (`ppu_reference.cpp`, `sprites.comp`, `compose.comp`: the alpha rides in spare bits of the sprite word); 4 known-answer cases. Open until hardware.
+- Rounding of the 2D colour effects (phase 1's truncation was a placeholder): alpha blend `(a * EVA + b * EVB + 8) >> 4`, BLDY brightness up `+ ((63 - c) * f + 8) >> 4`, down `- (c * f + 7) >> 4`, master brightness up
+  bias 0, down bias 15 (the exact result rounded down): melonDS's biases. The first set's fades (master brightness up) cannot tell the readings apart, so this too is open until hardware.
+- The 3D colour widening `(c << 1) + 1`, the 2D `c << 1` and the 3D layer's ColorBlend5 whatever BLDCNT says stay: every 3D scene of the set (textured, lit, translucent) is bit-identical with them.
+- The ARMv4T indirect call idiom `ADD LR, PC, #0; BX Rn` (the SDK's second ARM7 interrupt dispatcher, 0x038065cc) was unknown: a key press made the ARM7 take it (`return_mismatch`); it is `links_from_pc` now. The
+  dispatcher ends the interrupt with `bxeq r0` at 0x038065d0, r0 = 0x037fb4ac, the first dispatcher's shared epilogue, which never returns through LR: it pops the LR the dispatcher pushed (`ldr pc,[sp],#4`, 0x037fb540)
+  and so returns to the interrupt entry's BIOS return address. That one call unwinds to an outer frame; it is the only one, and it is allowed narrowly: `knowledge/hints/outer_frame_returns.tsv` lists the site (CPU, call
+  address, callee, `irq_entry`, the disassembly as evidence; a stale row stops `recompile`), only a listed site emits `unwind_return`, every other call through a register keeps `stop_return_mismatch`, and
+  `unwind_return` allows the return only when the call went to the listed callee and a native frame on the running guest thread expects the address: the interrupt entry pushes a `ReturnFrame{kBiosIrqReturn}`
+  (a chain on the fiber's host stack, `Context::frames`, saved and restored across a thread switch), so a `got` that no active frame expects stops with ReturnMismatch. `thread_entry` no longer dispatches whatever its
+  function returns: only the context's own exit address is accepted (the LR the loaded context carries), anything else stops. `run.json` lists each unwind per CPU (`calls_that_unwound_to_an_outer_frame`: site,
+  expected, returned to, count; 1,154,481 at 0x038065d0 on the ARM7 and nothing on the ARM9 in the first set's 9,150 frames). 6 runtime and 3 emitter selftests. The instruction tests decode the instruction again,
+  so a test never sees the idiom.
+- A wait loop that calls a function which checks GXSTAT bit 27 and only then goes on (the SDK's G3X_GetClipMtx and its kind, 13 loops) is a polling loop now (`polling_loops.tsv`: kind gxstat): the puppy choice hung
+  in `while (GetClipMtx() != 0)` because nothing advanced virtual time.
+- Byte reads of the readable display registers (the game reads engine B's WININ a byte at a time from 0x02007848) read that byte of the register (`subword`); melonDS's GPU2D Read8 does the same.
+- Input: EXTKEYIN's pen bit is bit 6, the hinge bit 7 (the first draft of the application had the pen low bit wrong).
+
+**Review notes.**
+- Shadow stencil: `shadow_stencil_carry` finds, from the polygon list alone, the scanlines where melonDS's carried stencil state (its row is cleared only when the previous polygon drawn was not a mask; rows alternate
+  by scanline parity) could differ from our per-scanline clear: a first mask arriving with the flag still set, or a shadow polygon before any mask of its line. Exact modelling needs the stencil of two scanlines ago,
+  which only a serial rendering of the scanlines gives; the GPU renders them independently, so it is detected, not modelled. `run` reports `video.shadow_stencil` (frames with shadow polygons, frames and lines
+  affected, the first). The first set (9,150 frames, the house, the kennel, the puppies, the home) draws no shadow volume: 0 of each. 6 known-answer cases.
+- Depth mode: the game sets W-buffering on every swap (8,869 of 8,869 in the first set) and never changes SWAP_BUFFERS bit 1 (`devices.swaps_with_w_buffering`, `swap_depth_mode_changes`: 0), so which list a changed bit
+  applies to is not a live question; the rule stays "the list it swaps" and `run` reports a change if one ever happens.
+- Texture VRAM: the 3D reference's `tex8`, `pal16` (and so the clear image) mark the 4 KiB pages they read in `vram_pages_read`; a write to one of them during the visible lines is the same problem as on the 2D side
+  and stops reference and check runs, naming the page and bank (GPU-only runs count it). In the first set one frame (4896, the load after "Your new life...") writes bank H (engine B's extended palette) during its
+  visible lines. The write's line is not known, so the reference renders the frame twice, with the VRAM as the lines began and as they left it: the true output is, line by line, one or the other, and the two
+  renderings are identical (both screens, the 3D image, the pre-brightness screen), so the write cannot have changed the frame whenever it came (`video.mid_frame_vram_writes_proved_harmless`, the frame listed).
+  Where they differ the run still stops (`--survey` goes on, a diagnostic). Our frame 4896 equals melonDS's frame 4899 on both screens (a static "Saving..." scene: 4896-4902 are all identical;
+  catalogue scene `saving-bank-h-write`). Hardware reads textures live from about line 215 of the previous frame; melonDS snapshots them at 215; this model at the frame's line 0. The first set does not tell
+  them apart.
+- With `run --script tests/scripts/first_set.txt --frames 9150 --check-video --vk-validation` (no `--survey`): 0 mismatches between the GPU and the CPU reference, 0 problems, 0 validation messages (`gx --check` covers the known answers and the 400-scene
+  differential).
+
+**GPU 3D time and a tiling proposal (a step 6 item).** On the first set the GPU's three 3D passes take a median 3.85 ms (p99 8.9, max 9.6 ms) with up to 1,426 polygons in a frame, composition included a median 3.98 ms
+(p99 9.0): the budget is 1.000 ms at 1x. `r3d_lines.comp` runs one invocation per scanline (192) and each walks the whole polygon list, testing every polygon against its line, setting its edges up from scratch and drawing
+its span serially: the GPU is nearly idle and the heaviest lines set the time. Proposal: (1) the CPU already knows each polygon's y range when it uploads the list: bin the polygons into per-scanline lists in submission
+order (CSR: counts, offsets, indices) so a line walks only its own polygons (the walk shrinks from the list to the polygons covering the line); (2) split each scanline into x tiles of 32-64 pixels, one invocation per
+(line, tile), with the tile's depth, colour and attribute pixels in shared memory, and bin each polygon to the tiles its x extent touches (a conservative extent from the vertices, per line); a span is set up whole
+in every tile that holds a piece of it and the anti-aliasing coverage `xcov`, which the reference accumulates pixel by pixel along the span, is evaluated in closed form from the pixel's distance to the span's start
+(the slope is an integer), so tiles are independent and the result stays bit for bit the reference's; (3) keep polygon order within a tile (depth and blending are order dependent), and parallelise only across
+lines and tiles (768-1,536 invocations instead of 192); (4) the final pass (edge, fog, toon, anti-aliasing) is per pixel already. Expected: the walk drops by the ratio of the list to the polygons on a line (about 5-10 here)
+and the invocations are 4-8 times as many: the target for the 3D passes is under 0.5 ms. Measure with the same first-set run.
+
+**Commands added.** `run --script file`, `--screenshots` ranges (`A-B/STEP`, or `refs`: the catalogue's windows), `--screenshot-dir`, `--frame-hashes file`, `--ram-dump frame:file,..` (main RAM at the end of
+those frames; the harness has `--ram-dump FRAME,..` too), `--capture frames` (full captures in the snapshot format, `data/local/captures/frame_<n>_frame`, and `captures/summary.tsv`: a line for every VBlank with the
+commands, polygons, register writes, palette and OAM versions, VRAM pages changed, mid-frame writes, capture and problems). `frame <capture dir>` takes a capture apart (both engines' registers and the lines where
+they change, the polygons with their attributes and the shadow findings, `--polygons`, `--lines`, the reference's problems); `frame <dir> --pixel top,128,100` traces one pixel through the six layers (enabled, allowed
+by the window, the colour, the priority, the top two layers and the rule that coloured it, before and after master brightness) and, when engine A shows the 3D layer there, through every polygon that reached the
+pixel (depth test against the buffer, the interpolated vertex colour, the texture coordinate, the texel and its alpha, the polygon's pixel and alpha, the engine's final pixel).
+`compare a.png b.png [--tolerance n]`, `compare --refs file --ours dir [--scene id,..]`, `compare --sheet dir --frames list --out file.png` (a contact sheet), `compare --reference-frames` (the list the harness takes with
+`--frames @file`).
+
+**Open item: the dog is not yet checked against a reference.** The puppy scenes mask the whole 3D view, so the dog's rendering is checked only GPU against our own CPU reference (and the 3D engine against melonDS only
+on the deterministic scenes: the house, the door, the hall). Plan for step 5, where saves land: write one backup image (a save with a dog already in it, made by playing it through once in either emulator) and load the
+same image in both (`run --save`, the harness's `SRAM`), so the dog comes from the save and not from the random number generator, then compare the home scene with as little masked as possible (the dog's pose still
+depends on the frame it was loaded at, which `compare` aligns by identity). An exact seed match is not achievable cheaply: the harness has a diagnostic `--poke FRAME:ADDR=VALUE,..` (never part of a result); poking
+our values for all 62 words of main RAM that differ at frame 2700 into melonDS leaves the first differing frame where it was (2761), so the remaining difference is in state outside main RAM (the timers, the CPUs'
+registers at the read), which a machine that counts no cycles does not reproduce.
+
+**Limits.** The reference set is melonDS's, not hardware's: `hardware_confirmation` in `references.json` lists what only footage can settle (the bitmap alpha rule, the effects' rounding, the 3D layer's blend, the shadow
+stencil carry, the depth mode, when textures are read). The 11 puppy scenes are compared with the random content masked; the microphone scenes (teaching the name) are not reached. melonDS's timing is its own: the
+two timelines are aligned by identity, so a scene whose frames never coincide is compared by nearest pixels and reported so. A mid-frame write to VRAM the frame reads is detected, not applied per line.
+
 ## Open items
 
-- Display capture (DISPCAPCNT start, first at frame 170, 275 starts in 1,200 frames) is the next stop of `run`; it needs the 2D renderer and the 3D output (step 4).
+- Display capture runs (427 captures in the first 9,150 frames);  `run --no-render` keeps the old stop at the first one.
 - Step 5: the sound capture units write silence because the mixer is muted; their buffers are game-visible RAM, so compute the real mix even when muted ("muted" only means it is not sent to the host).
   Step 5's audio comparison against hardware captures can also overturn the GetVolumeTable fitted step (`bios_tables.tsv`).
 - The ARM7 microphone handler's timer 3 reload (0x03805FC8, the requested 0x105D clocks per sample) is not reached in 1,200 frames; decode it when a run asks for the microphone.

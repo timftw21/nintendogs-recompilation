@@ -171,7 +171,11 @@ Preserve guest addresses, memory layouts and CPU behaviour:
 - Calls and returns: each generated function returns the guest address
   control goes back to (bit 0: Thumb), and the caller checks it against its
   own return address; native bindings return it too. A veneer is translated
-  as a function of its own that tail-calls its target.
+  as a function of its own that tail-calls its target. A callee may leave
+  through an outer frame only at the call sites listed, with evidence, in
+  knowledge/hints/outer_frame_returns.tsv (the ARM7's nested IRQ dispatcher),
+  and only to a return address an active frame of the same guest thread
+  expects; any other mismatch stops.
 - Bindings: knowledge/hints/bindings.tsv lists every native binding with the
   guest addresses it relies on (call sites, windows) and its evidence; no
   guest address is a literal in the runtime. Each run reports how often each
@@ -256,7 +260,7 @@ or poll. Generation finds polling loops, whose only exit depends on a time
 register (VCOUNT, DISPSTAT, a timer), an IPC or geometry status flag, or memory
 the other CPU writes. Such a loop waits for its event instead of spinning: the
 clock jumps to the next event, or the other CPU runs.
-knowledge/polling_loops.tsv lists each one (150 in this build, mostly SPI,
+knowledge/polling_loops.tsv lists each one (163 in this build, mostly SPI,
 shared-memory and divider waits; none polls VCOUNT, DISPSTAT or a timer, as
 the game waits for VBlank through the SDK's thread library), and the hang
 watchdog names any loop the analysis missed. A loop the analysis cannot call
@@ -286,13 +290,21 @@ are created at startup, never during play.
 
 - Video memory: VRAM banks A-I (656 KB), palettes and OAM are the shared
   memory of section 2, written by plain stores and DMA. Each frame uploads the
-  pages written since the last one (page write-watch) to a GPU buffer that
+  pages written since the last one (found by comparing pages, since Windows
+  write-watch does not cover file-mapping views) to a GPU buffer that
   mirrors the banks, and the renderer resolves bank mappings as VRAMCNT sets
   them. Overlapping bank mappings, which the hardware ORs, stop the run if the
   game ever makes one.
 - Per-line state: register, palette and OAM changes made mid-frame (by HBlank
   or VCOUNT interrupts, or HBlank DMA) are recorded with the line they take
   effect on, so each line renders with its own state. Most frames have one.
+  A mid-frame write to video memory the frame reads is detected: the frame is
+  exact if rendering it with the memory before and after the write gives the
+  same picture; otherwise it is reported, and a checked run stops.
+- Display capture: captured lines stay on the GPU; the destination pages are
+  protected and synced into guest VRAM on the CPU's first access, so a frame
+  never waits for the GPU unless the game reads what it captured. Checked runs
+  capture eagerly, and both ways give identical memory.
 - 2D engines: one compute pass per engine composes each line exactly: text,
   affine, extended (256-colour and direct-colour bitmap) and large-bitmap
   backgrounds; normal, affine and bitmap sprites with the hardware's per-line
@@ -319,12 +331,16 @@ are created at startup, never during play.
   clear colour or rear-plane image. Opaque polygons draw first, then
   translucent ones in Y-sorted or submission order, as SWAP_BUFFERS selects.
 - Reference renderer: nintendogs-tool holds a plain CPU implementation of the
-  rendering engine. At 1x the GPU output equals it bit for bit on every
-  captured frame (gx --check). A difference is a bug in one of them, settled
-  against GBATEK and hardware references.
+  2D engines, display capture and the rendering engine. At 1x the GPU output
+  equals it bit for bit on every frame (gx --check, run --check-video). A
+  difference is a bug in one of them, settled against GBATEK and hardware
+  references.
 - Colour: the DS outputs 18-bit colour (6 bits per channel), widened to 8 bits
   by bit replication. Raw output is the reference; LCD colour correction is an
-  enhancement.
+  enhancement. Where GBATEK is silent (5-to-6-bit widening, effect and
+  brightness rounding, bitmap-sprite alpha, the 3D layer's blend) the
+  renderers follow melonDS, and knowledge/references.json lists each such
+  rule for hardware confirmation.
 - Resolution: 256x192 per screen at 1x, the reference. Higher scales render
   only the 3D layer larger; 2D layers are composed at the output scale from
   native-resolution pixels (section 12).
@@ -382,6 +398,12 @@ and the clock. melonDS, run separately on the same ROM, gives native-resolution
 frames of fixed-framing scenes to separate rendering bugs from capture
 artefacts; where it and hardware footage disagree, hardware wins. Rules that
 video cannot establish come from executable evidence and GBATEK.
+tools/melonds-frames builds melonDS's core headless (FreeBIOS, its generated
+firmware with our user settings, the same RTC, save and input script) and
+writes frames. compare aligns scenes by identical frames rather than frame
+numbers, because translated code takes no time and loads finish sooner.
+Content seeded from timing (the kennel's puppies) cannot match another
+emulator exactly; it is masked, with the reason.
 
 Collect references in the order the recompilation reaches scenes. The first
 set covers what boot shows: the startup logos, the title screen, the kennel
@@ -475,14 +497,17 @@ structured JSON results and failure exit codes:
   boot             --plan: the static boot path on both CPUs, the SWIs and
                    registers it reaches, and the hardware frontier ranked by
                    device
-  gx               --check: the GPU rendering engine against the CPU
-                   reference on captured frames; --geometry: the geometry
-                   engine's arithmetic against generated cases
+  gx               --check: the GPU 2D engines, capture and rendering engine
+                   against the CPU reference on known-answer cases, random
+                   scenes and frames; --geometry: the geometry engine's
+                   arithmetic against generated cases
   touch            --sweep: every screen pixel through the game's own touch
                    conversion
   replay           re-render captured frames offscreen: both screens, one
                    screen, one layer or one polygon
-  compare          image comparison with masks and tolerances, per screen
+  compare          image comparison with masks and tolerances, per screen;
+                   --refs checks the reference catalogue against a run,
+                   aligning scenes by identical frames
   audio            render and analyse audio offline; --mic writes the samples
                    the game read from the microphone as WAV
   run              headless game runs: offscreen Vulkan, muted audio, virtual
@@ -557,8 +582,11 @@ holds no game code, and is built only on request (target nintendogs-setup).
                     SWIs and CPU helpers
   src/system/       DS hardware: interrupts, timers, DMA, IPC, card and
                     backup, SPI devices, RTC, wireless and process start
-  src/graphics/     2D engines, geometry engine and rendering engine on
-                    Vulkan, and the CPU reference renderer
+  src/video/        the CPU side of video: the geometry engine, the
+                    reference 2D engines, capture and rasteriser, snapshots
+                    and comparison
+  src/graphics/     Vulkan: the device, the GPU 2D engines, capture and
+                    rasteriser, and their shaders
   src/audio/        sound channels, capture units and mixer
   src/ui/           SDL3 windows, screen layouts, input (keys, touch and
                     cursor, microphone) and ImGui settings
@@ -569,6 +597,7 @@ holds no game code, and is built only on request (target nintendogs-setup).
                     resources
   tests/            scenarios: save, RTC, input script, checkpoints,
                     tolerances
+  tools/melonds-frames/  the melonDS frame harness, built separately
   screenshots/      reference screenshots (local only)
   data/local/       extracted files, generated code, caches (local only)
   data/user/        settings, saves, microphone clips and logs (local only)
@@ -584,7 +613,8 @@ Dependencies:
 - SDL3 and Dear ImGui;
 - Vulkan headers, volk and the Vulkan Memory Allocator;
 - stb_image and stb_image_write;
-- Unicorn, in nintendogs-tool only.
+- Unicorn, in nintendogs-tool only;
+- melonDS 1.1, built separately by tools/melonds-frames as a reference only.
 The game has no compressed assets beyond what the in-tree decoders read, no
 movies and no codecs, so no other library is needed. Pin exact versions and
 list them in THIRD_PARTY_NOTICES.txt. Add others only for proven needs. Keep

@@ -10,6 +10,7 @@
 
 #include "cpu/stop.h"
 #include "system/devices.h"
+#include "system/video_system.h"
 #include "system/hardware_names.h"
 #include "system/io.h"
 #include "system/machine.h"
@@ -338,6 +339,7 @@ void Machine::set_vramcnt(int bank, u32 value) {
     if (bank <= 1) v &= ~4u;
     if (bank == 4 || bank == 7 || bank == 8) v &= ~0x18u;
     vramcnt[bank] = static_cast<u8>(v);
+    video_log_write(*this, current_cpu < 0 ? 0 : current_cpu, video::kLogVramcnt + static_cast<u32>(bank), 1, v);
     if (const std::string e = remap_all(); !e.empty()) remap_failed(e);
 }
 

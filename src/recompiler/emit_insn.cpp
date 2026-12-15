@@ -858,9 +858,17 @@ void FunctionEmitter::emit_call_dynamic(const std::string& value, u32 ret) {
     begin_sync(true);
     line(spill(true, true));
     line(std::format("u32 t = dispatch_call(c, tg, {});", site()));
-    line(std::format("if (G_UNLIKELY(t != {})) stop_return_mismatch(c, t, {}, {});", lit(ret), lit(ret), site()));
+    line(return_check(ret));
     line(reload_text());
     after_reload();
+}
+
+std::string FunctionEmitter::return_check(u32 ret) const {
+    // A call through a register that comes back to the wrong address stops, except at a site listed in knowledge/hints/outer_frame_returns.tsv, whose callee leaves through an outer
+    // frame (cpu/runtime.h unwind_return verifies the callee and that a native frame on this thread expects the address).
+    const auto listed = prog_.outer_returns.find({image_.cpu == Cpu::arm7 ? 7 : 9, cur_->addr});
+    if (listed != prog_.outer_returns.end()) return std::format("if (G_UNLIKELY(t != {})) return unwind_return(c, t, {}, {}, tg, {});", lit(ret), lit(ret), site(), lit(listed->second));
+    return std::format("if (G_UNLIKELY(t != {})) stop_return_mismatch(c, t, {}, {});", lit(ret), lit(ret), site());
 }
 
 void FunctionEmitter::emit_continue_after_call(u32 ret) {
@@ -1020,7 +1028,7 @@ void FunctionEmitter::emit_transfer(const std::string& value, const std::optiona
             if (!harvesting_) ++stats_.indirect_calls;
             line(spill(true, true));
             line(std::format("u32 t = dispatch_call(c, tg, {});", site()));
-            line(std::format("if (G_UNLIKELY(t != {})) stop_return_mismatch(c, t, {}, {});", lit(return_to), lit(return_to), site()));
+            line(return_check(return_to));
             line(reload_text());
             after_reload();
             emit_continue_after_call(return_to);

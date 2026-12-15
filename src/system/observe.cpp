@@ -9,6 +9,7 @@
 #include "cpu/arena.h"
 #include "system/devices.h"
 #include "system/hints.h"
+#include "system/video_system.h"
 
 namespace ndogs {
 
@@ -209,8 +210,10 @@ u64 io_state_hash(Machine& m) {
     h.bytes(c.save.data(), c.save.size());
     // geometry
     const GeometryState& g = *m.gx;
-    h.word(g.size), h.word(g.packed), h.word(g.packed_left), h.word(g.params_left), h.word(g.engine_time), h.word(g.matrix_mode), h.word(g.projection_level), h.word(g.position_level);
-    h.word(g.texture_level), h.word(g.stack_error), h.word(g.irq_mode), h.word(g.executed), h.word(g.swaps), h.word(g.polygon_attr);
+    h.word(g.size), h.word(g.packed), h.word(g.packed_left), h.word(g.params_left), h.word(g.engine_time), h.word(g.engine.position_stack_level()), h.word(g.engine.projection_stack_level());
+    h.word(g.engine.stack_error()), h.word(g.engine.polygon_count()), h.word(g.engine.vertex_count()), h.word(g.irq_mode), h.word(g.executed), h.word(g.swaps);
+    h.bytes(reinterpret_cast<const u8*>(g.engine.position_matrix()), 64), h.bytes(reinterpret_cast<const u8*>(g.engine.projection_matrix()), 64), h.bytes(reinterpret_cast<const u8*>(g.engine.texture_matrix()), 64);
+    h.word(g.polygons ? g.polygons->size() : 0);
     for (u32 i = 0; i < g.size; ++i) {
         const auto& e = g.ring[(g.head + i) % GeometryState::kRing];
         h.word(e.cmd), h.word(e.param);
@@ -262,7 +265,6 @@ void Machine::configure_observer() {
     }
     o.snapshots = o.snapshot_first_display || o.snapshot_first_swap || !o.snapshot_frames.empty();
     if (o.snapshots) {
-        o.display_writes.reserve(1 << 16);
         o.dma_log.reserve(1 << 14);
         o.gx_since_swap.reserve(1 << 20);
         o.gx_previous_frame.reserve(1 << 20);
@@ -350,21 +352,12 @@ void observe_vblank(Machine& m) {
         if (first_display_now && o.snapshot_first_display) add("first-display");
         if (first_swap_now && o.snapshot_first_swap) add("first-swap");
         if (!tag.empty()) snapshot_write(m, tag);
-        o.display_writes.clear();
         o.dma_log.clear();
-        o.display_overflow = o.dma_overflow = false;
+        o.dma_overflow = false;
     }
 }
 
-void observe_display_write(Machine& m, int cpu, u32 offset, u8 width, u32 value) {
-    Observer& o = O(m);
-    if (!o.snapshots) return;
-    if (o.display_writes.size() == o.display_writes.capacity()) {
-        o.display_overflow = true;
-        return;
-    }
-    o.display_writes.push_back({static_cast<u16>(m.video_line()), static_cast<u16>(offset), width, static_cast<u8>(m.in_dma ? 2 : cpu), 0, value});
-}
+void observe_display_write(Machine& m, int cpu, u32 offset, u8 width, u32 value) { video_log_write(m, cpu, offset, width, value); }
 
 void observe_dma(Machine& m, int cpu, int channel, const Machine::DmaChannel& d, u32 units) {
     Observer& o = O(m);
@@ -419,6 +412,8 @@ namespace ndogs {
 
 void snapshot_write(Machine& m, const std::string& tag) {
     Observer& o = O(m);
+    VideoSystem& v = *m.video;
+    const video::FrameInput& in = *v.input;
     namespace fs = std::filesystem;
     const fs::path dir = o.snapshot_dir / std::format("frame_{:06}_{}", m.frames, tag);
     fs::create_directories(dir);
@@ -428,23 +423,55 @@ void snapshot_write(Machine& m, const std::string& tag) {
     };
     std::vector<Piece> pieces;
     auto add = [&](std::string file, std::string what, const u8* p, size_t n) { pieces.push_back({std::move(file), std::move(what), std::vector<u8>(p, p + n)}); };
-    add("regs_engine_a.bin", "the 0x70 bytes of engine A's registers as the game wrote them (address 0x04000000 + offset); DISPSTAT and VCOUNT are not 2D registers and are not here", &m.display_io[0], 0x70);
-    add("regs_engine_b.bin", "the 0x70 bytes of engine B's registers (address 0x04001000 + offset)", &m.display_io[0x1000], 0x70);
+    // The fixed header the replay reads: little endian, 64 bytes.
+    {
+        u8 state[80] = {};
+        std::memcpy(state, "NDSNAP03", 8);
+        auto put = [&](u32 at, u64 value, u32 bytes) { for (u32 i = 0; i < bytes; ++i) state[at + i] = static_cast<u8>(value >> (8 * i)); };
+        put(8, 3, 4);                                        // version
+        put(12, m.frames, 8);
+        put(20, m.now, 8);
+        put(28, in.powcnt1, 2);
+        for (int b = 0; b < 9; ++b) state[30 + b] = m.vramcnt[b];
+        put(40, in.dispcapcnt, 4);
+        state[44] = v.latch_before.active[0], state[45] = v.latch_before.active[1];
+        put(48, in.palette_versions.size(), 4);
+        put(52, in.oam_versions.size(), 4);
+        for (int b = 0; b < 9; ++b) state[56 + b] = v.base_vramcnt[b];
+        put(66, v.base_powcnt1, 2);
+        put(68, sizeof(gx::Polygon), 4);
+        put(72, in.polygons3d ? in.polygons3d->size() : 0, 4);
+        put(76, sizeof(gx::RenderRegisters), 4);
+        add("state.bin", "80 bytes: 'NDSNAP03', u32 version 3 at 8, u64 frame at 12, u64 virtual cycle at 20, u16 POWCNT1 at 28 and u8 VRAMCNT_A-I at 30-38 (both as this frame ends), u32 DISPCAPCNT at 40 (at line 0 of the frame), the two engines' window Y latches at 44-45 (before the frame), u32 palette version count at 48, u32 OAM version count at 52, u8 VRAMCNT_A-I at 56-64 and u16 POWCNT1 at 66 as the previous VBlank left them (the state the frame's register log starts from), u32 sizeof(Polygon) at 68, u32 polygon count at 72, u32 sizeof(RenderRegisters) at 76", state, sizeof state);
+    }
+    add("regs_engine_a.bin", "the 0x70 bytes of engine A's registers at this VBlank (address 0x04000000 + offset); DISPSTAT and VCOUNT are not 2D registers and are not here", &m.display_io[0], 0x70);
+    add("regs_engine_b.bin", "the 0x70 bytes of engine B's registers at this VBlank (address 0x04001000 + offset)", &m.display_io[0x1000], 0x70);
+    add("regs_base_engine_a.bin", "engine A's registers at the previous VBlank (the state the frame's register log starts from)", v.base_regs[0], 0x70);
+    add("regs_base_engine_b.bin", "engine B's registers at the previous VBlank", v.base_regs[1], 0x70);
     static const char* letters = "abcdefghi";
-    for (int b = 0; b < 9; ++b) add(std::format("vram_bank_{}.bin", letters[b]), "the bank's raw bytes, whatever its mapping (see manifest vram_banks)", m.mem.physical(phys::kVram + phys::kBankOffset[b]), phys::kBankSize[b]);
-    add("palette.bin", "2048 bytes: engine A's BG palette (0x000, 256 halfwords) and OBJ palette (0x200), engine B's BG (0x400) and OBJ (0x600)", m.mem.physical(phys::kPalette), 0x800);
-    add("oam.bin", "2048 bytes: 128 OBJ attribute entries of 8 bytes for engine A (0x000-0x3FF) and for engine B (0x400-0x7FF), interleaved with the rotation/scaling parameters", m.mem.physical(phys::kOam), 0x800);
-    add("gx_control.bin", "0x400 bytes, byte i is the 3D control register byte at 0x04000000 + i (EDGE_COLOR 0x330, ALPHA_TEST_REF 0x340, CLEAR_COLOR 0x350, CLEAR_DEPTH 0x354, CLRIMAGE_OFFSET 0x356, FOG_COLOR 0x358, FOG_OFFSET 0x35C, FOG_TABLE 0x360, TOON_TABLE 0x380, DISP_1DOT_DEPTH 0x610); DISP3DCNT is in regs_engine_a.bin at 0x60", m.gx->control, sizeof m.gx->control);
+    for (int b = 0; b < 9; ++b) add(std::format("vram_bank_{}.bin", letters[b]), "the bank's raw bytes as they were when the visible lines began (the renderers' input), whatever its mapping (see manifest vram_banks)", in.vram + video::kBankOffset[b], video::kBankSize[b]);
+    for (size_t i = 0; i < in.palette_versions.size(); ++i) add(std::format("palette_v{}.bin", i), i == 0 ? "2048 bytes: engine A's BG palette 0x000 and OBJ palette 0x200 (256 colours of 15 bits each), engine B's BG 0x400 and OBJ 0x600, at line 0" : "a later palette version: the contents from the first scanline that used it", in.palette_versions[i].data(), 0x800);
+    for (size_t i = 0; i < in.oam_versions.size(); ++i) add(std::format("oam_v{}.bin", i), i == 0 ? "2048 bytes: 128 OBJ attribute entries of 8 bytes for engine A (0x000-0x3FF) and for engine B (0x400-0x7FF), at line 0" : "a later OAM version", in.oam_versions[i].data(), 0x800);
+    {
+        std::vector<u8> lines(2 * video::kHeight);
+        for (u32 y = 0; y < video::kHeight; ++y) lines[y] = in.palette_version[y], lines[video::kHeight + y] = in.oam_version[y];
+        pieces.push_back({"line_versions.bin", "384 bytes: for each scanline 0-191 the palette version, then for each the OAM version, that scanline is drawn with", std::move(lines)});
+    }
+    static const std::vector<gx::Polygon> no_polygons;
+    const std::vector<gx::Polygon>& polygons3d = in.polygons3d ? *in.polygons3d : no_polygons;
+    add("gx_polygons.bin", "the polygon list the rendering engine draws this frame (the one the last SWAP_BUFFERS handed over), as raw video/gx.h Polygon structs of the size state.bin gives: drawing order, 9-bit colours, 12.4 texture coordinates, Z and W", reinterpret_cast<const u8*>(polygons3d.data()), polygons3d.size() * sizeof(gx::Polygon));
+    add("gx_render_regs.bin", "the registers the renderer latched with that list (raw video/gx.h RenderRegisters): DISP3DCNT, alpha reference, clear colour and depth, fog, edge and toon tables", reinterpret_cast<const u8*>(&in.regs3d), sizeof(gx::RenderRegisters));
+    add("gx_control.bin", "0x400 bytes, byte i is the 3D control register byte at 0x04000000 + i (EDGE_COLOR 0x330, ALPHA_TEST_REF 0x340, CLEAR_COLOR 0x350, CLEAR_DEPTH 0x354, CLRIMAGE_OFFSET 0x356, FOG_COLOR 0x358, FOG_OFFSET 0x35C, FOG_TABLE 0x360, TOON_TABLE 0x380, DISP_1DOT_DEPTH 0x610 stored at 0x210); DISP3DCNT is in regs_engine_a.bin at 0x60", m.gx->control, sizeof m.gx->control);
     add("gx_commands_since_swap.bin", "records of 8 bytes (u32 command id, u32 parameter): the geometry commands the engine executed since the previous SWAP_BUFFERS, in order (commands without a parameter have 0)", reinterpret_cast<const u8*>(o.gx_since_swap.data()), o.gx_since_swap.size() * sizeof(GxRecord));
     add("gx_commands_previous_frame.bin", "the same records for the stream that ended with the previous SWAP_BUFFERS (the last record is that SWAP_BUFFERS, id 0x50): the commands that produced the picture the swap shows", reinterpret_cast<const u8*>(o.gx_previous_frame.data()), o.gx_previous_frame.size() * sizeof(GxRecord));
-    add("display_writes.bin", "records of 12 bytes (u16 scanline, u16 register offset: 0x000-0x06F engine A, 0x1000-0x106F engine B, u8 width in bytes, u8 source 0 ARM9 / 1 ARM7 / 2 DMA, u16 reserved, u32 value): every 2D register write since the previous VBlank, in order; scanline 192-262 is the previous frame's VBlank, 0-191 this frame's visible lines", reinterpret_cast<const u8*>(o.display_writes.data()), o.display_writes.size() * sizeof(DisplayWrite));
-    add("dma_log.bin", "records of 20 bytes (u16 scanline, u8 cpu 0 ARM9 / 1 ARM7, u8 channel, u32 control, u32 source, u32 destination, u32 units): every DMA transfer since the previous VBlank (HBlank DMAs into palette, OAM or VRAM happen here and are not visible in the final bytes)", reinterpret_cast<const u8*>(o.dma_log.data()), o.dma_log.size() * sizeof(DmaRecord));
+    add("display_writes.bin", "records of 12 bytes (u16 scanline, u16 register offset: 0x000-0x06F engine A, 0x1000-0x106F engine B, 0x2000 POWCNT1, 0x2100 + bank VRAMCNT, u8 width in bytes, u8 source 0 ARM9 / 1 ARM7 / 2 DMA, u16 reserved, u32 value): every 2D register write since the previous VBlank, in order; scanline 192-262 is the previous VBlank (it sets this frame up), 0-191 this frame's visible lines. A write takes effect on the next scanline", reinterpret_cast<const u8*>(v.log.data()), v.log.size() * sizeof(video::RegWrite));
+    add("dma_log.bin", "records of 20 bytes (u16 scanline, u8 cpu 0 ARM9 / 1 ARM7, u8 channel, u32 control, u32 source, u32 destination, u32 units): every DMA transfer since the previous VBlank", reinterpret_cast<const u8*>(o.dma_log.data()), o.dma_log.size() * sizeof(DmaRecord));
 
     u64 total = 0;
     JsonWriter j;
     j.begin_object();
-    j.field("format", "ndogs-video-snapshot").field("version", 1).field("frame", m.frames).field("virtual_cycle", m.now).field("scanline", m.video_line()).field("tag", tag);
-    j.field("taken", "at the start of the VBlank that begins this frame: the state the picture of the visible lines just drawn was made from, and the logs of everything since the previous VBlank");
+    j.field("format", "ndogs-video-snapshot").field("version", 3).field("frame", m.frames).field("virtual_cycle", m.now).field("scanline", m.video_line()).field("tag", tag);
+    j.field("taken", "at the start of the VBlank that ends this frame's visible lines: the inputs the frame was composed from (VRAM as the lines began, the palette and OAM versions, the registers at the previous VBlank and the log of writes since) and the other video state");
     j.key("files").begin_array();
     for (const Piece& p : pieces) {
         write_file(dir / p.file, p.bytes);
@@ -452,7 +479,7 @@ void snapshot_write(Machine& m, const std::string& tag) {
         j.begin_object().field("file", p.file).field("bytes", p.bytes.size()).field("sha256", hex(Sha256::of(p.bytes))).field("what", p.what).end_object();
     }
     j.end_array();
-    j.field("display_write_log_overflowed", o.display_overflow).field("dma_log_overflowed", o.dma_overflow).field("geometry_stream_overflowed", o.gx_overflow);
+    j.field("dma_log_overflowed", o.dma_overflow).field("geometry_stream_overflowed", o.gx_overflow);
     j.key("video_state").json(describe_video_state(m));
     j.end_object();
     write_text(dir / "manifest.json", j.text());

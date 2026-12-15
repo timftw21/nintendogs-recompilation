@@ -98,10 +98,12 @@ struct Insn {
     bool conditional() const { return cond < 14; }
 };
 
-// MOV LR, PC (ARM state): the first half of the ARMv4T indirect call, "MOV LR, PC; BX Rn". The
-// instruction after it is a call through Rn that returns to the instruction after that.
+// MOV LR, PC or ADD LR, PC, #0 (ARM state): the first half of the ARMv4T indirect call, "MOV LR, PC; BX Rn". The instruction after it is a call through Rn that returns to
+// the instruction after that (the second form is what the SDK's ARM7 interrupt dispatcher uses: ADD LR, PC, #0; BX R0, found when a key press made it run a handler).
 inline bool links_from_pc(const Insn& i) {
-    return i.mode == Mode::arm && i.value.op == Alu::mov && i.value.rd == 14 && i.value.rm == 15 && i.value.shift == Shift::lsl && i.value.shift_amount == 0;
+    if (i.mode != Mode::arm) return false;
+    if (i.value.op == Alu::mov && i.value.rd == 14 && i.value.rm == 15 && i.value.shift == Shift::lsl && i.value.shift_amount == 0) return true;
+    return i.value.op == Alu::add && i.value.rd == 14 && i.value.rn == 15 && i.value.rm == kNoReg && i.value.imm == 0;
 }
 
 // Decodes the instruction at `address` from `bytes` (which start at `base`).

@@ -1,0 +1,61 @@
+#version 450
+// Display capture (GBATEK, DS Video Capture and Main Memory Display Mode), exactly the CPU reference's run_capture: one workgroup walks the captured lines in order, 128 invocations
+// a line (two pixels, one 32-bit word, each), reading source B for the whole line before anything of it is written, so an overlapping read and write range behaves as in the reference.
+
+layout(local_size_x = 128) in;
+
+#define VRAM_COHERENT coherent   // the workgroup's own writes to the lines it has captured are read back by later lines
+#include "ppu_common.glsl"
+
+void main() {
+    uint t = gl_LocalInvocationID.x;
+    uint cap = pc.dispcapcnt;
+    uint eva = min(cap & 0x1Fu, 16u), evb = min((cap >> 8) & 0x1Fu, 16u);
+    uint writeBank = (cap >> 16) & 3u, writeOffset = ((cap >> 18) & 3u) * 0x8000u, size = (cap >> 20) & 3u, sourceB = (cap >> 25) & 1u;
+    uint readOffset = ((cap >> 26) & 3u) * 0x8000u, mode = (cap >> 29) & 3u, sourceA = (cap >> 24) & 1u;
+    uint width = size == 0u ? 128u : 256u;
+    uint height = size == 0u ? 128u : size == 1u ? 64u : size == 2u ? 128u : 192u;
+    uint displayBank = (lineRegs[0] >> 18) & 3u;   // engine A's DISPCNT on line 0
+    bool usesB = mode != 0u;
+    uint pairs = width / 2u;
+    for (uint y = 0u; y < height; ++y) {
+        uint b0 = 0u, b1 = 0u;
+        if (t < pairs && usesB) {
+            if (sourceB != 0u) {
+                b0 = mmemPixel(y * 256u + t * 2u);
+                b1 = mmemPixel(y * 256u + t * 2u + 1u);
+            } else {
+                uint a = (readOffset + (y * 256u + t * 2u) * 2u) & 0x1FFFFu;
+                uint word = vram[(kBankOffset[displayBank] + a) >> 2];
+                b0 = word & 0xFFFFu;
+                b1 = word >> 16;
+            }
+        }
+        barrier();
+        memoryBarrierBuffer();
+        if (t < pairs) {
+            uint result = 0u;
+            for (uint k = 0u; k < 2u; ++k) {
+                uint x = t * 2u + k;
+                uint a6 = sourceA != 0u ? r3dOut[y * 256u + x] : outPixels[2u * 49152u + y * 256u + x];
+                uint aa = sourceA != 0u ? ((a6 >> 24) != 0u ? 1u : 0u) : 1u;
+                uint ar = chan(a6, 0u) >> 1, ag = chan(a6, 1u) >> 1, ab = chan(a6, 2u) >> 1;
+                uint b = k == 0u ? b0 : b1;
+                uint br = b & 31u, bg = (b >> 5) & 31u, bb = (b >> 10) & 31u, balpha = b >> 15;
+                uint word;
+                if (mode == 0u) word = (aa << 15) | ar | (ag << 5) | (ab << 10);
+                else if (mode == 1u) word = b;
+                else {
+                    uint r = min(31u, (ar * aa * eva + br * balpha * evb) >> 4), g = min(31u, (ag * aa * eva + bg * balpha * evb) >> 4), bl = min(31u, (ab * aa * eva + bb * balpha * evb) >> 4);
+                    uint alpha = ((aa != 0u && eva > 0u) || (balpha != 0u && evb > 0u)) ? 1u : 0u;
+                    word = (alpha << 15) | r | (g << 5) | (bl << 10);
+                }
+                result |= word << (16u * k);
+            }
+            uint w = (writeOffset + (y * width + t * 2u) * 2u) & 0x1FFFFu;
+            vram[(kBankOffset[writeBank] + w) >> 2] = result;
+        }
+        barrier();
+        memoryBarrierBuffer();
+    }
+}

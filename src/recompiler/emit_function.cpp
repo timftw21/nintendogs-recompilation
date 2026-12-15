@@ -355,6 +355,59 @@ bool FunctionEmitter::is_reading_call(const Inst& call) const {
     return loads;
 }
 
+// The I/O register a called function polls before it does anything else: the SDK's G3X_GetClipMtx and its kind return -1 when GXSTAT says the geometry engine is busy and only
+// otherwise go on (to read the result registers). A loop that calls such a function until it returns 0 is a wait on that register, and the iterations that go round the loop
+// do nothing but read it. Found by following the callee from its entry through plain operations (the entry's push, literal loads and register moves, a compare) until the
+// first call, store or branch it cannot follow: the register must be read through a literal pool address of the I/O area, and every instruction before the first
+// load must be an operation that changes nothing but registers.
+std::optional<u32> FunctionEmitter::polling_call_register(const Inst& call) const {
+    if (call.insn->flow != Flow::call) return std::nullopt;
+    const Resolved r = prog_.resolve(image_index_, call.insn->target, call.insn->target_mode);
+    if (r.kind != Resolved::Kind::function) return std::nullopt;
+    const FnBody* body = prog_.find(r.image, r.address);
+    if (!body) return std::nullopt;
+    const Image& im = prog_.set->images[r.image];
+    std::map<u32, u32> constant;   // register -> the constant it holds (a literal pool word)
+    std::vector<u32> addresses(body->addresses.begin(), body->addresses.end());
+    std::sort(addresses.begin(), addresses.end());
+    for (const u32 address : addresses) {
+        const Insn& insn = prog_.x->code[r.image].at(address);
+        if (insn.flow == Flow::call || insn.flow == Flow::indirect_call || insn.flow == Flow::indirect_branch || insn.flow == Flow::swi || insn.flow == Flow::exception_return || insn.flow == Flow::trap) return std::nullopt;
+        const Op op = decode_op(insn, im.isa());
+        switch (op.kind) {
+            case Kind::ldst: {
+                if (!op.load || op.width == 8) return std::nullopt;
+                if (op.rn == 15) {   // a literal pool load: remember the word
+                    if (op.width != 4) return std::nullopt;
+                    const auto w = prog_.word_at(r.image, insn.literal_address);
+                    if (!w) return std::nullopt;
+                    constant[op.rd] = *w;
+                    break;
+                }
+                const auto base = constant.find(op.rn);
+                if (base == constant.end() || op.offset_register) return std::nullopt;
+                if (!op.pre) return std::nullopt;
+                const u32 a = op.up ? base->second + op.imm : base->second - op.imm;
+                if (!layout::is_io(a)) return std::nullopt;
+                return a;
+            }
+            case Kind::dp:
+                if (op.rd != 15 && op.rd < 15) {
+                    // A move of a known register keeps it known; anything else makes the destination unknown.
+                    if (op.opcode == kMov && !op.imm_operand && !op.reg_shift && op.shift_amount == 0 && constant.contains(op.rm)) constant[op.rd] = constant[op.rm];
+                    else constant.erase(op.rd);
+                }
+                break;
+            case Kind::ldm:   // the entry's PUSH: the stack frame is balanced on the way out, whichever way the function leaves
+                if (op.load || op.rn != 13 || !op.writeback) return std::nullopt;
+                break;
+            case Kind::mul: case Kind::b: case Kind::mrs: break;
+            default: return std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
 void FunctionEmitter::find_polling_loops() {
     const size_t n = insts_.size();
     std::vector<std::vector<int>> preds(n);
@@ -387,7 +440,7 @@ void FunctionEmitter::find_polling_loops() {
         }
         // Only reads, arithmetic and conditional branches: no store, call, SWI, coprocessor or PSR write.
         bool pure = true, exit_by_condition = false;
-        std::vector<int> loads, reading_calls;
+        std::vector<int> loads, reading_calls, polling_calls;
         u16 written = 0;
         for (const int m : loop) {
             const Inst& in = insts_[m];
@@ -402,6 +455,7 @@ void FunctionEmitter::find_polling_loops() {
                 default: pure = false; break;
             }
             if (in.insn->flow == Flow::call && is_reading_call(in)) reading_calls.push_back(m);
+            else if (in.insn->flow == Flow::call && polling_call_register(in)) polling_calls.push_back(m);
             else if (in.insn->flow == Flow::call || in.insn->flow == Flow::indirect_call || in.insn->flow == Flow::swi) pure = false;
             if (in.op.kind == Kind::dp && in.op.rd == 15) pure = false;
             written |= in.insn->writes;
@@ -411,7 +465,7 @@ void FunctionEmitter::find_polling_loops() {
             if (in.op.cond != 14 && in.falls && !loop.contains(index_at(in.addr + in.insn->size))) exit_by_condition = true;
             if (in.op.cond != 14 && (in.insn->flow == Flow::ret || in.insn->flow == Flow::branch) && in.succ.empty()) exit_by_condition = true;
         }
-        if (!pure || (loads.empty() && reading_calls.empty()) || !exit_by_condition) continue;
+        if (!pure || (loads.empty() && reading_calls.empty() && polling_calls.empty()) || !exit_by_condition) continue;
         // Registers the loop carries from one iteration to the next: read before the loop's first write of them, in address order.
         u16 carried = 0, seen_written = 0;
         for (const int m : loop) {
@@ -461,6 +515,16 @@ void FunctionEmitter::find_polling_loops() {
             break;
         }
         cur_ = nullptr;
+        if (!found && !polling_calls.empty()) {
+            // The loop calls a function that polls an I/O register for it: a wait on that register.
+            const u32 a = *polling_call_register(insts_[polling_calls.front()]);
+            const PollKind pk = kind_of_register(image_.cpu, a);
+            p.kind = poll_kind_name(pk);
+            p.kind_id = static_cast<u32>(pk);
+            p.address = a;
+            p.load = insts_[polling_calls.front()].addr;
+            found = true;
+        }
         if (!found && !reading_calls.empty()) {
             // The loop calls a function that reads the shared word for it (the SDK's PXI_IsCallbackReady, for one): a wait on memory.
             p.kind = "memory";
@@ -757,6 +821,17 @@ FunctionOut emit_instruction_test(const Program& program, int image, u32 address
     body.entry = address;
     body.addresses = {address};
     body.mode = synthetic ? synthetic->mode : program.x->code[image].at(address).mode;
+    // A test runs the instruction alone, so the exploration's reading of the ARMv4T call idiom (MOV LR, PC or ADD LR, PC, #0 before a BX) does not apply to it: an instruction the
+    // exploration made an indirect call is decoded again, and the test uses what the instruction is by itself.
+    Insn plain;
+    if (!synthetic) {
+        const Insn& explored = program.x->code[image].at(address);
+        if (explored.flow == Flow::indirect_call) {
+            const Image& im = program.set->images[image];
+            plain = decode(im.bytes, im.base, address, explored.mode, im.isa());
+            synthetic = &plain;
+        }
+    }
     return FunctionEmitter(program, body, stats, &name, synthetic).run();
 }
 

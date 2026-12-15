@@ -59,6 +59,13 @@ struct Cp15State {
     u32 trace_process_id = 0;                                          // c13
 };
 
+// A native frame that expects the guest code it called to come back to `expected`: the interrupt entry's (the BIOS's return address). Frames chain on the host stack of the
+// fiber that made the call, innermost first, so the chain is the running guest thread's own (system/threads.cpp saves and restores the head across a thread switch).
+struct ReturnFrame {
+    ReturnFrame* outer;
+    u32 expected;
+};
+
 struct alignas(64) Context {
     u32 r[16];        // R0-R14 of the current mode; r[15] only where a boundary stores the PC
     u32 flags;        // N Z C V Q in bits 31..27, the rest zero
@@ -76,6 +83,16 @@ struct alignas(64) Context {
     u32 bank_sp[kBankCount], bank_lr[kBankCount], bank_spsr[kBankCount];
 
     Cp15State cp15;   // ARM9 only
+
+    // The native frames active on the running guest thread (see ReturnFrame), and the listed call sites that unwound to one (runtime.h unwind_return), counted per site.
+    ReturnFrame* frames;
+    struct OuterReturn {
+        u32 site, expected, got;
+        u64 count;
+    };
+    static constexpr u32 kOuterReturnSites = 8;
+    OuterReturn outer_returns[kOuterReturnSites];
+    u32 outer_return_sites;
 };
 
 static_assert(alignof(Context) == 64);

@@ -62,6 +62,13 @@ public:
     // Unmaps every view of both CPUs (back to placeholders), so that the address spaces can be released.
     void unmap_all();
 
+    // Makes the pages of [offset, offset + size) of the section (4 KiB aligned) inaccessible in every view of both CPUs and in the host's own mapping, or accessible again. The
+    // protection follows the pages: views that set_zone maps later are protected too. An access to a protected page faults; whoever installed the fault handler (system/
+    // video_system.cpp: captured display pages the GPU still owns) lifts the protection and lets the access go on. Windows only: elsewhere this does nothing and returns false.
+    bool protect_physical(u32 offset, u32 size, bool no_access);
+    bool physical_protected_supported() const;
+    u32 protected_pages() const { return protected_count_; }
+
     u64 map_calls() const { return map_calls_; }
 
 private:
@@ -69,6 +76,9 @@ private:
     void* section_ = nullptr;  // the section handle (Windows) or the memfd (POSIX, stored as an integer)
     std::vector<View> views_[2];  // current views per CPU, sorted by guest address
     u64 map_calls_ = 0;
+    std::vector<bool> protected_ = std::vector<bool>(phys::kTotal / 4096, false);   // pages of the section currently inaccessible
+    u32 protected_count_ = 0;
+    void apply_protection(u32 offset, u32 size, bool no_access);
 };
 
 }  // namespace ndogs

@@ -69,6 +69,10 @@ void bank_switch(Context& c, u32 new_mode);
 
 // ---- Stops generated code names ----------------------------------------------------------------
 [[noreturn]] void stop_return_mismatch(Context& c, u32 got, u32 expected, u32 site);
+// A call through a register at a site listed in knowledge/hints/outer_frame_returns.tsv came back to `got` instead of `expected`. It is allowed only when the callee is the one the
+// row lists (`callee` is where the call went, `listed_callee` what the row says) and a native frame active on this guest thread expects `got` (Context::frames: the interrupt entry's
+// expects the BIOS return address): the call then returns `got` in turn and control unwinds to that frame. Anything else stops with ReturnMismatch, as every other call does.
+u32 unwind_return(Context& c, u32 got, u32 expected, u32 site, u32 callee, u32 listed_callee);
 [[noreturn]] void stop_not_entry(Context& c, u32 target, u32 site, const char* text);
 [[noreturn]] void stop_flow_off_end(Context& c, u32 pc);
 [[noreturn]] void stop_jump_table(Context& c, u32 index, u32 size, u32 site);

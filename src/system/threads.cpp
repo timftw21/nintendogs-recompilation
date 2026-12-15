@@ -45,21 +45,38 @@ u32 read32(int cpu, u32 address) {
 struct StartInfo {
     int cpu;
     u32 target;
+    u32 exit_target;   // the loaded context's LR: where the thread's function returns to, the SDK's thread exit routine
 };
 
-// A thread's first run (and every function it returns into: a thread whose function returns lands in the SDK's exit routine).
+// A thread's first run. The one return that is not a mismatch is the thread's function returning to the address its context was made with (the LR the context loaded:
+// the SDK's thread exit routine): that routine runs next and does not come back (it switches away for good). Any other address, or the exit routine returning, stops.
 void thread_entry(void* argument) {
     StartInfo* info = static_cast<StartInfo*>(argument);
     const int cpu = info->cpu;
-    u32 target = info->target;
+    const u32 target = info->target, exit_target = info->exit_target;
     delete info;
     Machine& m = *machine();
     Context& c = *m.ctx[cpu];
-    for (;;) target = dispatch_call(c, target, 0);
+    c.frames = nullptr;   // a new thread has no native frame behind it
+    const u32 back = dispatch_call(c, target, 0);
+    if (!thread_return_is_exit(back, exit_target)) {
+        StopDetail d;
+        d.pc = target;
+        d.address = back;
+        d.extra = exit_target;
+        d.text = "a thread's function returned to the address in address, not to its context's exit routine (extra)";
+        guest_stop(c, StopReason::ReturnMismatch, d);
+    }
+    const u32 after = dispatch_call(c, back, 0);
+    StopDetail d;
+    d.pc = back;
+    d.address = after;
+    d.text = "the SDK's thread exit routine returned: a thread that ends switches away for good";
+    guest_stop(c, StopReason::ReturnMismatch, d);
 }
 
 Fiber* new_thread_fiber(Machine& m, int cpu, u32 target) {
-    Fiber* f = fiber_create(kThreadStack, thread_entry, new StartInfo{cpu, target});
+    Fiber* f = fiber_create(kThreadStack, thread_entry, new StartInfo{cpu, target, m.ctx[cpu]->r[14]});
     if (!f) thread_fault(m, cpu, "the host could not create a fiber for a new guest thread", target);
     ++m.cpu[cpu].fibers_created;
     return f;
@@ -115,12 +132,16 @@ void switch_thread(Machine& m, int cpu, ParkedThread::Kind kind, u32 leaving, u3
     m.ctx[cpu]->thread = next;  // stop reports name the thread
     s.fiber = target;
     ++s.thread_switches;
+    ReturnFrame* const frames = m.ctx[cpu]->frames;   // this thread's native frames: the context's head belongs to whichever thread runs
     fiber_switch(target);
     // Resumed: whoever switched to us made this fiber the CPU's running one and left our registers in the context.
     s.fiber = self;
+    m.ctx[cpu]->frames = frames;
 }
 
 }  // namespace
+
+bool thread_return_is_exit(u32 back, u32 exit_target) { return exit_target != 0 && back == exit_target; }
 
 // What switch_thread checks (see its comment), as plain functions of the saved pair so that the selftests can try each case: null when the resume is right,
 // else why it is not. `target` is the address the context load returns to (with the Thumb bit), `cpsr` the loaded context's.
@@ -144,6 +165,7 @@ void run_cpu_entry(void* argument) {
     const int cpu = static_cast<int>(reinterpret_cast<intptr_t>(argument));
     Machine& m = *machine();
     Context& c = *m.ctx[cpu];
+    c.frames = nullptr;
     u32 target = m.entry_point[cpu];
     for (;;) {
         const u32 back = dispatch_call(c, target, 0);
@@ -195,7 +217,11 @@ void machine_irq_service(Machine& m, Context& c, u32 pc_t) {
     const u32 handler = read32(cpu, pointer);
     m.irq_recompute(cpu);
     c.r[14] = kBiosIrqReturn;
+    // The handler's frame: the guest code called from here comes back to the BIOS's return address, or a listed call inside it unwinds to this frame (cpu/runtime.h unwind_return).
+    ReturnFrame frame{c.frames, kBiosIrqReturn};
+    c.frames = &frame;
     const u32 back = dispatch_call(c, handler, resume);
+    c.frames = frame.outer;
     if ((back & ~1u) != kBiosIrqReturn) stop_return_mismatch(c, back, kBiosIrqReturn, resume);
 
     // The BIOS's epilogue: LDMFD sp!, {r0-r3, r12, lr}; SUBS pc, lr, #4. The handler may have switched threads by rewriting the frame.

@@ -15,5 +15,46 @@ Unicorn 2.1.4 (ARM only; built locally, not in the repository and not redistribu
             ARM9, TI925T for the ARM7). Never linked into or shipped with nintendogs or nintendogs-tool: each developer
             builds and loads their own copy, so it is never combined with or distributed alongside the project's GPL-3.0 code.
 
+Vulkan headers 1.4.357 (compiled in: the C headers only; the Vulkan loader is the system's and is loaded at run time)
+  Pin:      third_party/vulkan/VERSION.txt (source, file list, SHA-256)
+  Licence:  Apache-2.0 OR MIT (SPDX line in each header), used under MIT: third_party/vulkan/LICENSE.txt
+  Used by:  the Vulkan device and the 2D composer (src/graphics)
+
+volk 1.4.357 (compiled in)
+  Pin:      third_party/volk/VERSION.txt
+  Licence:  MIT (notice at the end of volk.h)
+  Used by:  src/graphics: loads the Vulkan loader and the entry points at run time (no link to vulkan-1)
+
+Vulkan Memory Allocator 3.4.0 (compiled in, header only)
+  Pin:      third_party/vma/VERSION.txt
+  Licence:  MIT (notice at the top of vk_mem_alloc.h)
+  Used by:  src/graphics: every GPU buffer
+
+SPIR-V headers (SPIRV-Headers as in the Vulkan SDK 1.4.357.0: spirv.h, spirv.hpp11, GLSL.std.450.h; compiled in when a source includes them)
+  Pin:      third_party/spirv/VERSION.txt
+  Licence:  MIT (Khronos; notice in each header)
+
+stb_image 2.34 and stb_image_write 1.19 (compiled in)
+  Pin:      third_party/stb/VERSION.txt (commit, sizes, SHA-256)
+  Licence:  MIT or public domain, at the user's choice; used under MIT
+  Used by:  src/graphics/png.cpp: screenshots (PNG out) and the reference images of step 4 phase 3 (PNG in)
+
+glslc (the shaderc compiler of the Vulkan SDK; a build tool, not redistributed)
+  Licence:  Apache License 2.0
+  Used by:  the build: src/graphics/shaders/*.comp are compiled to SPIR-V and embedded as C arrays (CMakeLists.txt)
+
+melonDS 1.1 (the sibling emulator: evidence, and the reference frame harness)
+  Source:   data/local/downloads/melonds-1.1/SOURCE.txt (release archive, SHA-256); extracted to data/local/melonds-src/melonDS-1.1 (local only, never committed)
+  Licence:  GPL-3.0
+  Use 1:    read as evidence of the 3D engine's behaviour where GBATEK is silent (GPU3D.cpp and GPU3D_Soft.cpp: the clipper, the edge slopes, the interpolators, the fill rules, the
+            lighting widths, the 2D engine's 3D layer blend, the bitmap sprite alpha and the colour effects' rounding in GPU2D_Soft.cpp); each place in src/video/ names the melonDS function it
+            follows. The code is written here; no melonDS code is in the repository, in nintendogs or in nintendogs-tool.
+  Use 2:    tools/melonds-frames is a separate project that builds melonDS's core from that source and links it into its own executable, melonds-frames.exe, which writes reference frames
+            (DESIGN.txt section 6). That executable is built locally, is not part of the main build, is never linked with nintendogs or nintendogs-tool and is not distributed; being
+            GPL-3.0 it would be distributed with its source and licence. The harness's own files (tools/melonds-frames/*.cpp, CMakeLists.txt, Build.cmd) are part of this project.
+  Inside:   the core bundles FreeBIOS (Custom NDS ARM7/ARM9 BIOS replacement, (c) 2013 Gilead Kutnick, BSD 2-clause: melonDS-1.1/freebios/drastic_bios_readme.txt), Teakra (MIT,
+            (c) 2018 Weiyi Wang), FatFs (BSD-style, ChaN: src/fatfs/LICENSE.txt), xxHash (BSD 2-clause), SHA-1 (Steve Reid, public domain), tiny-AES-c (unlicense) and blip-buf (LGPL-2.1+):
+            all from the same tarball, none fetched, and all inside the harness's executable only.
+
 No other third-party code is part of the project yet. Dependencies join this file, with
 their exact versions, sources and checksums, when they are added (DESIGN.txt section 9).

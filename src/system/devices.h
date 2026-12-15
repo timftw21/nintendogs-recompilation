@@ -2,9 +2,11 @@
 // What the devices of the machine share (DESIGN.txt section 3): the entry points the scheduler, the display timing and the other devices call.
 
 #include <filesystem>
+#include <chrono>
 #include <memory>
 
 #include "system/machine.h"
+#include "video/gx.h"
 
 namespace ndogs {
 
@@ -117,16 +119,24 @@ struct GeometryState {
     u64 engine_time = 0;        // when it finishes what it has started
     u64 stack_busy_until = 0;
     u64 event_time = 0;         // the next Geometry event already scheduled (0: none)
-    // matrix stacks and status
-    u8 matrix_mode = 0;
-    u8 projection_level = 0, position_level = 0, texture_level = 0;
-    bool stack_error = false;
+    // the geometry engine proper (video/geometry.cpp): matrices, vertices, lighting, polygons, the test results; GXSTAT's stack bits come from it
+    gx::GeometryEngine engine;
+    // the host time the engine's arithmetic takes (time-stamp counter ticks around each command; calibrated against the host clock when reported)
+    u64 engine_ticks = 0, engine_commands_timed = 0, tick_origin = 0;
+    std::chrono::steady_clock::time_point clock_origin = std::chrono::steady_clock::now();
+    u64 test_busy_until = 0;    // BOX_TEST, POS_TEST and VEC_TEST show busy in GXSTAT bit 0 until then
+    // what the last SWAP_BUFFERS handed to the rendering engine, with the registers latched at that VBlank (system/geometry.cpp geometry_vblank)
+    std::shared_ptr<const std::vector<gx::Polygon>> polygons;
+    gx::RenderRegisters regs;
+    u32 swap_attributes = 0;
+    u32 last_swap_depth_bit = 0;   // SWAP_BUFFERS bit 1 of the previous swap command
     u8 irq_mode = 0;            // GXSTAT bits 30-31
     u64 executed = 0, swaps = 0;
-    u32 polygon_attr = 0;
     // 3D control registers the renderer reads in step 4 (all write-only on the hardware)
     u8 control[0x400] = {};
 };
+// At the VBlank that ends the visible lines: the renderer's registers are latched and, when a SWAP_BUFFERS has executed, the polygon list swaps (the frame the 2D engine shows next).
+void geometry_vblank(Machine& m);
 // Pushes one GXFIFO word, or one write to a command port (command `cmd`, 0 for the GXFIFO itself).
 void geometry_write(Machine& m, int cpu, u8 cmd, u32 value);
 // GXSTAT as the hardware reads it now.

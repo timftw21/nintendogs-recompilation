@@ -9,6 +9,9 @@
 #include "cpu/arena.h"
 #include "system/devices.h"
 #include "system/firmware.h"
+#include "system/compare_command.h"
+#include "graphics/png.h"
+#include "system/input_script.h"
 #include "system/machine.h"
 #include "system/observe.h"
 #include "cpu/stop.h"
@@ -160,6 +163,75 @@ void device_selftests(const CheckFn& check) {
         spi(0x8A00, 0xD1);
         const u32 phi = spi(0x8A00, 0x00), plo = spi(0x8200, 0x00);
         check("SPI touch screen: a pen at X = 800h reads 800h", (((phi << 8) | plo) >> 3) == 0x800);
+    }
+    // ---- scripted input (tests/README-input-script.txt): the format's reading, and its application at the start of the frame
+    {
+        const input_script::Script sc = input_script::parse(
+            "ndogs-input-script 1\n# comment\nat 10\npress a 3\nat 20\ntouch down 255 191\nat 22\ntouch up\nat 30\nkey down x\nlid close\nat 40\nlid open\nmark end\n", "t");
+        check("input script: a press is an event at its frame and a release N frames later (A is KEYINPUT bit 0, active low)", sc.events.size() == 6 && sc.events[0].frame == 10 && sc.events[0].keys == 0x3FE && sc.events[1].frame == 13 && sc.events[1].keys == 0x3FF);
+        check("input script: the stylus keeps its position across the lift and holds in the event that put it down", sc.events[2].pen && sc.events[2].pen_x == 255 && sc.events[2].pen_y == 191 && !sc.events[3].pen && sc.events[3].pen_x == 255);
+        check("input script: events at one time merge into one holding the whole state (X down and the lid closed at frame 30)", sc.events[4].frame == 30 && sc.events[4].ext == 0x02 && sc.events[4].lid_closed && sc.events[5].frame == 40 && !sc.events[5].lid_closed);
+        check("input script: a mark records the frame the cursor is at", sc.marks.size() == 1 && sc.marks[0].first == 40 && sc.marks[0].second == "end");
+        auto rejects = [](const char* text) {
+            try {
+                input_script::parse(text, "t");
+            } catch (const std::runtime_error&) {
+                return true;
+            }
+            return false;
+        };
+        check("input script: the microphone is refused naming step 5, a missing header, a stylus off the screen and a button that does not exist are errors",
+              rejects("ndogs-input-script 1\nmic\n") && rejects("wait 5\n") && rejects("ndogs-input-script 1\ntap 256 0\n") && rejects("ndogs-input-script 1\nkey down z\n"));
+        const input_script::Script out_of_order = input_script::parse("ndogs-input-script 1\nat 50\npress b 2\nat 51\nkey down a\n", "t");
+        check("input script: edits apply in time order whatever order they are written: B released at 52 while A (down since 51) stays down", out_of_order.events.size() == 3 && out_of_order.events[2].frame == 52 && out_of_order.events[2].keys == 0x3FE);
+        Rig t;
+        t.m.script = std::make_unique<input_script::Script>(sc);
+        t.m.frames = 9;
+        input_script_line(t.m, 0);
+        check("input script: at the start of frame 10 (after 9 VBlanks) A reads pressed on KEYINPUT", t.m.keyinput == 0x3FE);
+        t.m.frames = 12;
+        input_script_line(t.m, 0);
+        check("input script: and released at frame 13", t.m.keyinput == 0x3FF);
+        t.m.frames = 19;
+        input_script_line(t.m, 0);
+        check("input script: the stylus at (255, 191) reads 16 ADC counts a pixel with the pen bit low", t.m.a7->touch_down && t.m.a7->touch_x == 255 * 16 && t.m.a7->touch_y == 191 * 16 && !(t.m.extkeyin & 0x40));
+        t.m.frames = 21;
+        input_script_line(t.m, 0);
+        check("input script: lifted at frame 22: the pen bit is high again", !t.m.a7->touch_down && (t.m.extkeyin & 0x40));
+        t.m.frames = 29;
+        input_script_line(t.m, 0);
+        check("input script: X pressed (EXTKEYIN bit 0 low) and the hinge closed (bit 7 high) at frame 30", !(t.m.extkeyin & 1) && (t.m.extkeyin & 0x80));
+        t.m.ifl[1] = 0;
+        t.m.frames = 39;
+        input_script_line(t.m, 0);
+        check("input script: opening the lid raises the ARM7's lid interrupt", !(t.m.extkeyin & 0x80) && (t.m.ifl[1] & irq::Lid));
+    }
+    // ---- image comparison (nintendogs-tool compare): pixels that differ, beyond a tolerance, per screen
+    {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "ndogs_compare_selftest";
+        std::filesystem::create_directories(dir);
+        std::vector<u32> a(256 * 192, 0xFF000080u), b = a;   // red 128 (R in the low byte)
+        for (int i = 0; i < 10; ++i) b[i] = 0xFF000080u + 3;   // ten pixels three levels off in red
+        for (int i = 10; i < 15; ++i) b[i] = 0xFF000080u - 1;  // five one level off
+        write_png(dir / "a.png", 256, 192, a.data());
+        write_png(dir / "b.png", 256, 192, b.data());
+        auto differing = [&](int tolerance) {
+            CompareOptions o;
+            o.images = {display(dir / "a.png"), display(dir / "b.png")};
+            o.tolerance = tolerance;
+            o.out = display(dir / "out");
+            JsonWriter j;
+            j.begin_object();
+            const int code = command_compare(InstallPaths{}, o, j);
+            j.end_object();
+            const size_t at = j.text().find("\"differing\": ");
+            return std::pair<int, int>{code, at == std::string::npos ? -1 : std::atoi(j.text().c_str() + at + 13)};
+        };
+        const auto d0 = differing(0), d1 = differing(1), d3 = differing(3);
+        check("compare: every pixel off by any amount differs at tolerance 0 (15 of them) and the exit code says so", d0.first == 1 && d0.second == 15);
+        check("compare: at tolerance 1 only the ten pixels three levels off differ", d1.first == 1 && d1.second == 10);
+        check("compare: at tolerance 3 the images match and the exit code is 0", d3.first == 0 && d3.second == 0);
+        std::filesystem::remove_all(dir);
     }
     // ---- the RTC (GBATEK, DS Real-Time Clock): bit-banged through 0x04000138, LSB first
     {
@@ -500,8 +572,8 @@ void device_selftests(const CheckFn& check) {
             const std::vector<u8> bytes = read_file(first / "manifest.json");
             return std::string(bytes.begin(), bytes.end());
         }();
-        check("the manifest names the format and its version and lists every raw file", manifest.find("ndogs-video-snapshot") != std::string::npos && manifest.find("\"version\": 1") != std::string::npos && manifest.find("vram_bank_i.bin") != std::string::npos && manifest.find("gx_commands_previous_frame.bin") != std::string::npos);
-        check("the raw files have the documented sizes (112 bytes of registers per engine, 2 KiB of palette, 2 KiB of OAM, bank sizes)", std::filesystem::file_size(first / "regs_engine_a.bin") == 0x70 && std::filesystem::file_size(first / "palette.bin") == 0x800 && std::filesystem::file_size(first / "oam.bin") == 0x800 && std::filesystem::file_size(first / "vram_bank_e.bin") == 0x10000 && std::filesystem::file_size(first / "gx_control.bin") == 0x400);
+        check("the manifest names the format and its version and lists every raw file", manifest.find("ndogs-video-snapshot") != std::string::npos && manifest.find("\"version\": 3") != std::string::npos && manifest.find("vram_bank_i.bin") != std::string::npos && manifest.find("gx_commands_previous_frame.bin") != std::string::npos);
+        check("the raw files have the documented sizes (112 bytes of registers per engine, 2 KiB of palette and of OAM per version, 80 bytes of state, bank sizes)", std::filesystem::file_size(first / "regs_engine_a.bin") == 0x70 && std::filesystem::file_size(first / "palette_v0.bin") == 0x800 && std::filesystem::file_size(first / "oam_v0.bin") == 0x800 && std::filesystem::file_size(first / "state.bin") == 80 && std::filesystem::file_size(first / "line_versions.bin") == 384 && std::filesystem::file_size(first / "vram_bank_e.bin") == 0x10000 && std::filesystem::file_size(first / "gx_control.bin") == 0x400);
         uint8_t regs[2];
         const std::vector<u8> regs_a = read_file(first / "regs_engine_a.bin");
         std::memcpy(regs, regs_a.data() + 2, 2);

@@ -73,6 +73,22 @@ void recompiler_selftests(const CheckFn& check) {
         check("a gap function may call a known entry, or another gap function that is code on its own", known.x.functions.size() == 2 && chain.x.functions.size() == 4);
     }
 
+    // ---- calls through a register that may unwind: only the sites knowledge/hints/outer_frame_returns.tsv lists
+    {
+        // ADD LR, PC, #0; BX R0 (the ARMv4T call idiom: the call returns to the word after the BX); BX LR
+        Synthetic s({0xE28FE000, 0xE12FFF10, 0xE12FFF1E});
+        Program program = build_program(s.set, s.x);
+        emit::Stats stats;
+        const std::string plain = emit::emit_function(program, program.functions[0], stats).text;
+        check("an indirect call that is not listed stops on a wrong return (stop_return_mismatch) and cannot unwind", plain.find("stop_return_mismatch") != std::string::npos && plain.find("unwind_return") == std::string::npos);
+        program.outer_returns[{9, 0x02000004}] = 0x02000000;
+        const std::string listed = emit::emit_function(program, program.functions[0], stats).text;
+        check("the same call listed for its CPU and address returns through unwind_return with the listed callee, and stops nowhere else", listed.find("unwind_return(c, t, 0x2000008u, 0x2000004u, tg, 0x2000000u)") != std::string::npos && listed.find("stop_return_mismatch") == std::string::npos);
+        Program other = build_program(s.set, s.x);
+        other.outer_returns[{7, 0x02000004}] = 0x02000000;   // another CPU's row does not apply
+        const std::string wrong_cpu = emit::emit_function(other, other.functions[0], stats).text;
+        check("a row for the other CPU, or another address, does not make the call unwind", wrong_cpu.find("unwind_return") == std::string::npos);
+    }
     // ---- polling loops
     {
         // MOV R1, #0x04000000; ADD R1, R1, #6; loop: LDRH R0, [R1]; CMP R0, #0xC0; BNE loop; BX LR
@@ -170,6 +186,7 @@ void recompiler_selftests(const CheckFn& check) {
     {
         const auto p = arm(0xE1A0E00F);  // mov lr, pc
         check("MOV LR, PC is the ARMv4T call idiom's first half", links_from_pc(p.first) && !links_from_pc(arm(0xE1A0E000).first) && p.second.kind == Kind::dp && agree(p));
+        check("ADD LR, PC, #0 is its second form; ADD LR, PC, #4 and ADD LR, R1, #0 are not", links_from_pc(arm(0xE28FE000).first) && !links_from_pc(arm(0xE28FE004).first) && !links_from_pc(arm(0xE281E000).first));
     }
     {
         const auto p = thumb({0x00D1});  // lsls r1, r2, #3

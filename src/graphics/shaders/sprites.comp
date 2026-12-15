@@ -1,0 +1,139 @@
+#version 450
+// The sprite pre-pass: one invocation per engine and scanline walks the 128 OAM entries in order exactly as the CPU reference does (video/ppu_reference.cpp render_obj) and
+// leaves that line's topmost sprite pixel in each column, with the OBJ window mask. The sequential walk is what the per-line time limit needs (each sprite's cost depends on the ones
+// before it); 384 invocations are plenty of parallelism for it.
+
+layout(local_size_x = 64) in;
+
+#include "ppu_common.glsl"
+
+const uint kWidths[12] = uint[12](8u, 16u, 32u, 64u, 16u, 32u, 32u, 64u, 8u, 8u, 16u, 32u);
+const uint kHeights[12] = uint[12](8u, 16u, 32u, 64u, 8u, 8u, 16u, 32u, 16u, 32u, 32u, 64u);
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= 384u) return;
+    gE = idx / 192u;
+    uint y = idx % 192u;
+    gPal = lineInfo[y].x;
+    gOam = lineInfo[y].y;
+    gMap = lineInfo[y].z;
+    uint base = (gE * 192u + y) * 256u;
+    for (uint x = 0u; x < 256u; ++x) objPixels[base + x] = 0u;
+    uint dispcnt = LR(gE, y, LW_DISPCNT);
+    if (!wantGraphics(gE, dispcnt) || (dispcnt & 0x1000u) == 0u) return;
+    uint mosaicWord = LR(gE, y, LW_MOSAIC);
+    uint budget = (dispcnt & 0x800000u) != 0u ? 954u : 1210u;
+    uint used = 0u;
+    bool limited = false;
+    uint mosaicV = ((mosaicWord >> 12) & 15u) + 1u, mosaicH = ((mosaicWord >> 8) & 15u) + 1u;
+    for (uint i = 0u; i < 128u; ++i) {
+        uint a0 = oamHalf(gE, i * 8u), a1 = oamHalf(gE, i * 8u + 2u), a2 = oamHalf(gE, i * 8u + 4u);
+        bool rot = (a0 & 0x100u) != 0u;
+        if (!rot && (a0 & 0x200u) != 0u) continue;
+        uint shape = a0 >> 14;
+        if (shape == 3u) continue;
+        uint size = a1 >> 14;
+        uint w = kWidths[shape * 4u + size], h = kHeights[shape * 4u + size];
+        bool dbl = rot && (a0 & 0x200u) != 0u;
+        uint bw = dbl ? 2u * w : w, bh = dbl ? 2u * h : h;
+        uint mode = (a0 >> 10) & 3u;
+        bool mosaic = (a0 & 0x1000u) != 0u;
+        if (((y - (a0 & 0xFFu)) & 0xFFu) >= bh) continue;
+        uint ly = mosaic ? y - y % mosaicV : y;
+        uint dyRaw = (ly - (a0 & 0xFFu)) & 0xFFu;
+        uint dy = dyRaw >= bh ? 0u : dyRaw;
+        uint cost = rot ? 10u + 2u * bw : bw;
+        uint avail = budget - used;
+        uint pixels = bw;
+        if (cost > avail) {
+            limited = true;
+            pixels = rot ? (avail > 10u ? (avail - 10u) / 2u : 0u) : avail;
+        }
+        used = min(budget, used + cost);
+        int x0 = int(a1 & 0x1FFu);
+        if (x0 >= 256) x0 -= 512;
+        for (uint k = 0u; k < pixels; ++k) {
+            int sx = x0 + int(k);
+            if (sx < 0 || sx >= 256) continue;
+            uint colX = k;
+            if (mosaic) {
+                int qx = sx - sx % int(mosaicH);
+                colX = uint(max(0, qx - x0));
+            }
+            int u, v;
+            if (rot) {
+                uint group = (a1 >> 9) & 31u;
+                int pa = s16(oamHalf(gE, (group * 4u + 0u) * 8u + 6u)), pb = s16(oamHalf(gE, (group * 4u + 1u) * 8u + 6u));
+                int pcc = s16(oamHalf(gE, (group * 4u + 2u) * 8u + 6u)), pd = s16(oamHalf(gE, (group * 4u + 3u) * 8u + 6u));
+                int ix = int(colX) - int(bw / 2u), iy = int(dy) - int(bh / 2u);
+                u = ((pa * ix + pb * iy) >> 8) + int(w / 2u);
+                v = ((pcc * ix + pd * iy) >> 8) + int(h / 2u);
+                if (u < 0 || v < 0 || u >= int(w) || v >= int(h)) continue;
+            } else {
+                u = (a1 & 0x1000u) != 0u ? int(w - 1u - colX) : int(colX);
+                v = (a1 & 0x2000u) != 0u ? int(h - 1u - dy) : int(dy);
+            }
+            uint color = 0u;
+            bool opaque = false;
+            uint tile = a2 & 0x3FFu;
+            if (mode == 3u) {
+                if ((a2 >> 12) == 0u) continue;   // alpha 0 hides a bitmap sprite (video/ppu_reference.cpp, the rule's evidence)
+                uint address;
+                if ((dispcnt & 0x40u) != 0u) address = tile * ((gE == 0u && (dispcnt & 0x400000u) != 0u) ? 256u : 128u) + (uint(v) * w + uint(u)) * 2u;
+                else {
+                    uint srcWidth = (dispcnt & 0x20u) != 0u ? 256u : 128u, mask = (dispcnt & 0x20u) != 0u ? 0x1Fu : 0x0Fu;
+                    address = (tile & mask) * 0x10u + (tile & ~mask) * 0x80u + (uint(v) * srcWidth + uint(u)) * 2u;
+                }
+                uint c = rhalf(objRegion(), address);
+                opaque = (c & 0x8000u) != 0u;
+                color = from555(c);
+            } else {
+                bool colour256 = (a0 & 0x2000u) != 0u;
+                uint tileBytes = colour256 ? 64u : 32u, tx = uint(u) >> 3, ty = uint(v) >> 3, px = uint(u) & 7u, py = uint(v) & 7u;
+                uint address;
+                if ((dispcnt & 0x10u) == 0u) address = tile * 32u + ty * 0x400u + tx * tileBytes;
+                else address = tile * (32u << ((dispcnt >> 20) & 3u)) + (ty * (w >> 3) + tx) * tileBytes;
+                uint index;
+                if (colour256) {
+                    index = rbyte(objRegion(), address + py * 8u + px);
+                    if (index != 0u) {
+                        opaque = true;
+                        if ((dispcnt & 0x80000000u) != 0u) {
+                            uint er = gE == 0u ? 5u : 7u;
+                            if (!rmapped(er, 0u)) raiseFlag(gE == 0u ? FLAG_EXT_OBJ_A : FLAG_EXT_OBJ_B);
+                            color = from555(rhalf(er, ((a2 >> 12) * 256u + index) * 2u));
+                        } else {
+                            color = from555(palHalf(0x200u + index * 2u));
+                        }
+                    }
+                } else {
+                    uint b = rbyte(objRegion(), address + py * 4u + (px >> 1));
+                    index = (px & 1u) != 0u ? b >> 4 : b & 15u;
+                    if (index != 0u) {
+                        opaque = true;
+                        color = from555(palHalf(0x200u + ((a2 >> 12) * 16u + index) * 2u));
+                    }
+                }
+            }
+            if (!opaque) continue;
+            uint cur = objPixels[base + uint(sx)];
+            if (mode == 2u) {
+                objPixels[base + uint(sx)] = cur | (1u << 28);
+                continue;
+            }
+            uint prio = (a2 >> 10) & 3u;
+            bool valid = (cur & (1u << 24)) != 0u;
+            if (!valid || prio < ((cur >> 26) & 3u)) {
+                // The colour is 6 bits in each byte; a bitmap sprite's alpha (1-15) rides in the spare bits 6-7 and 14-15 (low two bits first), and it counts as semi-transparent.
+                uint alphaBits = 0u;
+                if (mode == 3u) {
+                    uint a = a2 >> 12;
+                    alphaBits = ((a & 3u) << 6) | (((a >> 2) & 3u) << 14);
+                }
+                objPixels[base + uint(sx)] = (cur & (1u << 28)) | (color & 0x3F3F3Fu) | alphaBits | (1u << 24) | ((mode == 1u || mode == 3u) ? (1u << 25) : 0u) | (prio << 26);
+            }
+        }
+    }
+    if (limited) atomicAdd(flagWords[1u + gE], 1u);
+}

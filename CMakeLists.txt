@@ -17,9 +17,11 @@ if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     add_compile_options(/utf-8 /clang:-march=x86-64-v3)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
     set(NDOGS_WARNINGS /W4)
+    set(NDOGS_THIRD_PARTY_WARNINGS /w)
 else()
     add_compile_options(-march=x86-64-v3)
     set(NDOGS_WARNINGS -Wall -Wextra)
+    set(NDOGS_THIRD_PARTY_WARNINGS -w)
 endif()
 
 # Shared core: everything both executables use. (The game executable, nintendogs,
@@ -30,6 +32,7 @@ add_library(ndogs_core STATIC
     src/common/crc.cpp
     src/common/file.cpp
     src/common/json.cpp
+    src/common/json_read.cpp
     src/common/sha256.cpp
     src/cpu/arena.cpp
     src/cpu/cpu_cases.cpp
@@ -65,6 +68,19 @@ add_library(ndogs_core STATIC
     src/recompiler/program.cpp
     src/recompiler/recompile.cpp
     src/system/arm7.cpp
+    src/graphics/png.cpp
+    src/graphics/ppu_gpu.cpp
+    src/graphics/vk_device.cpp
+    src/graphics/vk_vma.cpp
+    src/video/compare.cpp
+    src/video/frontend.cpp
+    src/video/geometry.cpp
+    src/video/rasterizer_reference.cpp
+    src/video/snapshot.cpp
+    src/video/ppu_reference.cpp
+    src/video/problems.cpp
+    src/video/raster_tests.cpp
+    src/video/video_tests.cpp
     src/system/bios.cpp
     src/system/boot.cpp
     src/system/boot_plan.cpp
@@ -78,6 +94,9 @@ add_library(ndogs_core STATIC
     src/system/hints.cpp
     src/system/host.cpp
     src/system/hostmem.cpp
+    src/system/compare_command.cpp
+    src/system/frame_command.cpp
+    src/system/input_script.cpp
     src/system/io.cpp
     src/system/ipc.cpp
     src/system/observe.cpp
@@ -88,12 +107,53 @@ add_library(ndogs_core STATIC
     src/system/sound.cpp
     src/system/system_selftest.cpp
     src/system/threads.cpp
+    src/system/video_commands.cpp
+    src/system/video_system.cpp
     src/system/wifi.cpp
     src/system/timers.cpp
     src/system/video.cpp
 )
 target_include_directories(ndogs_core PUBLIC src)
+# Vulkan (DESIGN.txt section 4). volk loads the Vulkan loader at run time (VK_NO_PROTOTYPES everywhere, so nothing links vulkan-1); VMA is header only (its implementation is
+# src/graphics/vk_vma.cpp); stb_image and stb_image_write (src/graphics/png.cpp) write and read the screenshots. The runtime's compute shaders (src/graphics/shaders/*.comp) are
+# GLSL compiled to SPIR-V at build time by the Vulkan SDK's glslc and embedded as C arrays.
+add_library(volk STATIC third_party/volk/volk.c)
+target_include_directories(volk SYSTEM PUBLIC third_party/volk third_party/vulkan/include)
+target_compile_definitions(volk PUBLIC VK_NO_PROTOTYPES)
+if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    target_compile_options(volk PRIVATE /W0)
+endif()
+if(DEFINED ENV{VULKAN_SDK})
+    find_program(NDOGS_GLSLC glslc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" NO_DEFAULT_PATH)
+endif()
+if(NOT NDOGS_GLSLC)
+    message(FATAL_ERROR "glslc was not found. Install the Vulkan SDK (1.4 or newer) and set VULKAN_SDK (its Bin folder holds glslc): the 2D composer's shaders are compiled with it at build time.")
+endif()
+set(NDOGS_SHADER_DIR "${CMAKE_BINARY_DIR}/generated/shaders")
+file(GLOB NDOGS_COMPUTE_SHADERS CONFIGURE_DEPENDS src/graphics/shaders/*.comp)
+file(GLOB NDOGS_SHADER_INCLUDES CONFIGURE_DEPENDS src/graphics/shaders/*.glsl)
+set(NDOGS_SHADER_HEADERS "")
+foreach(shader ${NDOGS_COMPUTE_SHADERS})
+    get_filename_component(shader_name "${shader}" NAME)
+    set(shader_out "${NDOGS_SHADER_DIR}/${shader_name}.spv.inc")
+    add_custom_command(OUTPUT "${shader_out}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${NDOGS_SHADER_DIR}"
+        COMMAND "${NDOGS_GLSLC}" --target-env=vulkan1.3 -O -I "${CMAKE_SOURCE_DIR}/src/graphics/shaders" -mfmt=c -o "${shader_out}" "${shader}"
+        DEPENDS "${shader}" ${NDOGS_SHADER_INCLUDES}
+        COMMENT "glslc ${shader_name}"
+        VERBATIM)
+    list(APPEND NDOGS_SHADER_HEADERS "${shader_out}")
+endforeach()
+add_custom_target(ndogs_shaders DEPENDS ${NDOGS_SHADER_HEADERS})
+add_dependencies(ndogs_core ndogs_shaders)
+target_include_directories(ndogs_core PRIVATE "${NDOGS_SHADER_DIR}")
+target_include_directories(ndogs_core SYSTEM PRIVATE third_party/stb third_party/vma)
+target_link_libraries(ndogs_core PUBLIC volk)
 target_compile_options(ndogs_core PRIVATE ${NDOGS_WARNINGS})
+# The library code of other people's headers (VMA's implementation, stb) is built without the project's warnings.
+set_source_files_properties(src/graphics/vk_vma.cpp src/graphics/png.cpp PROPERTIES COMPILE_OPTIONS "${NDOGS_THIRD_PARTY_WARNINGS}")
+# Vulkan structures are written `VkXxx x{VK_STRUCTURE_TYPE_XXX};`: the rest is zero on purpose.
+set_source_files_properties(src/graphics/ppu_gpu.cpp src/graphics/vk_device.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
 if(NOT WIN32)
     target_link_libraries(ndogs_core PUBLIC ${CMAKE_DL_LIBS})
 endif()

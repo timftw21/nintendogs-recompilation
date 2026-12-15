@@ -105,6 +105,49 @@ std::vector<View> HostMemory::zone(Cpu cpu, u32 begin, u32 end) const {
     return out;
 }
 
+bool HostMemory::physical_protected_supported() const {
+#ifdef _WIN32
+    return true;
+#else
+    return false;
+#endif
+}
+
+// Protects the pages of the section in [offset, offset + size) in each view that shows them and in the host's own mapping.
+void HostMemory::apply_protection(u32 offset, u32 size, bool no_access) {
+#ifdef _WIN32
+    DWORD old = 0;
+    for (int c = 0; c < 2; ++c)
+        for (const View& v : views_[c]) {
+            const u32 lo = std::max(offset, v.offset), hi = std::min<u64>(static_cast<u64>(offset) + size, static_cast<u64>(v.offset) + v.size);
+            if (lo >= hi) continue;
+            if (!VirtualProtect(arena_ptr(c == 0 ? Cpu::arm9 : Cpu::arm7, v.guest + (lo - v.offset)), hi - lo, no_access ? PAGE_NOACCESS : (v.writable ? PAGE_READWRITE : PAGE_READONLY), &old))
+                fail("cannot change the protection of a view at 0x{:08x} (Windows error {})", v.guest + (lo - v.offset), GetLastError());
+        }
+    if (!VirtualProtect(base_ + offset, size, no_access ? PAGE_NOACCESS : PAGE_READWRITE, &old)) fail("cannot change the protection of the host's mapping at 0x{:x} (Windows error {})", offset, GetLastError());
+#else
+    (void)offset, (void)size, (void)no_access;
+#endif
+}
+
+bool HostMemory::protect_physical(u32 offset, u32 size, bool no_access) {
+    if (!physical_protected_supported()) return false;
+    if ((offset & 0xFFF) || (size & 0xFFF) || static_cast<u64>(offset) + size > phys::kTotal) fail("protect_physical: 0x{:x}+0x{:x} is not page aligned or reaches past the DS memory", offset, size);
+    // Only the pages whose state changes are touched, in runs.
+    u32 first = offset / 4096;
+    const u32 last = (offset + size) / 4096;
+    while (first < last) {
+        if (protected_[first] == no_access) { ++first; continue; }
+        u32 end = first;
+        while (end < last && protected_[end] != no_access) ++end;
+        apply_protection(first * 4096, (end - first) * 4096, no_access);
+        for (u32 p = first; p < end; ++p) protected_[p] = no_access;
+        protected_count_ = static_cast<u32>(protected_count_ + (no_access ? 1 : -1) * static_cast<s32>(end - first));
+        first = end;
+    }
+    return true;
+}
+
 void HostMemory::set_zone(Cpu cpu, u32 begin, u32 end, const std::vector<View>& views) {
     if (!arena_reserved(cpu)) fail("set_zone: the {} address space is not reserved", cpu_name(cpu));
     if (begin & 0xFFF || end & 0xFFF || end <= begin) fail("set_zone: the range 0x{:08x}-0x{:08x} is not page aligned", begin, end);
@@ -160,6 +203,22 @@ void HostMemory::set_zone(Cpu cpu, u32 begin, u32 end, const std::vector<View>& 
     current.erase(std::remove_if(current.begin(), current.end(), [&](const View& v) { return v.guest >= begin && v.guest < end; }), current.end());
     current.insert(current.end(), views.begin(), views.end());
     std::sort(current.begin(), current.end(), [](const View& a, const View& b) { return a.guest < b.guest; });
+    // New views show protected pages as inaccessible too.
+    if (protected_count_)
+        for (const View& v : views) {
+            u32 p = v.offset / 4096;
+            const u32 last = (v.offset + v.size) / 4096;
+            while (p < last) {
+                if (!protected_[p]) { ++p; continue; }
+                u32 q = p;
+                while (q < last && protected_[q]) ++q;
+#ifdef _WIN32
+                DWORD old = 0;
+                if (!VirtualProtect(arena_ptr(cpu, v.guest + (p * 4096 - v.offset)), (q - p) * 4096, PAGE_NOACCESS, &old)) fail("cannot protect a new view at 0x{:08x} (Windows error {})", v.guest, GetLastError());
+#endif
+                p = q;
+            }
+        }
 }
 
 }  // namespace ndogs

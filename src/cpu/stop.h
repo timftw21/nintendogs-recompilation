@@ -38,6 +38,9 @@ enum class StopReason : u32 {
     OverlayMismatch,        // the bytes of a loaded overlay differ from the extracted image
     ImageMismatch,          // RAM after the start-up code differs from the extracted images
     MemoryLimit,            // the run passed the host memory limit (1 GiB private bytes)
+    UnsupportedVideo,       // a frame uses a video feature the pipeline does not implement (the report names it)
+    VideoMismatch,          // the GPU composer and the CPU reference disagree on a frame
+    GpuFault,               // a Vulkan call failed or a GPU wait timed out (the report names the last dispatches)
 };
 
 const char* stop_reason_name(StopReason reason);

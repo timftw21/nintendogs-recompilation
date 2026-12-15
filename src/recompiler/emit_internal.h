@@ -58,6 +58,8 @@ private:
     // A direct call to a function that only reads memory (loads, arithmetic and branches: no store, call, SWI or coprocessor access) and whose
     // result a loop tests: the loop waits for memory the other CPU writes, as a loop that loads the word itself does.
     bool is_reading_call(const Inst& call) const;
+    std::string return_check(u32 ret) const;
+    std::optional<u32> polling_call_register(const Inst& call) const;
     void note_dynamic_transfer(const std::string& kind, bool constant_target);
     std::pair<std::string, std::string> origin_of(u32 reg, size_t index, int depth);
     void harvest();

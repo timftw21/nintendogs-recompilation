@@ -273,6 +273,45 @@ void load_bindings(const fs::path& file, Program& program) {
     }
 }
 
+// knowledge/hints/outer_frame_returns.tsv (hand-written, each row with its disassembly evidence): the indirect calls whose callee is known to leave through an outer frame instead of
+// coming back to the call's return address. A row names the CPU, the address of the call instruction and the address the call goes to; both must be code the exploration reached
+// (a stale row is an error), and the call must be an indirect call there. Only these sites emit unwind_return (cpu/runtime.h).
+void load_outer_returns(const fs::path& file, Program& program, const Explored& x) {
+    if (!fs::exists(file)) return;
+    const std::vector<u8> bytes = read_file(file);
+    const std::string text(bytes.begin(), bytes.end());
+    size_t at = text.find('\n');
+    if (at == std::string::npos) return;
+    ++at;
+    while (at < text.size()) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::vector<std::string> cells;
+        for (size_t cell = at; cell <= end;) {
+            const size_t tab = text.find('\t', cell);
+            const size_t stop = std::min(tab == std::string::npos ? end : tab, end);
+            cells.push_back(text.substr(cell, stop - cell));
+            if (stop >= end) break;
+            cell = stop + 1;
+        }
+        at = end + 1;
+        if (cells.size() < 5 || cells[0].empty()) continue;
+        const int cpu = cells[0] == "arm7" ? 7 : cells[0] == "arm9" ? 9 : 0;
+        const u32 site = static_cast<u32>(std::strtoul(cells[1].c_str(), nullptr, 0)), callee = static_cast<u32>(std::strtoul(cells[2].c_str(), nullptr, 0));
+        if (cpu == 0) fail("{}: a row names the CPU '{}' (arm9 or arm7)", display(file), cells[0]);
+        if (cells[3] != "irq_entry") fail("{}: row 0x{:08x}: unwinds_to '{}' is not one the runtime has a frame for (irq_entry)", display(file), site, cells[3]);
+        bool call_found = false, callee_found = false;
+        for (size_t i = 0; i < program.set->images.size(); ++i) {
+            if ((program.set->images[i].cpu == Cpu::arm7 ? 7 : 9) != cpu) continue;
+            if (const auto it = x.code[i].find(site); it != x.code[i].end() && it->second.flow == Flow::indirect_call) call_found = true;
+            if (x.code[i].contains(callee & ~1u)) callee_found = true;
+        }
+        if (!call_found) fail("{}: no indirect call of the {} program at 0x{:08x}: the evidence went stale", display(file), cells[0], site);
+        if (!callee_found) fail("{}: 0x{:08x} is not code the {} exploration reached (the callee of the call at 0x{:08x})", display(file), callee, cells[0], site);
+        program.outer_returns[{cpu, site}] = callee;
+    }
+}
+
 }  // namespace
 
 int command_recompile(const InstallPaths& paths, const RecompileOptions& options, JsonWriter& result) {
@@ -284,6 +323,7 @@ int command_recompile(const InstallPaths& paths, const RecompileOptions& options
     std::println(stderr, "recompile: explored in {:.1f} s; building the function bodies", seconds_since(start));
     Program program = build_program(analysis.set, analysis.x);
     load_bindings(paths.knowledge / "hints" / "bindings.tsv", program);
+    load_outer_returns(paths.knowledge / "hints" / "outer_frame_returns.tsv", program, analysis.x);
     if (options.stage == "tests") {
         // The CPU tests against Unicorn (emit_tests.cpp): they come from the same program map and emitter as the game code.
         TestsOptions to;

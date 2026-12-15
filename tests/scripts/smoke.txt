@@ -1,0 +1,8 @@
+ndogs-input-script 1
+# The smallest script that does something visible: A on "Please knock!" opens the door (checked by hand in the first reference set), then the stylus taps the middle of the bottom screen.
+at 900
+mark knock
+press a 4
+at 1700
+mark kennel
+tap 128 96 4

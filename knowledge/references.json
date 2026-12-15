@@ -1,0 +1,1597 @@
+{
+  "version": 1,
+  "note": "Reference frames of the first set (DESIGN.txt section 6). Source: melonDS 1.1 run headless by tools/melonds-frames with the script in inputs.script; hardware footage is not yet catalogued. Frame numbers count VBlanks from power on; ours.search is the window of our frames the scene may sit in (the timelines differ in load phases because translated code counts no cycles). expected_difference marks a scene known to differ, with the reason.",
+  "references": [
+    {
+      "id": "boot-blank",
+      "scene": "Power-on: both screens forced white before the first logo",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 20,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 20,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          1,
+          100
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "logo-fade-in-1",
+      "scene": "Nintendo logo (top) and copyright notice (bottom) fading in from white, first visible step",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 60,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 60,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          1,
+          150
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "logo-fade-in-2",
+      "scene": "The same, a few steps on",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 70,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 70,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          1,
+          150
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "logo-fade-in-3",
+      "scene": "The same, a few steps on",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 80,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 80,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          1,
+          150
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "logo-steady",
+      "scene": "Nintendo logo and copyright notice at full strength (the hold)",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 150,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 150,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          1,
+          300
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "logo-fade-out",
+      "scene": "Logo screens fading out to white",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 300,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 300,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          1,
+          330
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "fade-to-house-1",
+      "scene": "The fade from the logo screens to the house intro: the bottom screen alternates a bitmap sprite (alpha 15) and a background each frame while BLDALPHA steps 14/2 .. 8/8; a bitmap sprite blends with its own alpha, not BLDALPHA (frame 360: ours was darker with the other rule)",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 360,
+        "note": "no input yet: the boot sequence"
+      },
+      "reference": {
+        "frame": 360,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          165,
+          185
+        ],
+        "offset": -188,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "fade-to-house-2",
+      "scene": "The same, two frames on",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 362,
+        "note": "no input yet: the boot sequence"
+      },
+      "reference": {
+        "frame": 362,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          165,
+          185
+        ],
+        "offset": -188,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "fade-to-house-3",
+      "scene": "The same, two frames on",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 364,
+        "note": "no input yet: the boot sequence"
+      },
+      "reference": {
+        "frame": 364,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          165,
+          185
+        ],
+        "offset": -188,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "house-walk-1",
+      "scene": "The house intro: the camera walks up the path to the kennel door in 3D (top screen); the bottom screen is the same view",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 380,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 380,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          120,
+          390
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "house-walk-2",
+      "scene": "The house intro: the camera walks up the path to the kennel door in 3D (top screen); the bottom screen is the same view",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 420,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 420,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          160,
+          430
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "house-walk-3",
+      "scene": "The house intro: the camera walks up the path to the kennel door in 3D (top screen); the bottom screen is the same view",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 460,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 460,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          200,
+          470
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "house-walk-4",
+      "scene": "The house intro: the camera walks up the path to the kennel door in 3D (top screen); the bottom screen is the same view",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 500,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 500,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          240,
+          510
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "house-walk-5",
+      "scene": "The house intro: the camera walks up the path to the kennel door in 3D (top screen); the bottom screen is the same view",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 540,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 540,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          280,
+          550
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "house-walk-6",
+      "scene": "The house intro: the camera walks up the path to the kennel door in 3D (top screen); the bottom screen is the same view",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 580,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 580,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          320,
+          590
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "please-knock-1",
+      "scene": "The door close up with the \"Please knock!\" bubble bobbing (the bubble's phase repeats every 128 frames, so several frames match; the one nearest the same timeline position is compared)",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 640,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 640,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          140,
+          650
+        ],
+        "offset": -188,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "please-knock-2",
+      "scene": "The door close up with the \"Please knock!\" bubble bobbing (the bubble's phase repeats every 128 frames, so several frames match; the one nearest the same timeline position is compared)",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 700,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 700,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          200,
+          710
+        ],
+        "offset": -188,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "please-knock-3",
+      "scene": "The door close up with the \"Please knock!\" bubble bobbing (the bubble's phase repeats every 128 frames, so several frames match; the one nearest the same timeline position is compared)",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 760,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 760,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          260,
+          770
+        ],
+        "offset": -188,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "please-knock-4",
+      "scene": "The door close up with the \"Please knock!\" bubble bobbing (the bubble's phase repeats every 128 frames, so several frames match; the one nearest the same timeline position is compared)",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 820,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 820,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          320,
+          830
+        ],
+        "offset": -188,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "knock-door-1",
+      "scene": "After A on \"Please knock!\" (script frame 900): the door opens and the camera enters the hall in 3D",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 980,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 980,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          974,
+          986
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "knock-door-2",
+      "scene": "After A on \"Please knock!\" (script frame 900): the door opens and the camera enters the hall in 3D",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 1000,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 1000,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          994,
+          1006
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "knock-door-3",
+      "scene": "After A on \"Please knock!\" (script frame 900): the door opens and the camera enters the hall in 3D",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 1040,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 1040,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          1034,
+          1046
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "knock-door-4",
+      "scene": "After A on \"Please knock!\" (script frame 900): the door opens and the camera enters the hall in 3D",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 1080,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 1080,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          1074,
+          1086
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "knock-door-5",
+      "scene": "After A on \"Please knock!\" (script frame 900): the door opens and the camera enters the hall in 3D",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 1100,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 1100,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          1094,
+          1106
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "kennel-welcome-1",
+      "scene": "Kennel: \"Welcome to the Nintendogs kennel!\" dialog",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 1400,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 1400,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          1380,
+          1420
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "kennel-welcome-2",
+      "scene": "Kennel: the same dialog later",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 1600,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 1600,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          1580,
+          1620
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "kennel-dialog-2",
+      "scene": "Kennel: \"There are always plenty of puppies packed with personality waiting here for you.\"",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 1800,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 1800,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          1780,
+          1820
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "kennel-dialog-3",
+      "scene": "Kennel: \"Go on in and try to find the puppy that's right for you! Good luck!\"",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 2000,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 2000,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          1980,
+          2020
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "kennel-buy-look-1",
+      "scene": "Kennel: \"Would you like to buy a puppy?\" with the Buy and Look buttons",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 2200,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 2200,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          2180,
+          2220
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "kennel-buy-look-2",
+      "scene": "The same, later",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 2400,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 2400,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          2380,
+          2420
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "kennel-breed-list",
+      "scene": "Kennel: \"Choose a breed.\" with the breed list (Miniature Dachshund, Labrador Retriever, Yorkshire Terrier)",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 2600,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 2600,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          2580,
+          2620
+        ],
+        "offset": 0,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": true
+    },
+    {
+      "id": "which-dog",
+      "scene": "Kennel: \"Which dog would you like?\" the three puppies of the chosen breed",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 2800,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 2800,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          2760,
+          2840
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "3D view of random puppies"
+        },
+        {
+          "screen": "bottom",
+          "x": 20,
+          "y": 57,
+          "w": 219,
+          "h": 47,
+          "why": "the three puppies' faces: coats drawn by the game's random number generator"
+        }
+      ],
+      "notes": "Random content: the game draws the puppies' coats, personalities and movements from its random number generator; the seed is the wireless MAC address, the RTC and a time-dependent byte (found by diffing main RAM of both emulators at frame 2700: 0x021A28D8 holds 37 00 00 01 in melonDS and 1B 00 00 01 here), which differs because translated code counts no cycles (DESIGN.txt section 3). The scene is not reproducible between the two emulators; the 3D view is masked, the rest is compared"
+    },
+    {
+      "id": "dog-details",
+      "scene": "Kennel: the chosen puppy's details, price, Confirm and Quit",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 3200,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 3200,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          3160,
+          3240
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "3D view of random puppies"
+        }
+      ],
+      "notes": "Random content: the game draws the puppies' coats, personalities and movements from its random number generator; the seed is the wireless MAC address, the RTC and a time-dependent byte (found by diffing main RAM of both emulators at frame 2700: 0x021A28D8 holds 37 00 00 01 in melonDS and 1B 00 00 01 here), which differs because translated code counts no cycles (DESIGN.txt section 3). The scene is not reproducible between the two emulators; the 3D view is masked, the rest is compared"
+    },
+    {
+      "id": "dog-confirm",
+      "scene": "Kennel: \"Is this the dog you'd like?\" Yes / No",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 3600,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 3600,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          3560,
+          3640
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "3D view of random puppies"
+        }
+      ],
+      "notes": "Random content: the game draws the puppies' coats, personalities and movements from its random number generator; the seed is the wireless MAC address, the RTC and a time-dependent byte (found by diffing main RAM of both emulators at frame 2700: 0x021A28D8 holds 37 00 00 01 in melonDS and 1B 00 00 01 here), which differs because translated code counts no cycles (DESIGN.txt section 3). The scene is not reproducible between the two emulators; the 3D view is masked, the rest is compared"
+    },
+    {
+      "id": "dog-chosen",
+      "scene": "Kennel: \"You've chosen your puppy!\"",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 4100,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 4100,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          4060,
+          4140
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "3D view of random puppies"
+        }
+      ],
+      "notes": "Random content: the game draws the puppies' coats, personalities and movements from its random number generator; the seed is the wireless MAC address, the RTC and a time-dependent byte (found by diffing main RAM of both emulators at frame 2700: 0x021A28D8 holds 37 00 00 01 in melonDS and 1B 00 00 01 here), which differs because translated code counts no cycles (DESIGN.txt section 3). The scene is not reproducible between the two emulators; the 3D view is masked, the rest is compared"
+    },
+    {
+      "id": "new-life",
+      "scene": "Kennel: \"Your new life with your new puppy is about to begin.\"",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 4500,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 4500,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          4460,
+          4540
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "3D view of random puppies"
+        }
+      ],
+      "notes": "Random content: the game draws the puppies' coats, personalities and movements from its random number generator; the seed is the wireless MAC address, the RTC and a time-dependent byte (found by diffing main RAM of both emulators at frame 2700: 0x021A28D8 holds 37 00 00 01 in melonDS and 1B 00 00 01 here), which differs because translated code counts no cycles (DESIGN.txt section 3). The scene is not reproducible between the two emulators; the 3D view is masked, the rest is compared"
+    },
+    {
+      "id": "saving",
+      "scene": "\"Saving... Do not turn the power off.\"",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 4800,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 4800,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          4760,
+          4840
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "3D view of random puppies"
+        }
+      ],
+      "notes": "Random content: the game draws the puppies' coats, personalities and movements from its random number generator; the seed is the wireless MAC address, the RTC and a time-dependent byte (found by diffing main RAM of both emulators at frame 2700: 0x021A28D8 holds 37 00 00 01 in melonDS and 1B 00 00 01 here), which differs because translated code counts no cycles (DESIGN.txt section 3). The scene is not reproducible between the two emulators; the 3D view is masked, the rest is compared"
+    },
+    {
+      "id": "saving-bank-h-write",
+      "scene": "\"Saving...\" at the moment the game loads the next screen's palette into VRAM bank H during the visible lines (ours: frame 4896, a write the reference proves harmless by rendering the frame with the VRAM before and after it)",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 4899,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 4899,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          4896,
+          4896
+        ],
+        "offset": -3,
+        "sequence": 4
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "3D view of the random puppies"
+        }
+      ],
+      "notes": "The top screen's 3D view shows the random puppies (masked); the bottom screen, the dialog, is compared. Frame 4896 of our run writes bank H (engine B's extended palette) during its visible lines: `run --check-video` renders the frame with the VRAM before and after the write, finds them identical, and so knows the frame is exact whenever the write came (video.mid_frame_vram_writes_proved_harmless)."
+    },
+    {
+      "id": "home-intro",
+      "scene": "The walk-in to the home: the room in 3D on the top screen, the nintendogs title art on the bottom",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 5300,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 5300,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          5200,
+          5400
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "3D room with the puppy"
+        }
+      ],
+      "notes": "Random content: the game draws the puppies' coats, personalities and movements from its random number generator; the seed is the wireless MAC address, the RTC and a time-dependent byte (found by diffing main RAM of both emulators at frame 2700: 0x021A28D8 holds 37 00 00 01 in melonDS and 1B 00 00 01 here), which differs because translated code counts no cycles (DESIGN.txt section 3). The scene is not reproducible between the two emulators; the 3D view is masked, the rest is compared"
+    },
+    {
+      "id": "home-came-home",
+      "scene": "Home: \"Your puppy has come home with you!\"",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 8000,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 8000,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          7960,
+          8040
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "3D room with the puppy"
+        },
+        {
+          "screen": "bottom",
+          "x": 188,
+          "y": 124,
+          "w": 39,
+          "h": 43,
+          "why": "the puppy's face icon: its coat is drawn by the game's random number generator"
+        }
+      ],
+      "notes": "Random content: the game draws the puppies' coats, personalities and movements from its random number generator; the seed is the wireless MAC address, the RTC and a time-dependent byte (found by diffing main RAM of both emulators at frame 2700: 0x021A28D8 holds 37 00 00 01 in melonDS and 1B 00 00 01 here), which differs because translated code counts no cycles (DESIGN.txt section 3). The scene is not reproducible between the two emulators; the 3D view is masked, the rest is compared"
+    },
+    {
+      "id": "home-nervous",
+      "scene": "Home: \"She appears a little nervous, being in such an unfamiliar place...\"",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 8200,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 8200,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          8160,
+          8240
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "3D room with the puppy"
+        },
+        {
+          "screen": "bottom",
+          "x": 188,
+          "y": 124,
+          "w": 39,
+          "h": 43,
+          "why": "the puppy's face icon: its coat is drawn by the game's random number generator"
+        }
+      ],
+      "notes": "Random content: the game draws the puppies' coats, personalities and movements from its random number generator; the seed is the wireless MAC address, the RTC and a time-dependent byte (found by diffing main RAM of both emulators at frame 2700: 0x021A28D8 holds 37 00 00 01 in melonDS and 1B 00 00 01 here), which differs because translated code counts no cycles (DESIGN.txt section 3). The scene is not reproducible between the two emulators; the 3D view is masked, the rest is compared"
+    },
+    {
+      "id": "home-whistle-tip",
+      "scene": "Home: \"Touch the Whistle icon in the middle of the screen to interact with her.\"",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 8600,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 8600,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          8560,
+          8640
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "3D room with the puppy"
+        },
+        {
+          "screen": "bottom",
+          "x": 188,
+          "y": 124,
+          "w": 39,
+          "h": 43,
+          "why": "the puppy's face icon: its coat is drawn by the game's random number generator"
+        }
+      ],
+      "notes": "Random content: the game draws the puppies' coats, personalities and movements from its random number generator; the seed is the wireless MAC address, the RTC and a time-dependent byte (found by diffing main RAM of both emulators at frame 2700: 0x021A28D8 holds 37 00 00 01 in melonDS and 1B 00 00 01 here), which differs because translated code counts no cycles (DESIGN.txt section 3). The scene is not reproducible between the two emulators; the 3D view is masked, the rest is compared"
+    },
+    {
+      "id": "home",
+      "scene": "Home: the first room scene: the puppy in the room, the Whistle icon and the dog tabs (before the microphone is needed)",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "top",
+        "bottom"
+      ],
+      "save": "blank 2 Mbit flash, no existing save",
+      "inputs": {
+        "script": "tests/scripts/first_set.txt",
+        "up_to_frame": 9100,
+        "note": "the script's inputs up to this frame; the same script drives nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 9100,
+        "directory": "screenshots/melonds/first_set"
+      },
+      "ours": {
+        "search": [
+          9060,
+          9140
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "3D room with the puppy"
+        },
+        {
+          "screen": "bottom",
+          "x": 188,
+          "y": 124,
+          "w": 39,
+          "h": 43,
+          "why": "the puppy's face icon: its coat is drawn by the game's random number generator"
+        }
+      ],
+      "notes": "Random content: the game draws the puppies' coats, personalities and movements from its random number generator; the seed is the wireless MAC address, the RTC and a time-dependent byte (found by diffing main RAM of both emulators at frame 2700: 0x021A28D8 holds 37 00 00 01 in melonDS and 1B 00 00 01 here), which differs because translated code counts no cycles (DESIGN.txt section 3). The scene is not reproducible between the two emulators; the 3D view is masked, the rest is compared"
+    }
+  ],
+  "hardware_confirmation": [
+    {
+      "what": "Bitmap OBJ alpha (OAM attribute 2 bits 12-15): alpha 0 hides the sprite, otherwise the sprite blends with a second-target layer below with EVA = alpha + 1 and EVB = 16 - EVA, BLDALPHA ignored. GBATEK says only that the bits are the Alpha-OAM value. Evidence for it: the game's own fade between two bitmap sprites is smooth with this rule and flickers (one frame in two) with BLDALPHA's.",
+      "scenes": [
+        "fade-to-house-1",
+        "fade-to-house-2",
+        "fade-to-house-3"
+      ],
+      "where": "src/video/ppu_reference.cpp, src/graphics/shaders/sprites.comp and compose.comp"
+    },
+    {
+      "what": "Rounding of the 2D colour effects (GBATEK gives none): alpha blend adds 8 before the shift (round to nearest), BLDY brightness up adds 8 and down 7, master brightness up truncates and down rounds the exact result down (bias 15). melonDS's biases, taken as the best evidence; the first set's fades use master brightness up, which truncates in every reading.",
+      "scenes": [],
+      "where": "Engine::blend and Engine::brightness"
+    },
+    {
+      "what": "A 3D pixel over a second-target layer always blends with its own alpha (ColorBlend5, 5-bit alpha + 1 of 32, rounding bias 0x10), whatever BLDCNT's effect says; and the 3D colour widening (c << 1) + 1. Both agree with melonDS on every 3D scene of the set.",
+      "scenes": [
+        "house-walk-1",
+        "house-walk-6",
+        "knock-door-2",
+        "knock-door-4"
+      ],
+      "where": "Engine::blend5, geometry.cpp"
+    },
+    {
+      "what": "Shadow stencil across scanlines: both composers clear the stencil row at the start of every scanline; melonDS carries it (and a 'last polygon was a mask' flag) from one scanline to the next. The game draws no shadow volumes up to the home scene (run reports frames_where_melonds_carried_stencil_could_differ: 0); when one does, run says so.",
+      "scenes": [],
+      "where": "rasterizer_reference.cpp, shadow_stencil_carry"
+    },
+    {
+      "what": "SWAP_BUFFERS bit 1 (depth buffering mode) applies to the list the swap hands over here (melonDS: the previous swap's). The game sets W-buffering on every swap (8,869 of 8,869 in the first set) and never changes it, so the question is not live.",
+      "scenes": [],
+      "where": "geometry.cpp do_swap"
+    },
+    {
+      "what": "When textures are read: here the VRAM as the visible lines of the displayed frame began; melonDS at line 215 of the frame that swapped; hardware renders from about line 215 on and reads live. The one frame of the first set that writes VRAM the frame reads during its visible lines (4896, bank H, engine B's extended palette) is proved unaffected by rendering it with the VRAM before and after the write (identical), so the first set does not tell the readings apart.",
+      "scenes": [
+        "saving-bank-h-write"
+      ],
+      "where": "video_system.cpp mid-frame VRAM writes"
+    }
+  ]
+}

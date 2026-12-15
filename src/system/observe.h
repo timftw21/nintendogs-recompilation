@@ -79,10 +79,9 @@ struct Observer {
     std::vector<HashRow> hashes;
 
     // The logs the snapshots carry, cleared at every VBlank.
-    std::vector<DisplayWrite> display_writes;
     std::vector<DmaRecord> dma_log;
     std::vector<GxRecord> gx_since_swap, gx_previous_frame;
-    bool display_overflow = false, gx_overflow = false, dma_overflow = false;
+    bool gx_overflow = false, dma_overflow = false;
 
     struct SnapshotWritten {
         u64 frame = 0;

@@ -8,6 +8,7 @@
 #include "common/selftest.h"
 #include "cpu/arena.h"
 #include "cpu/dispatch.h"
+#include "cpu/runtime.h"
 #include "cpu/stop.h"
 #include "common/sha256.h"
 #include "system/bios.h"
@@ -430,6 +431,34 @@ void system_selftests(const CheckFn& check) {
         check("an interrupt is pending when IME, IE and IF agree and the CPSR allows it", g_trace_n >= 1 && g_trace[0] == 20);
         check("the BIOS entry calls the stored handler in IRQ mode and the exit restores r0-r3, r12, lr, the flags and the mode", g_trace_n >= 4 && g_trace[1] == 10 && g_trace[2] == 22 && g_trace[3] == 23 && g_trace[4] == 24);
         check("one interrupt was taken and none is pending afterwards", t.m.cpu[0].irqs_taken == 1 && t.m.ctx[0]->pending == 0);
+    }
+    // ---- calls that unwind to an outer frame (cpu/runtime.h unwind_return, knowledge/hints/outer_frame_returns.tsv)
+    {
+        Machine m{MachineOptions{}};
+        Context& c = *m.ctx[1];   // the ARM7's
+        constexpr u32 kSite = 0x038065d0, kCallee = 0x037fb4ac, kExpected = 0x038065d4, kBios = 0xFFFF0050;
+        std::jmp_buf escape;
+        auto stops = [&](u32 got, u32 callee) {
+            stop_set_escape(&escape);
+            bool stopped = false;
+            if (setjmp(escape) == 0) unwind_return(c, got, kExpected, kSite, callee, kCallee);
+            else stopped = true;
+            stop_set_escape(nullptr);
+            return stopped && stop_info().reason == StopReason::ReturnMismatch;
+        };
+        ReturnFrame frame{nullptr, kBios};
+        c.frames = &frame;
+        check("a listed call that comes back to a native frame's expected address unwinds: the call returns that address and the unwind is counted for its site",
+              unwind_return(c, kBios, kExpected, kSite, kCallee, kCallee) == kBios && c.outer_return_sites == 1 && c.outer_returns[0].site == kSite && c.outer_returns[0].count == 1);
+        check("a listed call that comes back to an address no active frame expects stops with ReturnMismatch", stops(0x03801234, kCallee));
+        check("a listed call that comes back to a frame's address when the thread has no such frame (an empty chain) stops", (c.frames = nullptr, stops(kBios, kCallee)));
+        c.frames = &frame;
+        check("a call that went to another callee than the listed one stops even when a frame expects the address", stops(kBios, 0x037fb4b0));
+        ReturnFrame inner{&frame, 0x03807000};
+        c.frames = &inner;
+        check("the chain is searched outward: a frame behind another one is found, and counted again", unwind_return(c, kBios, kExpected, kSite, kCallee, kCallee) == kBios && c.outer_returns[0].count == 2);
+        c.frames = nullptr;
+        check("a thread's entry function may return only to its context's exit routine, and a thread with no exit address allows none", thread_return_is_exit(0x03800010, 0x03800010) && !thread_return_is_exit(0x03800012, 0x03800010) && !thread_return_is_exit(0, 0));
     }
 }
 
