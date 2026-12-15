@@ -1,0 +1,15 @@
+# Local agent instructions
+AGENTS.md
+
+# The player's game files
+/Nintendogs - Best Friends/
+*.nds
+*.sav
+
+# Extracted files, generated code, caches, settings, saves, microphone clips and reference screenshots
+/data/local/
+/data/user/
+/screenshots/
+
+# Build output
+/build/

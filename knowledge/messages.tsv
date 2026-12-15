@@ -1,0 +1,16 @@
+file	encoding	messages	entry_size	sections	size
+Message/agility.bmg	UTF-16LE	150	4	5	45904
+Message/default.bmg	UTF-16LE	78	4	5	9600
+Message/dogshow.bmg	UTF-16LE	235	4	5	63328
+Message/etc.bmg	UTF-16LE	21	4	4	2400
+Message/event.bmg	UTF-16LE	230	4	5	58608
+Message/item.bmg	UTF-16LE	572	4	4	58880
+Message/main.bmg	UTF-16LE	135	4	4	19584
+Message/net.bmg	UTF-16LE	22	4	4	1600
+Message/npcdog.bmg	UTF-16LE	68	4	4	1472
+Message/option.bmg	UTF-16LE	39	4	4	1632
+Message/shop.bmg	UTF-16LE	155	4	4	19904
+Message/stat.bmg	UTF-16LE	129	4	4	6336
+Message/test.bmg	UTF-16LE	97	4	5	5160
+Message/video.bmg	UTF-16LE	123	4	4	22304
+Message/walking.bmg	UTF-16LE	152	4	4	41664

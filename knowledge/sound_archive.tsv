@@ -1,0 +1,14 @@
+kind	count	detail
+sequences	147	147 slots
+sequence archives	117	117 slots
+banks	159	159 slots
+wave archives	168	168 slots
+players	16	16 slots
+groups	116	116 slots
+stream players	0	0 slots
+streams	0	0 slots
+files	589	in the archive's file table
+waves PCM8	6	
+waves IMA-ADPCM	1136	
+waves	1142	510 looped; rates: 16000 Hz x352, 32000 Hz x103, 22050 Hz x79, 8000 Hz x52, 24000 Hz x44, 12000 Hz x36, 22000 Hz x15, 16017 Hz x11, 16031 Hz x11, 16028 Hz x10, 16043 Hz x10, 16003 Hz x9
+archived sequences	3033	sound effects inside the sequence archives

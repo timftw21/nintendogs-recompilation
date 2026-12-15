@@ -1,0 +1,75 @@
+#pragma once
+// Bounded code discovery over the extracted images, for the census (step 1)
+// and as the seed of the recompiler's function maps (step 2).
+//
+// Reachability starts from the hardware-defined entries (both CPUs' entry
+// points and autoload hooks) and the overlays' static-initialiser tables, and
+// follows direct branches and calls, PC-relative literal branches, jump tables
+// bounded by a compare, and registers whose value a block-local constant pass
+// proves (LDR =x; BX Rx). Function pointers found in literal pools and data
+// count only when their target starts with a push of LR and decodes cleanly.
+// The same constant pass resolves the I/O registers each load and store
+// reaches. Nothing here executes guest code.
+
+#include <map>
+#include <set>
+
+#include "recompiler/arm_decode.h"
+#include "recompiler/images.h"
+
+namespace ndogs {
+
+enum class Source : u8 { entry, autoload_hook, sinit, call, tail, literal_branch, register_target, jump_table, irq_handler, pointer };
+std::string_view source_name(Source s);
+
+struct FunctionEntry {
+    int image = -1;
+    u32 address = 0;
+    Mode mode = Mode::arm;
+    Source source = Source::entry;
+    int from_image = -1;
+    u32 from = 0;
+};
+
+struct IoAccess {
+    int image = -1;
+    u32 site = 0;
+    Mode mode = Mode::arm;
+    u32 address = 0;
+    bool load = false;
+    u8 width = 4;
+    bool exact = true;  // false: the base is known but the offset is a register
+};
+
+struct Site {
+    int image = -1;
+    u32 address = 0;
+    Mode mode = Mode::arm;
+    std::string note;
+    u32 value = 0;
+};
+
+struct Explored {
+    std::vector<std::map<u32, Insn>> code;  // per image, by address
+    std::vector<std::vector<u8>> marks;     // per image, per halfword: 0 none, 1 ARM, 2 Thumb, 3 literal, 4 table
+    std::vector<FunctionEntry> functions;
+    std::vector<IoAccess> io;
+    std::vector<Site> unresolved;      // indirect branches and calls with no proven target
+    std::vector<Site> undefined;       // reached words that are not instructions
+    std::vector<Site> conflicts;       // bytes reached both as ARM and Thumb, or as code and data
+    std::vector<Site> outside;         // targets in no image (value: the target)
+    std::vector<Site> overlay_calls;   // targets in the overlay region from outside it
+    std::vector<Site> irq_handlers;    // constants stored to an IRQ vector (value: the handler)
+    std::vector<Site> tables;          // resolved jump tables (value: entries)
+    std::vector<Site> rejected_pointers;  // pointer candidates that failed validation
+    int rounds = 0;
+};
+
+struct Entries {
+    std::vector<std::tuple<Cpu, Source, u32>> list;  // from data/local/rom/entries.tsv
+};
+Entries load_entries(const fs::path& local);
+
+Explored explore(const ImageSet& images, const Entries& entries);
+
+}  // namespace ndogs

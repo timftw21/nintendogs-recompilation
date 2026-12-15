@@ -1,0 +1,800 @@
+Nintendogs: Best Friends (Nintendo DS) recompilation design
+
+Build a native, ahead-of-time recompilation of the Nintendo DS game Nintendogs
+(the "Best Friends" USA cartridge) for Windows x64 and Linux x86-64, and maybe
+macOS later (section 10). Performance comes first, without giving up gameplay,
+timing, audio or visual parity with the game as shipped on the cartridge.
+Optional enhancements sit on top and are off by default (section 12). The DS
+has two screens, a touch screen and a microphone; sections 13 to 15 cover how a
+PC presents and drives them. Use only the player's own ROM dump: no BIOS,
+firmware or key files are needed or accepted. Use knowledge/ for findings tied
+to the verified build: addresses, bytes, I/O registers and NitroFS paths.
+
+1. Supported game files
+
+The supported build is the one ROM in "Nintendogs - Best Friends/":
+
+  File    Nintendogs - Best Friends (USA).nds, 33,554,432 bytes (256 Mbit)
+          SHA-256 64daa8c4d46bab9e87b7bb163807282763fcaecab1b09e4daf935cf6edf941dc
+          SHA-1   14edd324c65667bfe736cdcdb4d1e85a48ec3219
+          CRC-32  3fc11d45
+  Header  title NINTENDOGS, game code AD5E, maker 01, ROM version 0,
+          unit code 0 (DS only, no DSi mode), header CRC 0x0451
+
+The used area ends at 0x1BDEC00 (29,223,936 bytes, SHA-256
+4c2cc863b364c3d4b36d8fbd139766a9d62df38c6c14729fcd319b3b3514e1e4); the rest is
+0xFF padding. A trimmed copy whose used area matches is the same build. The
+secure area is stored decrypted (the ARM9 binary starts with E7FFDEFF
+E7FFDEFF), so no KEY1 table from the BIOS is needed. A dump with an encrypted
+secure area, or any other hash, is refused with the mismatch named.
+
+The cartridge holds two programs and a NitroFS file system:
+
+- ARM9 (main CPU, the game): 730,324 bytes at ROM 0x4000, loaded at
+  0x02000000, entry 0x02000800. It is BLZ-compressed and unpacks to 1,393,368
+  bytes. Its module parameters (at +0xB00) give SDK version word 0x02017530
+  (major 2, minor 1). Two autoload blocks are copied at start: 27,392 bytes of
+  code to ITCM at 0x01FF8000 and 3,040 bytes to DTCM at 0x027C0000. BSS runs
+  from 0x0214CBE0 to 0x0215A0C0.
+- 30 ARM9 overlays, all BLZ-compressed and all loaded at 0x0215A0C0: one
+  shared region, so at most one is resident. They unpack to 527,744 bytes in
+  all, from 32 bytes (five placeholders: 13, 17, 18, 23 and 26) to 255,936
+  (overlay 3).
+- ARM7 (sub CPU): 159,528 bytes at ROM 0xF4E00, loaded and entered at
+  0x02380000, uncompressed, with no overlays. Its 368-byte startup code copies
+  the rest to where it runs: 64,136 bytes to 0x037F8000 (WRAM) and 95,000 bytes
+  to 0x027E0000 (main RAM). It is Nintendo's standard ARM7 component: the sound
+  driver and sequencer and the touch-screen, microphone, RTC,
+  power-management, card-backup and wireless drivers.
+- NitroFS: 1,510 FAT entries, the 30 overlays plus 1,480 named files in 31
+  directories (27.9 MB). There are 541 NARC archives (11.2 MB); one SDAT sound
+  archive (6.5 MB: 147 sequences, 117 sequence archives, 159 banks, 168 wave
+  archives and no streams); NitroSystem 3D models (82 NSBMD), skeletal
+  animations (600 NSBCA) and material and texture animations (19 NSBMA, 1
+  NSBTA); 2D graphics (NCGR, NCLR, NSCR); one SPA particle file; 15 BMG message
+  files in a single set (English; confirm before offering a language setting);
+  and the game's own formats (.dog, .dmp, .sci, .mbox, .bin). Dog/ is the
+  largest directory, with 598 animations in Dog/Anm. knowledge/README.md lists
+  every record and finding.
+
+Verify the ROM's SHA-256 and its header and logo CRCs. Then record the header,
+both binaries' load layout and module parameters, the autoload blocks, the
+overlay table, the NitroFS index and the banner in
+knowledge/supported_target.json. Check those records before generation and name
+the mismatch when files are unsupported. Keep the ROM read-only. Never commit
+the ROM, extracted data, saves, microphone clips, reference screenshots or
+generated code.
+
+2. Language, toolchain and recompilation
+
+Use C++23 for the game, recompiler, extraction and diagnostic tools; CMake with
+Ninja; and GLSL compiled to SPIR-V at build time for the runtime's own shaders.
+Compile with the latest stable Clang/LLVM release and LLD (23.1.6 on the
+reference workstation). Windows uses clang-cl with the MSVC runtime; Linux uses
+clang++. CMake rejects older Clang majors. Generation, building, playing and
+debugging require no Python.
+
+The DS has two CPUs, and both are translated:
+
+- ARM9: ARM946E-S (ARMv5TE) at 67.03 MHz, running ARM and Thumb code with
+  interworking. It has no FPU; it has a protection unit, caches and tightly
+  coupled memories (ITCM, DTCM), all set through CP15. It runs the game.
+- ARM7: ARM7TDMI (ARMv4T) at 33.51 MHz, running ARM and Thumb code. It runs
+  Nintendo's component and owns sound, touch, microphone, RTC, power,
+  wireless and the firmware flash.
+
+Translate the ARM9 static binary with its autoload blocks at their run
+addresses, every overlay at its load address, and the ARM7 binary with its two
+autoload blocks at their run addresses. Decompress the BLZ images during
+extraction. The BIOS is not in the ROM and is never
+translated or dumped: its SWIs are native (section 3).
+
+The binaries carry no symbols, relocations or unwind tables. Build function
+maps by bounded analysis seeded from the entry points, the interrupt handlers
+the game installs, the overlays' static-initialiser tables, thread entry
+points, BL and BLX targets, code addresses in literal pools and data tables
+(accepted only when they decode, are reachable and agree on ARM or Thumb
+state) and jump tables recovered from their address arithmetic (LDR PC with a
+scaled index, ADD PC, and Thumb tables through BX). Track ARM or Thumb state
+per function; the low bit of a code pointer selects it. Literal pools are data
+and are never decoded as instructions. Linker veneers (interworking and long
+branch stubs) become direct calls. Emit one native function per guest
+function, sharded into address-ordered translation units. Direct branches and
+calls become C++ control flow and direct calls; tail calls use
+[[clang::musttail]]. Indirect calls and branches (BX and BLX by register, LDR,
+POP and LDM into PC, and the ARMv4T "MOV LR, PC; BX Rn" idiom) use a generated
+table of verified targets, keyed by CPU, overlay and address. Report unresolved
+instructions, jump tables and call targets with addresses and bytes, and
+resolve their real behaviour before accepting the affected path. No build
+decodes, interprets or dispatches guest instructions at runtime.
+
+All thirty overlays share 0x0215A0C0, so an address there names a function
+only together with the resident overlay. Each overlay is its own set of
+translation units. The SDK routine that loads and starts overlays is located
+in the verified build (knowledge/) and bound natively: it checks the loaded
+bytes against the overlay image, records the resident overlay and runs its
+static initialisers as the original does. Calls into the region from outside
+it dispatch on the resident overlay. A call to an overlay that is not
+resident, or to code in RAM that matches no translated image, stops the run
+with its address and bytes.
+
+Preserve guest addresses, memory layouts and CPU behaviour:
+
+- Memory: each CPU gets a 4 GiB host reservation at a fixed base
+  (src/cpu/layout.h), and a host pointer is that base plus the 32-bit guest
+  address. Physical memories are shared pages mapped into views (file mappings
+  on Windows, memfd on Linux): main RAM (4 MB) with its mirrors through
+  0x02FFFFFF, so the SDK's shared area at the top of the mirror (0x027FFxxx)
+  is a plain access; shared WRAM, remapped between the CPUs when WRAMCNT
+  changes; VRAM banks A-I, remapped when VRAMCNT changes (section 4); palettes
+  and OAM. The ARM9's view adds ITCM and DTCM where CP15 places them (DTCM
+  covers main RAM there, for the ARM9 only). The ARM7's view adds its 64 KB
+  WRAM. Loads and stores are plain host accesses, and both sides are
+  little-endian. Unaligned word loads rotate, and halfword loads follow each
+  core's rule. Faults become structured guest crash reports. Generated code
+  builds with -fwrapv and -fno-strict-aliasing.
+- I/O: memory-mapped registers (0x04000000 on both CPUs, 0x04800000 for
+  wireless on the ARM7) are not memory. An access whose address is a known
+  constant calls the register's handler directly. An access whose base
+  generation cannot prove is ordinary memory gets an inline range check before
+  the plain access, and diagnostics count which of those sites ever reach I/O.
+  Accesses of a width that a region treats specially (bytes to palette, OAM or
+  VRAM) are found at generation and follow the hardware rule.
+- Registers: R0-R15, CPSR, and each mode's banked registers and SPSR live in a
+  per-CPU context. Each function promotes them to locals and computes flags
+  only where they are consumed, including the barrel shifter's carry-out.
+- Integer: match ARM results for shifts by register (including amounts of 32
+  and above), RRX, the ARMv5TE DSP instructions (QADD, QSUB, QDADD, QDSUB,
+  SMLAxy, SMULWy and the rest) with the sticky Q flag, CLZ, LDRD and STRD,
+  and the flags MULS and MLAS leave on each core. A consumer of a flag that a
+  core leaves unpredictable is reported. There is no floating point: the game
+  uses fixed point and the ARM9's divider and square-root unit (section 3).
+  Hosts need x86-64-v3 (AVX2, FMA3, BMI2, LZCNT).
+- CP15 (ARM9): control, protection regions and TCM placement are recorded and
+  drive the memory views. Cache maintenance has no effect, since host memory
+  is coherent. Wait-for-interrupt is a halt.
+- Interrupts: each CPU's IME, IE and IF are native state. A pending, enabled
+  interrupt is taken at the next safe point: a loop back-edge, a call or a
+  wait. The check is one load and a branch. Taking it runs the BIOS's
+  dispatch natively, which calls the handler the game stored (the ARM9's at
+  the top of DTCM, 0x027C3FFC; the ARM7's at 0x03FFFFFC, a mirror of the top
+  of its WRAM) in IRQ mode on the IRQ stack, as the BIOS would.
+- Threads: the SDK's threads switch by saving and loading whole register
+  contexts, which native call stacks cannot follow. Each guest thread runs on
+  its own host fiber. The SDK's context save, load and switch routines,
+  located in the verified build, are bound natively and switch fibers. One
+  fiber per CPU runs at a time, as on the single-core hardware. A return to
+  anywhere but the caller (a loaded context, or a longjmp) goes through this
+  binding or is reported.
+- Calls: a direct call through a veneer skips the veneer but leaves R12 as the
+  veneer would.
+
+3. DS hardware and system bindings
+
+The game reaches the system through hardware, not a library: memory-mapped
+registers, the BIOS's SWI calls, and the two CPUs' shared memory and IPC FIFOs.
+That is the boundary. Everything in the ROM is translated, including
+Nintendo's SDK on both CPUs and the whole PXI protocol between them (sound,
+microphone, touch, RTC, power, card backup and wireless commands). Hardware
+and BIOS are native. Do not emulate the BIOS from a dump, the firmware's boot
+menu, cycle timing or bus contention.
+
+Never return success for missing functionality: an unimplemented register,
+register bit, SWI, card command or device mode stops the run and reports the
+address, access width and value, the CPU, the guest PC and the thread.
+Document any register that is intentionally ignored, with the evidence, in
+knowledge/platform-bindings.tsv. Report hardware coverage separately from
+translated code.
+
+- BIOS: the SWIs the census finds, natively: the waits (Halt, IntrWait,
+  VBlankIntrWait, WaitByLoop), division and square root, CpuSet and
+  CpuFastSet, the decompressors (LZ77, Huffman, run-length and difference
+  filters), CRC-16, and on the ARM7 SoundBias and the sine, pitch and volume
+  tables. knowledge/ records those tables with how each value was
+  established.
+- Process start: boot as the firmware leaves a DS-mode game: both binaries at
+  their load addresses, the header copy and the shared work area at the top
+  of main RAM (boot flags, card ID, the firmware's user settings), and
+  registers, stacks and POSTFLG as the firmware sets them. The firmware is
+  synthesised, never dumped: owner name, birthday, favourite colour, language,
+  touch-screen calibration (section 14) and the wireless calibration block,
+  each with valid CRCs.
+- Video: display control, the 2D engines, VRAM bank control, display capture,
+  master brightness, POWCNT1 (including which engine drives which screen) and
+  the geometry and rendering engines (section 4).
+- Maths: the ARM9's divider and square-root unit, exact for every mode and for
+  division by zero, and always ready.
+- DMA: four channels per CPU in every start mode the game uses (immediate,
+  VBlank, HBlank, display start, main-memory display, card and geometry FIFO).
+  They run natively at their trigger. Geometry-FIFO DMA feeds the geometry
+  engine directly, and GXSTAT reports the FIFO levels the game would see.
+- Timers: four per CPU, with prescalers, cascade and interrupts, on the
+  virtual clock (below).
+- IPC: IPCSYNC and the two 16-word IPC FIFOs connect the translated CPUs,
+  with their interrupts and error flags.
+- Card: the card bus serves ROM reads from the verified file through the card
+  registers, with their data-ready and completion interrupts. The card's KEY2
+  encryption is invisible to software and is not emulated. A transfer takes
+  the time the game's card clock settings imply, on the virtual clock
+  (instant loading is an enhancement). The backup chip on the card's SPI bus
+  is emulated by its
+  command set; its type is established from the game's identification call
+  and recorded. Saves are the raw backup image in data/user/save/, compatible
+  with flash-cart and emulator .sav files, written atomically when the game
+  finishes a write or erase sequence. Headless runs use a scratch save.
+- SPI (ARM7): power management (backlights, the sound and microphone
+  amplifiers and the microphone gain, LEDs, a battery that is always good),
+  the firmware flash (the synthesised image above) and the touch-screen
+  controller, whose AUX channel is the microphone (sections 14 and 15).
+- RTC: date and time from the host clock, with an optional offset (section
+  11). Nintendogs measures real time between sessions (the dogs get hungry,
+  thirsty and dirty while the console is off), so the clock is gameplay state.
+- Sound: 16 channels and two capture units (section 5).
+- Wireless (ARM7): Nintendogs uses local wireless for Bark Mode. Emulate the
+  MAC, baseband and RF registers the ARM7 driver uses, with an empty radio
+  environment: power-up, scans and beacons behave as on hardware with no other
+  system in range.
+- Keys: KEYINPUT on both CPUs and the ARM7's EXTKEYINPUT (X, Y, pen down and
+  the hinge). Closing the lid is an input (section 11). The GBA slot is empty.
+
+The DS master clock runs at 33,513,982 Hz. A frame is 263 lines of 2,130
+cycles (560,190 cycles), 59.8261 Hz, with 192 visible lines. A virtual clock
+counts these cycles and schedules events: line starts, HBlank, VBlank, VCOUNT
+matches, timer overflows, DMA and card completions, sound and microphone timer
+events, and SPI and RTC transfers. Translated code counts no cycles: virtual
+time advances only when both CPUs wait (Halt, IntrWait, the SDK's idle thread)
+or poll. Generation finds polling loops, whose only exit depends on a time
+register (VCOUNT, DISPSTAT, a timer), an IPC or geometry status flag, or memory
+the other CPU writes. Such a loop waits for its event instead of spinning: the
+clock jumps to the next event, or the other CPU runs.
+knowledge/polling_loops.tsv lists each one, and the hang watchdog names any
+loop the analysis missed.
+
+Both CPUs run on one host thread in a fixed order, switching at waits, IPC
+operations and polling loops, so every run with the same inputs is identical.
+A separate host thread for the ARM7 is added only for a measured bottleneck.
+In play the virtual clock follows the host clock: each VBlank falls at its host
+time, independent of the monitor's refresh rate, and the events between are
+processed in batches of at most 1 ms. Headless and benchmark runs advance the
+clock as soon as both CPUs wait. Where the original game ran out of CPU or
+geometry time and missed a frame, the recompilation does not; record any such
+scene, as it is the one intended timing difference.
+
+4. Graphics: the DS video hardware on Vulkan
+
+The DS draws with fixed-function hardware: two 2D engines (A and B), each with
+four background layers, 128 sprites, windows, blending, mosaic and master
+brightness, and a 3D engine whose output is engine A's background 0. There are
+no game shaders to translate. Render all of it natively on Vulkan 1.3 through
+SDL3, with volk and the Vulkan Memory Allocator. The runtime's own compute and
+graphics shaders are GLSL compiled to SPIR-V at build time; their pipelines
+are created at startup, never during play.
+
+- Video memory: VRAM banks A-I (656 KB), palettes and OAM are the shared
+  memory of section 2, written by plain stores and DMA. Each frame uploads the
+  pages written since the last one (page write-watch) to a GPU buffer that
+  mirrors the banks, and the renderer resolves bank mappings as VRAMCNT sets
+  them. Overlapping bank mappings, which the hardware ORs, stop the run if the
+  game ever makes one.
+- Per-line state: register, palette and OAM changes made mid-frame (by HBlank
+  or VCOUNT interrupts, or HBlank DMA) are recorded with the line they take
+  effect on, so each line renders with its own state. Most frames have one.
+- 2D engines: one compute pass per engine composes each line exactly: text,
+  affine, extended (256-colour and direct-colour bitmap) and large-bitmap
+  backgrounds; normal, affine and bitmap sprites with the hardware's per-line
+  sprite time limit; window 0, window 1 and the sprite window; alpha blending,
+  brightness effects and the 3D layer's own blending; mosaic; extended
+  palettes; the display modes (graphics, VRAM display, main-memory display and
+  off); and display capture into VRAM, which the game may read back.
+- Geometry engine: native on the CPU and bit-exact, because the game reads its
+  results back: the command FIFO and ports, matrix stacks and modes, 20.12
+  fixed-point matrix and vector arithmetic, lighting (four lights, materials,
+  the specular table), texture-coordinate generation, vertex formats, culling,
+  clipping against the view volume with the hardware's interpolation of new
+  vertices, the per-frame limits of 2,048 polygons and 6,144 vertices (excess
+  is dropped, as on hardware), box, position and vector tests, clip-matrix and
+  direction-matrix readback, and GXSTAT. SWAP_BUFFERS hands the polygon list
+  to the rendering engine with its sort and depth-buffer modes.
+- Rendering engine: a Vulkan compute rasteriser that follows the hardware's
+  rules: polygon setup and edge walking in its fixed point, its fill and
+  1-dot polygon rules, perspective-correct interpolation of colour and texture
+  coordinates at its precision, Z- or W-buffering, every texture format
+  (including 4x4 compressed texels) with repeat, flip and clamp, modulation,
+  decal, toon and highlight shading, alpha test, translucency with polygon-ID
+  rules, shadow polygons, fog, edge marking, anti-aliasing coverage and the
+  clear colour or rear-plane image. Opaque polygons draw first, then
+  translucent ones in Y-sorted or submission order, as SWAP_BUFFERS selects.
+- Reference renderer: nintendogs-tool holds a plain CPU implementation of the
+  rendering engine. At 1x the GPU output equals it bit for bit on every
+  captured frame (gx --check). A difference is a bug in one of them, settled
+  against GBATEK and hardware references.
+- Colour: the DS outputs 18-bit colour (6 bits per channel), widened to 8 bits
+  by bit replication. Raw output is the reference; LCD colour correction is an
+  enhancement.
+- Resolution: 256x192 per screen at 1x, the reference. Higher scales render
+  only the 3D layer larger; 2D layers are composed at the output scale from
+  native-resolution pixels (section 12).
+- Presentation: each VBlank produces two screen images, which the window
+  layout (section 13) places in the SDL3 swapchain.
+- Frame captures: each VBlank writes a frame summary (run --capture full adds
+  the per-line register state, video memory, the geometry command stream and
+  the polygon list). Captures replay offscreen without the CPUs.
+
+5. Audio
+
+All of the game's sound is in the SDAT archive and is played by Nintendo's
+sequence player. Its ARM9 side (the sound library that loads sound_data.sdat
+and sends commands through shared memory and the IPC FIFO) and its ARM7 side
+(the sequencer, which runs tracks, envelopes, LFOs and channel allocation from
+a timer alarm) are both translated, so sequence playback is the original's.
+There are no streams and no movies.
+
+The sound hardware the ARM7 drives is native: 16 channels playing PCM8, PCM16
+and IMA-ADPCM samples (channels 8-13 can also play square-wave PSG and 14-15
+noise), each with its timer-driven rate, volume and divider, panning, hold and
+repeat modes; two capture units that write mixer or channel output back to RAM
+and feed channels 1 and 3; master volume and SOUNDBIAS. The mixer produces
+stereo samples at the hardware's rate, 33,513,982 / 1,024 = 32,728.5 Hz, with
+the hardware's arithmetic and 10-bit output and without interpolation, as the
+hardware does none. An SDL3 audio stream resamples that to the output device.
+The mixer follows the virtual clock; small rate adjustments (at most 0.5%)
+keep output latency bounded, and underruns are detected. Automated runs render
+normally and mute the output. Compare against hardware recordings where
+available.
+
+6. Accuracy
+
+Match the original game's models, textures, toon and edge effects, fog, 2D
+layers and sprites, the dogs' animation, UI, text, sound and timing, on both
+screens. Compare each screen separately, at native resolution (256x192).
+Allow differences only where they are proven harmless, and investigate any
+that changes appearance or gameplay. At 1x the 3D output has no rasterisation
+slack: the reference renderer and the GPU agree bit for bit. Visual parity is
+the acceptance standard.
+
+Visual references are frames taken from YouTube videos of the original game.
+They are stored in screenshots/ and catalogued in knowledge/references.json.
+Each entry records the video URL, timestamp, uploaded resolution, source (DS
+capture, 3DS in native-resolution mode, filmed screen), the screens shown, the
+scene, and the save and inputs that reach the same view. Prefer direct capture
+from a DS, or from a 3DS started in native-resolution mode: ordinary 3DS
+DS-mode output is scaled and filtered. Allow for YouTube compression, scaling,
+frame blending and colour-range differences. Prefer the highest uploaded
+resolution. Prefer scenes with fixed framing (menus, the title, set camera
+angles in the room, competition intros) over free camera views. Calibrate
+tolerances by comparing the same scene in two independent videos. Mask regions
+that animate independently of game state, such as particles, idle animations
+and the clock. melonDS, run separately on the same ROM, gives native-resolution
+frames of fixed-framing scenes to separate rendering bugs from capture
+artefacts; where it and hardware footage disagree, hardware wins. Rules that
+video cannot establish come from executable evidence and GBATEK.
+
+Collect references in the order the recompilation reaches scenes. The first
+set covers what boot shows: the startup logos, the title screen, the kennel
+and choosing the first puppy, teaching it its name, and the first room scene.
+Later sets follow the game: walks and the park, shops, the three competitions
+(disc, agility and obedience), items and accessories, bathing and brushing,
+and Bark Mode with no one nearby.
+
+Check instruction semantics against an independent reference (Unicorn, loaded
+at run time by nintendogs-tool only) using generated edge cases: its ARM946
+model for ARM9 code and its ARMv4T model (TI925T) for ARM7 code. Where a model
+differs from the real cores (unpredictable cases, unaligned halfwords,
+multiply flags), GBATEK decides and the exceptions are listed. Headless runs
+can also capture function cases (registers plus touched memory) and replay them
+through both. The geometry engine's arithmetic is checked against GBATEK's
+definitions the same way.
+
+Cover the whole game: every breed and the most dogs a home holds; training,
+every trick and voice commands; walks (route drawing, presents, other dogs);
+the park; the shops; all three competitions at every class; items, toys
+(including the music boxes and the bubble blower), bathing, brushing and
+accessories; Bark Mode; day changes and real-time effects across sessions;
+and save/reload. Touch and microphone input are sampled at the hardware's
+points (sections 14 and 15), and the game keeps its own cadence (confirm from
+its VBlank waits whether its 3D updates every frame or every other). Play the
+full game through before release.
+
+7. Performance
+
+Reference hardware: Ryzen 5 5600X, GeForce RTX 5060 Ti, 32 GB RAM, Windows 11.
+
+During play, hold the game's own cadence (the 59.8261 Hz VBlank) with no
+dropped frames at any monitor refresh rate. Benchmark mode runs with a virtual
+clock, VSync off and no frame cap. In it, sustain 1,000 complete frames per
+second at 1x native resolution (1.000 ms for both CPUs, the geometry engine,
+sound and both screens) and 360 at a 4x 3D scale (2.778 ms). Measure
+representative scenes: the room with one dog and with a full home, a walk, the
+park, a competition, shops and menus. Record CPU and GPU time, median and
+99th-percentile frame times, loading times, peak RAM and VRAM, and first
+versus repeated runs. Average FPS alone is insufficient. If translated game
+code alone exceeds the budget, record the evidence before revising the target.
+Enhancements must hold the same frame-time budgets.
+
+The speed comes from the design itself:
+- code compiled ahead of time, with fixed-base guest memory and mirrors made
+  by page mapping;
+- direct calls, interrupt checks only at safe points, and polling loops that
+  wait instead of spinning;
+- register promotion and lazy flags;
+- the geometry engine native on the CPU, rasterisation and composition on the
+  GPU;
+- video memory uploaded only where written.
+Use ThinLTO and PGO trained on the benchmark scenarios. Keep allocation,
+blocking I/O, pipeline creation and logging off the emulation, render and
+audio threads. Logging has compile-time levels and none in generated code.
+Tracing and diagnostic counters are opt-in per run and off during play. A
+background thread writes messages. Add threads only for measured bottlenecks.
+
+8. Autonomous, headless debugging
+
+nintendogs-tool provides each diagnostic as a non-interactive command with
+structured JSON results and failure exit codes:
+
+  selftest         hashing, CRCs and decompression (BLZ, LZ77, Huffman,
+                   run-length) against known answers
+  verify, extract  check the ROM and unpack its binaries, overlays and
+                   NitroFS
+  census           instruction, SWI, I/O register, asset and sound counts
+                   into knowledge/
+  inspect          address to CPU, image (ARM9, ITCM, DTCM, overlay, ARM7),
+                   function, bytes and disassembly; NitroFS files, models,
+                   textures, palettes and sound-archive entries
+  recompile        analysis, generation, CPU test generation and coverage
+                   reports
+  cpu              --smoke: translated routines against the host;
+                   --unicorn, --unicorn-functions: instruction and function
+                   cases against Unicorn
+  boot             --plan: the static boot path on both CPUs, the SWIs and
+                   registers it reaches, and the hardware frontier ranked by
+                   device
+  gx               --check: the GPU rendering engine against the CPU
+                   reference on captured frames; --geometry: the geometry
+                   engine's arithmetic against generated cases
+  touch            --sweep: every screen pixel through the game's own touch
+                   conversion
+  replay           re-render captured frames offscreen: both screens, one
+                   screen, one layer or one polygon
+  compare          image comparison with masks and tolerances, per screen
+  audio            render and analyse audio offline; --mic writes the samples
+                   the game read from the microphone as WAV
+  run              headless game runs: offscreen Vulkan, muted audio, virtual
+                   clock, input scripts (buttons, touch strokes, microphone
+                   clips, the lid), save import, a set RTC, frame counts
+                   (--frames), frame captures (--capture), screenshot
+                   checkpoints (--screenshots, PNGs of each screen) and the
+                   Vulkan validation layer (--vk-validation). Every GPU wait
+                   has a time limit, and a lost device names the last
+                   dispatches that ran (--frame-capture and --perf-capture
+                   take the debug captures below at a chosen VBlank)
+  frame            read a frame capture: both screens taken apart line by
+                   line and layer by layer (each background, sprite, window
+                   and blend decision; every polygon with its attributes and
+                   the pixels it won), the per-line register state and the
+                   problems found; --pixel screen,x,y traces a pixel back
+                   through the layers, polygons and texels that made it
+  perf             read a performance capture: frame times, per-thread CPU
+                   time by runtime zone, a stack-sampling profile mapped to
+                   guest functions on either CPU, GPU time per pass, hitches
+                   and a verdict on what limits the frame; --baseline
+                   compares two
+  bench            benchmark scenarios
+  batch            run a manifest of the above in parallel
+
+Every command runs from the verified ROM alone, without a window or user
+input. Before the first boot, cases come from executable and asset evidence.
+After it, headless runs also record frame captures (per-line state, video
+memory and the geometry stream) for offline, line-by-line and
+polygon-by-polygon replay. With the deterministic scheduler, a run repeats
+exactly from its save, RTC setting and input script.
+
+A run stops with a named reason when its host memory (private bytes minus
+device-local VRAM, which Windows counts as private) passes 1 GiB, or its VRAM
+passes 2 GiB.
+
+Failures map to CPUs, guest addresses, overlays, registers, polygons, layers
+and NitroFS paths. Crashes produce guest backtraces: a shadow call stack in
+diagnostic builds and the generated address map otherwise. On a hang, a
+watchdog dumps both CPUs, every guest thread and the loop each is in.
+
+Work in batches. Each stage writes ranked queues of unresolved targets,
+unimplemented registers and SWIs, unsupported instructions, missed polling
+loops and image differences, so one pass fixes a whole family. Regenerate and
+rebuild once per batch, reuse indexed analysis instead of rescanning, and
+rebuild only changed shards. Limit compiling and linking to three workers, and
+run memory-heavy stages one at a time. Each batch is compared with the last
+accepted baseline to flag visual and performance regressions.
+
+9. Simplicity
+
+Two executables share one core: nintendogs (the game with its settings) and
+nintendogs-tool (install, recompilation and diagnostics). Gameplay stays in one
+process. Players need three files. Install.cmd verifies, extracts, recompiles
+and builds. Play.cmd starts the game. README.md explains both. Linux uses
+Install.sh and Play.sh. KennelSetup.exe stands apart from the core: it
+installs the build tools (and can clone the source) for players who have none,
+holds no game code, and is built only on request (target nintendogs-setup).
+
+  Nintendogs - Best Friends/  the player's ROM, never modified
+  src/play.cpp, src/tool.cpp  the two executables
+  src/common/       files, hashing, CRCs, JSON and other shared helpers
+  src/install/      ROM verification, NitroFS extraction, BLZ decompression
+                    and asset census
+  src/recompiler/   image loading, ARM and Thumb analysis, C++ generation
+  src/cpu/          guest contexts, address spaces, call tables, fibers, BIOS
+                    SWIs and CPU helpers
+  src/system/       DS hardware: interrupts, timers, DMA, IPC, card and
+                    backup, SPI devices, RTC, wireless and process start
+  src/graphics/     2D engines, geometry engine and rendering engine on
+                    Vulkan, and the CPU reference renderer
+  src/audio/        sound channels, capture units and mixer
+  src/ui/           SDL3 windows, screen layouts, input (keys, touch and
+                    cursor, microphone) and ImGui settings
+  src/setup/        KennelSetup.exe, the build-tool installer
+  src/diagnostics/  batches, captures, comparison and benchmarks
+  knowledge/        verified facts about the supported build
+  resources/        the project icon, cursors, README screenshots and Windows
+                    resources
+  tests/            scenarios: save, RTC, input script, checkpoints,
+                    tolerances
+  screenshots/      reference screenshots (local only)
+  data/local/       extracted files, generated code, caches (local only)
+  data/user/        settings, saves, microphone clips and logs (local only)
+  third_party/      pinned dependencies
+  build/            CMake output (local only)
+
+SHA-256 (SHA-NI with a portable fallback), the CRCs, BLZ and LZ77 decoding and
+the Linux fiber switch are small in-tree implementations, checked by
+nintendogs-tool selftest. Disassembly for inspection and censuses uses LLVM-C
+(its ARM and Thumb targets) from the required Clang/LLVM installation.
+
+Dependencies:
+- SDL3 and Dear ImGui;
+- Vulkan headers, volk and the Vulkan Memory Allocator;
+- stb_image and stb_image_write;
+- Unicorn, in nintendogs-tool only.
+The game has no compressed assets beyond what the in-tree decoders read, no
+movies and no codecs, so no other library is needed. Pin exact versions and
+list them in THIRD_PARTY_NOTICES.txt. Add others only for proven needs. Keep
+caches bounded. The project's own code is licensed under the GNU GPL, version 3
+or later (LICENSE); third-party code keeps its own licences.
+
+10. SDL3 and Vulkan
+
+SDL3 owns windows, events, gamepads, keyboard, mouse, touch and pen input,
+audio output and recording devices, and the Vulkan surfaces. One Vulkan
+renderer serves Windows x64 and Linux x86-64. Headless runs create no window,
+open no audio device and render offscreen on the same device and code path.
+
+macOS through MoltenVK is a maybe, considered only after Windows and Linux are
+complete. It would need separate validation of the compute renderer,
+presentation, microphone permission and performance on Intel and Apple
+Silicon. On Apple Silicon the generated C++ compiles to native ARM64.
+
+11. User-friendly settings
+
+Use Dear ImGui with its SDL3 and Vulkan backends. The installer
+(nintendogs-tool install, opened by Install.cmd) has one file picker, for the
+ROM. It shows verification and progress, and explains every failure in plain
+words (including a trimmed, encrypted or different dump).
+
+In game, a settings overlay (F1 or a controller shortcut) provides:
+- display: window, borderless or fullscreen, monitor, VSync, the screen layout
+  (section 13), 3D resolution scale (1x is the reference), integer scaling
+  and filtering;
+- touch: cursor style, confinement and controller pointer speed (section 14);
+- microphone: input device, gain with a live meter, noise gate, push-to-talk
+  and voice clips (section 15);
+- owner profile: the synthesised firmware's name, birthday, favourite colour
+  and language;
+- clock: host time or host time with an offset. Nintendogs ties the dogs'
+  needs to real time, so the setting shows the guest date and time and says
+  so;
+- enhancements (section 12), with one Original switch that turns them all off;
+- audio volume and output device;
+- controller and keyboard remapping for the DS buttons, the lid, the stylus,
+  the blow action and voice clips, with a choice between Nintendo label
+  layout and positional layout;
+- save import and export (raw .sav) and game-file status.
+Support keyboard, mouse and controller navigation, persistent settings,
+restore-defaults and clear errors. Opening the overlay pauses the virtual
+clock and mutes audio; the RTC keeps host time, as it does while a DS sleeps.
+Keep diagnostics in a separate advanced view, which can also record an input
+script from play. Two keys take debug captures for later analysis, in
+data/local/debug: F9 the next frame (graphics: every line, layer, polygon and
+texel owner, following the pixel under the mouse) and F10 five seconds of
+performance (frame times, zones, sampled stacks, GPU time, hitches). Until
+pressed they cost a load per zone.
+
+12. Enhancements
+
+Enhancements are optional and off by default. Accuracy scenarios always run
+with every enhancement off, and each enhancement gets scenarios of its own.
+Each one is a native source change, compiled ahead of time and tied to
+verified addresses in knowledge/. Game code is never patched at runtime.
+
+- Higher 3D resolution: integer scales up to 8x render the 3D layer larger.
+  2D layers keep their native pixels and are composed at the output scale.
+  Display captures stay native in VRAM, because the game may read them; a
+  capture that is only shown again uses the scaled image. Verify edge marking,
+  anti-aliasing, fog and 1-dot polygons at every scale.
+- Monitor-matched pacing: when the monitor's refresh rate is within 0.5% of
+  59.8261 Hz (such as 60 Hz), VBlank follows the monitor, so no frame is
+  repeated. Game speed and audio pitch change by that much.
+- Instant loading: card transfers finish at once.
+- Widescreen 3D: widen the 3D projection for wider screens. 2D layers stay in
+  the 4:3 area, anchored as designed; fill or pillarbox regions the game
+  never draws. Verify culling, clipping and the 2D overlays separately from
+  4:3 parity.
+- Interpolated sound: channels play with interpolation instead of the
+  hardware's sample hold.
+- LCD colour correction: reproduce the DS LCD's colour response instead of
+  raw output.
+- Higher frame rates: game logic keeps its 59.8261 Hz updates. The hardware's
+  polygon lists carry no object identity, so extra frames would need each
+  model's transforms from the game's own drawing calls to interpolate.
+  Establish feasibility first.
+- Bark Mode over a network: two recompiled copies exchange the wireless
+  frames their emulated hardware sends, over UDP on a local network.
+- Further enhancements join this section under the same rules.
+
+13. Dual screens
+
+The DS shows two 256x192 screens, one above the other, with the touch screen
+at the bottom. The recompilation keeps them as two separate images until
+presentation: rendering, captures, comparisons and screenshots never depend on
+the window layout.
+
+- Engines and screens: POWCNT1 bit 15 assigns engine A (the one with 3D) and
+  engine B to the physical top and bottom screens, and the game may change it
+  between frames. Layouts arrange physical screens, so touch always belongs to
+  the physical bottom screen, whichever engine feeds it. knowledge/ records
+  which screen shows 3D in each scene. Showing 3D on both screens by
+  alternating frames with display capture needs nothing special, since capture
+  is exact.
+- Layouts:
+    Vertical (default): top above bottom, as on the DS.
+    Horizontal: side by side, the top screen on the left or the right.
+    Focus: one screen large and the other small beside it. The large one is
+      the bottom screen by default, where the game is touched; a hotkey swaps.
+    Single: one screen fills the window and a hotkey swaps which. Touch works
+      only while the bottom screen is shown.
+    Separate windows: each screen in its own window, so they can sit on two
+      monitors.
+  Rotation in 90-degree steps applies to any layout.
+- Gap: the space between the screens, in native pixels, is 0 by default; a
+  value matching the hardware's physical spacing is offered. Nothing the game
+  draws is hidden in the gap.
+- Scaling: each screen keeps its 4:3 aspect and fits the window, optionally at
+  integer scales. Filters are nearest (the reference), sharp bilinear (an
+  integer prescale, then linear) and bilinear. Unused window space has a
+  plain background.
+- Timing: both screens come from the same VBlank and present together; one
+  never runs ahead of the other. A layout change takes effect at the next
+  present and never touches guest state.
+- Overlay: the settings overlay, the cursor (section 14) and the microphone
+  indicator (section 15) are drawn over the window, never into the screen
+  images.
+- Screenshots: F12 saves both screens stacked at native resolution (256x384)
+  and, optionally, each screen alone and the window as shown.
+- Layout, gap, rotation, filter, window sizes and positions persist. Hotkeys
+  cycle layouts and swap the focus screen.
+
+14. Touch screen and mouse cursor
+
+On the DS, the stylus presses a resistive panel read by the touch-screen
+controller on the ARM7's SPI bus. The ARM7 component samples it when the ARM9
+asks (once per frame, or several times per frame at chosen lines), checks the
+raw 12-bit readings for consistency and converts them to pixels with the
+calibration stored in the firmware. All of that is translated. The
+recompilation emulates the controller and supplies the stylus.
+
+- Controller: while the stylus is down, the X and Y channels return the raw
+  values that the synthesised calibration maps to the intended pixel, the
+  pressure channels read a steady light press, and the pen-down bit
+  (EXTKEYINPUT) and pen interrupt follow. While it is up, they return what
+  the hardware returns with nothing touching. Readings are noise-free, so the
+  SDK's consistency check always passes.
+- Calibration: the synthesised firmware's calibration points make the SDK's
+  conversion exact for every pixel, 0-255 by 0-191. touch --sweep proves it
+  through the game's own code.
+- Mouse: a left press over the bottom screen puts the stylus down at the pixel
+  under the cursor, found by inverting the layout transform (scale, offset,
+  rotation and gap). Moving drags; release lifts. A press anywhere else does
+  nothing. Dragging past the screen's edge clamps to the edge pixel while the
+  button is held, as a stylus cannot leave the screen; only release lifts it.
+- Sampling: host pointer events carry timestamps and are placed on the virtual
+  clock. Each sample the game takes reads the pointer at its own virtual time,
+  interpolated between events, so strokes keep their speed and shape
+  (throwing the disc, petting, brushing, drawing a walk route). A tap shorter
+  than the sampling interval still yields at least one pen-down sample, and a
+  lift at least one pen-up sample.
+- Cursor: over the bottom screen the system cursor is replaced by a drawn
+  cursor whose hotspot is the touch point: a stylus (default), crosshair,
+  system arrow or none. It shows when the stylus is down and hides after a
+  few idle seconds. Over the top screen and outside the screens, the system
+  cursor shows. The cursor can be confined to the bottom screen while the
+  window has focus.
+- Other pointers: touch screens and pen tablets work through SDL3's touch and
+  pen events, mapped absolutely (the first finger is the stylus; others are
+  ignored). With a controller, a stick moves a virtual cursor with
+  acceleration, a bound button presses the stylus and another centres it on
+  the bottom screen.
+- The other mouse buttons and the wheel are unbound by default and can be
+  bound to DS buttons.
+- Input scripts record touch as virtual time, x, y and pen state, so play
+  recorded in the advanced view replays headless.
+
+15. Microphone
+
+On the DS, the microphone feeds the touch-screen controller's AUX channel
+through an amplifier in the power-management chip. The ARM7 component samples
+it from a timer interrupt, at the rate and resolution (8 or 12 bits) the game
+requests, into a buffer in main RAM that the ARM9's microphone library reads.
+Nintendogs listens for the dog's name and the voice commands it learns from
+the player, and for blowing (the bubble blower); the census confirms every
+use from the game's microphone calls.
+
+- Signal: an SDL3 recording stream from the chosen device (mono, float) is
+  timestamped and placed on the virtual clock with a fixed delay of about
+  20 ms, so the stream never runs dry; an underrun reads as silence and is
+  counted. Each AUX conversion returns the input resampled to its virtual
+  time, scaled by the input gain and by the amplifier gain the game set (the
+  power-management chip's four steps), offset to the converter's mid-scale
+  (silence) and clipped to its range, as hardware clips.
+- Levels: PC microphones differ from the DS's. The overlay shows a live meter
+  of what the game reads, marked with the game's own detection thresholds
+  (recorded in knowledge/), with input gain and a noise gate. Training a
+  command and using it should happen at the same settings; the overlay says so
+  when the gain changes.
+- Voice clips: for players without a microphone, or for reliability, a clip
+  can be recorded in the overlay or loaded from a WAV file and bound to a key
+  or button. Pressing it plays the clip into the microphone input, so the game
+  hears the same samples each time and a command trained with a clip is
+  recognised with it. Clips are kept in data/user/mic/.
+- Blow: a bound action feeds shaped noise at a level the game's blow
+  detection accepts (from its threshold in knowledge/).
+- Push-to-talk: optional; the input is silent unless the key is held.
+- Privacy: the recording device opens only while the game is sampling the
+  microphone (or push-to-talk is held), and an indicator shows whenever host
+  audio is captured. Nothing is written to disk except clips the player
+  saves, and audio never leaves the machine.
+- Headless runs play WAV clips into the microphone at set virtual times. With
+  the deterministic scheduler, recognition scenarios (the dog's name, each
+  trick, blowing) are repeatable. audio --mic writes what the game read.
+
+Implementation order
+
+1. Verify and extract the ROM. Record the header, binaries, autoloads,
+   overlays and NitroFS index, an instruction census for both CPUs, the SWIs
+   and I/O registers reached, and asset and sound censuses in knowledge/.
+2. Generate and build the ARM9 (static binary, autoloads and every overlay)
+   and the ARM7. Prove CPU cases against the reference.
+3. Boot headless with the BIOS SWIs, interrupts, timers, DMA, IPC and card
+   reads until the first frame's display and geometry state is submitted,
+   with no unimplemented register or SWI left on that path. The ARM7 starts
+   its sound driver at boot, so this step includes muted audio.
+4. Render both screens on Vulkan until the first reference set matches
+   offscreen and the GPU rendering engine matches the CPU reference bit for
+   bit.
+5. Add buttons, touch with the mouse cursor, the microphone, audio, saves,
+   the RTC, screen layouts and settings, and play on Windows. Linux waits
+   until the Windows build is stable.
+6. Cover the full game in scenarios. Meet visual parity and the performance
+   targets, and apply PGO.
+7. Add enhancements, each with its own scenarios. Then decide on macOS.
+
+References
+
+[1] GBATEK, DS hardware reference: https://problemkaputt.de/gbatek.htm
+[2] ARM Architecture Reference Manual (ARMv5): https://developer.arm.com/documentation/ddi0100/latest
+[3] ARM946E-S Technical Reference Manual: https://developer.arm.com/documentation/ddi0201/latest
+[4] ARM7TDMI Technical Reference Manual: https://developer.arm.com/documentation/ddi0210/latest
+[5] melonDS (reference emulator, run separately): https://github.com/melonDS-emu/melonDS
+[6] SDL3 audio, including recording: https://wiki.libsdl.org/SDL3/CategoryAudio
+[7] SDL3 pen input: https://wiki.libsdl.org/SDL3/CategoryPen
+[8] Dear ImGui SDL3 backend: https://github.com/ocornut/imgui/blob/master/backends/imgui_impl_sdl3.h
+[9] Dear ImGui Vulkan backend: https://github.com/ocornut/imgui/blob/master/backends/imgui_impl_vulkan.h
+[10] Unicorn engine: https://www.unicorn-engine.org/
+[11] LLVM releases: https://releases.llvm.org/
+[12] MoltenVK: https://github.com/KhronosGroup/MoltenVK

@@ -1,0 +1,300 @@
+// nintendogs-tool: install, recompilation and diagnostics (DESIGN.txt section 8).
+//
+// Every command is non-interactive, prints progress to stderr, prints a JSON
+// result to stdout (also saved in data/local/reports/<command>.json) and exits with:
+//   0 success, 1 a check failed or the input is unsupported, 2 usage error, 3 internal error.
+
+#include <charconv>
+#include <print>
+
+#include "common/cpu.h"
+#include "common/crc.h"
+#include "common/file.h"
+#include "common/json.h"
+#include "common/sha256.h"
+#include "install/decompress.h"
+#include "install/install.h"
+#include "install/supported.h"
+#include "recompiler/arm_decode.h"
+#include "recompiler/census.h"
+#include "recompiler/disasm.h"
+#include "recompiler/images.h"
+#include "system/hardware_names.h"
+
+using namespace ndogs;
+
+namespace {
+
+constexpr const char* kUsage = R"(usage: nintendogs-tool <command> [options]
+
+commands:
+  selftest   check hashing, CRCs, decompression, the ARM/Thumb decoder and the register names against known answers
+  verify     check the ROM without writing anything
+  extract    verify, then unpack the binaries, overlays and NitroFS into data/local and record the layout in knowledge
+  census     explore both CPUs' code and count instructions, functions, SWIs, I/O registers, assets, textures and sounds
+             into knowledge (needs extract)
+  inspect    <arm9|arm7> <address-hex> [--mode arm|thumb] [--count n] [--overlay n]
+             the image holding an address, its region or register, and LLVM's disassembly (needs extract)
+
+options:
+  --rom <file>        use this ROM instead of searching "Nintendogs - Best Friends/"
+  --game <folder>     search this folder for the ROM
+)";
+
+int command_selftest(JsonWriter& result) {
+    int failures = 0;
+    result.key("tests").begin_array();
+    auto check = [&](std::string_view name, bool ok) {
+        result.begin_object().field("name", name).field("ok", ok).end_object();
+        if (!ok) ++failures;
+    };
+    auto bytes_of = [](std::string_view text) { return std::span(reinterpret_cast<const u8*>(text.data()), text.size()); };
+
+    const std::pair<std::string, std::string> vectors[] = {
+        {"", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+        {"abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+        {std::string(1000000, 'a'), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"},
+    };
+    for (const bool hardware : {false, true}) {
+        if (hardware && !cpu_has_sha()) continue;
+        sha256_set_hardware(hardware);
+        for (const auto& [text, digest] : vectors)
+            check(std::format("sha256 {} ({} bytes)", hardware ? "sha-ni" : "portable", text.size()), hex(Sha256::of(bytes_of(text))) == digest);
+    }
+    sha256_set_hardware(true);
+
+    check("crc16 (0xA001, init 0xFFFF) of 123456789", crc16(bytes_of("123456789")) == 0x4B37);
+    check("crc32 of 123456789", crc32(bytes_of("123456789")) == 0xCBF43926);
+
+    // BLZ, read backwards: literals c, b, a, then an 18-byte match at distance 3.
+    const auto blz = [](std::string_view in_hex) {
+        const auto in = *parse_hex(in_hex);
+        const auto out = blz_decompress(in);
+        return std::string(out.begin(), out.end());
+    };
+    std::string abc;
+    for (int i = 0; i < 7; ++i) abc += "abc";
+    check("blz literals and match", blz("00f0616263100e00000807000000") == abc);
+    check("blz keeps the stored prefix", blz("585900f0616263100e00000807000000") == "XY" + abc);
+    check("blz without growth is stored plain", blz("41424344" "0800000800000000") == "ABCD");
+    bool rejected = false;
+    try {
+        blz("00ff616263100e00000807000000");  // the match reaches past the end
+    } catch (const Failure&) {
+        rejected = true;
+    }
+    check("blz rejects a match outside the image", rejected);
+
+    const auto lz = [](std::string_view in_hex) {
+        const auto in = *parse_hex(in_hex);
+        const auto out = lz77_decompress(in);
+        return std::string(out.begin(), out.end());
+    };
+    check("lz77 literals and overlapping match", lz("100c00001061626360020000") == "abcabcabcabc");
+    rejected = false;
+    try {
+        lz("100c0000106162636005");  // distance 6 before the start
+    } catch (const Failure&) {
+        rejected = true;
+    }
+    check("lz77 rejects a match before the start", rejected);
+    check("lz77 detection", looks_like_lz77(*parse_hex("100c00001061626360020000")) && !looks_like_lz77(*parse_hex("4e415243fffe0001")));
+
+    // Decoder: flow and targets of hand-assembled instructions.
+    const auto arm = [](u32 word, u32 at, Isa isa = Isa::v5te) {
+        u8 b[4];
+        std::memcpy(b, &word, 4);
+        return decode(b, at, at, Mode::arm, isa);
+    };
+    const auto thumb = [](std::initializer_list<u16> halfwords, u32 at, Isa isa = Isa::v5te) {
+        std::vector<u8> b;
+        for (u16 h : halfwords) b.push_back(static_cast<u8>(h)), b.push_back(static_cast<u8>(h >> 8));
+        return decode(b, at, at, Mode::thumb, isa);
+    };
+    {
+        const Insn bl = arm(0xEB000000, 0x02000000);
+        check("arm BL target", bl.flow == Flow::call && bl.target == 0x02000008 && bl.target_mode == Mode::arm);
+        const Insn blx = arm(0xFB000000, 0x02000000);
+        check("arm BLX immediate (H set) targets Thumb", blx.flow == Flow::call && blx.target == 0x0200000A && blx.target_mode == Mode::thumb);
+        check("arm BLX immediate is undefined on ARMv4T", arm(0xFA000000, 0x02000000, Isa::v4t).flow == Flow::undefined);
+        check("arm BX LR returns", arm(0xE12FFF1E, 0).flow == Flow::ret);
+        check("arm LDMFD SP!, {r4, pc} returns", arm(0xE8BD8010, 0).flow == Flow::ret);
+        check("arm SUBS PC, LR, #4 is an exception return", arm(0xE25EF004, 0).flow == Flow::exception_return);
+        const Insn ldr = arm(0xE59F0010, 0x02000000);
+        check("arm LDR literal address", ldr.literal && ldr.literal_address == 0x02000018 && ldr.memory.rt == 0);
+        const Insn add = arm(0x908FF100, 0);
+        check("arm ADDLS PC, PC, R0, LSL #2 is a table", add.table == TableKind::arm_add_pc && add.table_index == 0 && add.cond == 9);
+        const Insn swi = arm(0xEF050000, 0);
+        check("arm SWI number from the comment's top byte", swi.flow == Flow::swi && swi.swi == 5);
+        const Insn mov = arm(0xE3A00301, 0);
+        check("arm MOV R0, #0x04000000", mov.value.op == Alu::mov && mov.value.rm == kNoReg && mov.value.imm == 0x04000000);
+        const Insn mcr = arm(0xEE070F90, 0);
+        check("arm MCR p15, 0, R0, c7, c0, 4", mcr.coprocessor.valid && mcr.coprocessor.cp == 15 && mcr.coprocessor.crn == 7 && mcr.coprocessor.opc2 == 4 && !mcr.coprocessor.read);
+        check("arm CLZ is undefined on ARMv4T", arm(0xE16F0F11, 0, Isa::v4t).flow == Flow::undefined && arm(0xE16F0F11, 0).flow == Flow::normal);
+        const Insn pair = thumb({0xF000, 0xF800}, 0x02000000);
+        check("thumb BL pair", pair.flow == Flow::call && pair.size == 4 && pair.target == 0x02000004 && pair.target_mode == Mode::thumb);
+        const Insn pair_x = thumb({0xF000, 0xE800}, 0x02000002);
+        check("thumb BLX pair targets ARM, aligned", pair_x.flow == Flow::call && pair_x.target == 0x02000004 && pair_x.target_mode == Mode::arm);
+        check("thumb BLX pair is undefined on ARMv4T", thumb({0xF000, 0xE800}, 0, Isa::v4t).flow == Flow::undefined);
+        const Insn lit = thumb({0x4801}, 0x02000002);
+        check("thumb LDR literal aligns PC", lit.literal && lit.literal_address == 0x02000008);
+        check("thumb POP {pc} returns", thumb({0xBD00}, 0).flow == Flow::ret);
+        check("thumb BX LR returns", thumb({0x4770}, 0).flow == Flow::ret);
+        const Insn bxpc = thumb({0x4778}, 0x02000002);
+        check("thumb BX PC switches to ARM", bxpc.flow == Flow::branch && bxpc.target == 0x02000004 && bxpc.target_mode == Mode::arm);
+        const Insn bne = thumb({0xD1FE}, 0x02000010);
+        check("thumb BNE to itself", bne.flow == Flow::branch && bne.target == 0x02000010 && bne.cond == 1);
+        check("thumb SWI number", thumb({0xDF06}, 0).swi == 6);
+    }
+
+    // Register names.
+    check("io names", io_register_label(Cpu::arm9, 0x04000304) == "POWCNT1" && io_register_label(Cpu::arm9, 0x04001000) == "DISPCNT_B" &&
+                          io_register_label(Cpu::arm7, 0x04000400) == "SOUND0CNT" && io_register_label(Cpu::arm7, 0x040004FA) == "SOUND15PNT" && io_register_label(Cpu::arm7, 0x040004F6) == "SOUND15SAD+2" &&
+                          io_register_label(Cpu::arm9, 0x040000BA) == "DMA0CNT+2" && io_register_label(Cpu::arm7, 0x040001C2) == "SPIDATA");
+    check("swi names", swi_name(Cpu::arm7, 0x1B) == "GetPitchTable" && swi_name(Cpu::arm9, 0x1B).empty());
+    check("instruction form", instruction_form("ldr r0, [pc, #0x10]", 14) == "ldr r, [pc, #]" && instruction_form("bne #-0x8", 1) == "b<c> #" &&
+                                  instruction_form("push {r4, r5, lr}", 14) == "push {list,lr}");
+
+    result.end_array();
+    result.field("ok", failures == 0).field("failures", failures);
+    std::println(stderr, "selftest: {}", failures ? std::format("{} failed", failures) : std::string("all passed"));
+    return failures ? 1 : 0;
+}
+
+struct InspectOptions {
+    std::string cpu, address;
+    std::string mode;
+    int count = 8, overlay = -1;
+};
+
+int command_inspect(const InstallPaths& paths, const InspectOptions& o, JsonWriter& result) {
+    const Cpu cpu = o.cpu == "arm7" ? Cpu::arm7 : Cpu::arm9;
+    u32 address = 0;
+    std::string_view digits = o.address;
+    if (digits.starts_with("0x")) digits.remove_prefix(2);
+    const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), address, 16);
+    if (error != std::errc{} || end != digits.data() + digits.size()) fail("bad address {}", o.address);
+    result.field("cpu", cpu_name(cpu)).field("address", std::format("0x{:08x}", address)).field("region", memory_region(cpu, address));
+    if (memory_region(cpu, address) == "I/O" || memory_region(cpu, address) == "wireless") {
+        result.field("register", io_register_label(cpu, address)).field("ok", true);
+        return 0;
+    }
+    const ImageSet set = load_images(paths.local);
+    std::vector<int> holders;
+    for (size_t i = 0; i < set.images.size(); ++i) {
+        const Image& image = set.images[i];
+        if (image.cpu != cpu || !image.contains(address)) continue;
+        if (o.overlay >= 0 && image.overlay >= 0 && image.overlay != o.overlay) continue;
+        holders.push_back(static_cast<int>(i));
+    }
+    result.key("images").begin_array();
+    for (const int h : holders) {
+        const Image& image = set.images[h];
+        result.begin_object().field("image", image.label()).field("offset", address - image.base);
+        const Mode mode = o.mode == "thumb" ? Mode::thumb : o.mode == "arm" ? Mode::arm : (address & 1) ? Mode::thumb : Mode::arm;
+        const Disassembler d(image.isa(), mode);
+        result.field("mode", mode_name(mode));
+        result.key("instructions").begin_array();
+        u32 at = address & ~(mode == Mode::arm ? 3u : 1u);
+        std::string text;
+        for (int k = 0; k < o.count && image.contains(at); ++k) {
+            const auto bytes = std::span(image.bytes).subspan(at - image.base);
+            const size_t size = d.disassemble(bytes, at, text);
+            const size_t shown = size ? size : (mode == Mode::arm ? 4 : 2);
+            result.value(std::format("{:08x}  {:<9} {}", at, hex(bytes.first(std::min(shown, bytes.size()))), size ? text : std::string("(undecodable)")));
+            at += static_cast<u32>(shown);
+        }
+        result.end_array().end_object();
+    }
+    result.end_array();
+    result.field("ok", !holders.empty());
+    if (holders.empty()) std::println(stderr, "no {} image holds 0x{:08x}", cpu_name(cpu), address);
+    return holders.empty() ? 1 : 0;
+}
+
+}  // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** wargv) {
+    std::vector<std::string> storage;
+    for (int i = 0; i < argc; ++i) storage.push_back(display(fs::path(wargv[i])));
+    std::vector<char*> pointers;
+    for (auto& s : storage) pointers.push_back(s.data());
+    char** argv = pointers.data();
+#else
+int main(int argc, char** argv) {
+#endif
+    if (argc < 2 || std::string_view(argv[1]) == "help" || std::string_view(argv[1]) == "--help") {
+        std::print("{}", kUsage);
+        return argc < 2 ? 2 : 0;
+    }
+    const std::string command = argv[1];
+    InstallPaths paths{fs::path(std::string(kGameFolder)), {}, "data/local", "knowledge"};
+    InspectOptions inspect;
+    std::vector<std::string> positional;
+    for (int i = 2; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if (!arg.starts_with("--")) {
+            positional.emplace_back(arg);
+            continue;
+        }
+        if (i + 1 >= argc) {
+            std::print(stderr, "{} needs a value\n{}", arg, kUsage);
+            return 2;
+        }
+        const std::string value = argv[++i];
+        if (arg == "--rom") paths.rom = utf8_path(value);
+        else if (arg == "--game") paths.game = utf8_path(value);
+        else if (arg == "--mode") inspect.mode = value;
+        else if (arg == "--count") inspect.count = std::max(1, std::atoi(value.c_str()));
+        else if (arg == "--overlay") inspect.overlay = std::atoi(value.c_str());
+        else {
+            std::print(stderr, "unknown option {}\n{}", arg, kUsage);
+            return 2;
+        }
+    }
+    if (command == "inspect") {
+        if (positional.size() != 2 || (positional[0] != "arm9" && positional[0] != "arm7")) {
+            std::print(stderr, "inspect needs <arm9|arm7> <address-hex>\n{}", kUsage);
+            return 2;
+        }
+        inspect.cpu = positional[0];
+        inspect.address = positional[1];
+    } else if (!positional.empty()) {
+        std::print(stderr, "unexpected argument {}\n{}", positional[0], kUsage);
+        return 2;
+    }
+
+    JsonWriter result;
+    result.begin_object().field("command", command);
+    int code = 0;
+    try {
+        if (command == "selftest") code = command_selftest(result);
+        else if (command == "verify") code = command_verify(paths, result);
+        else if (command == "extract") code = command_extract(paths, result);
+        else if (command == "census") code = command_census(paths, result);
+        else if (command == "inspect") code = command_inspect(paths, inspect, result);
+        else {
+            std::print(stderr, "unknown command {}\n{}", command, kUsage);
+            return 2;
+        }
+    } catch (const Failure& f) {
+        result = JsonWriter();  // the partial result may be mid-object
+        result.begin_object().field("command", command).field("ok", false).field("error", f.what());
+        std::println(stderr, "error: {}", f.what());
+        code = 1;
+    } catch (const std::exception& e) {
+        result = JsonWriter();
+        result.begin_object().field("command", command).field("ok", false).field("error", std::string("internal error: ") + e.what());
+        std::println(stderr, "internal error: {}", e.what());
+        code = 3;
+    }
+    result.end_object();
+    std::print("{}", result.text());
+    try {
+        write_text(paths.local / "reports" / (command + ".json"), result.text());
+    } catch (const std::exception&) {
+        // The report on stdout is authoritative; a missing copy is not an error.
+    }
+    return code;
+}

@@ -1,0 +1,11 @@
+Third-party components
+
+The project's own code is licensed under the GNU General Public License, version 3 or (at
+your option) any later version (LICENSE). The components below keep their own licences.
+
+LLVM-C (from the Clang/LLVM installation the build requires; not redistributed)
+  Licence:  Apache License 2.0 with LLVM Exceptions
+  Used by:  nintendogs-tool, loaded at run time for disassembly in censuses and inspection
+
+No other third-party code is part of the project yet. Dependencies join this file, with
+their exact versions, sources and checksums, when they are added (DESIGN.txt section 9).
