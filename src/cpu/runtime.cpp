@@ -3,6 +3,8 @@
 #include <cstring>
 
 #include "cpu/dispatch.h"
+#include "system/bios.h"
+#include "system/machine.h"
 
 namespace ndogs {
 
@@ -28,8 +30,7 @@ void io_unhandled(Context& c, u32 address, u32 width, bool write, u32 value, u32
     guest_stop(c, StopReason::UnimplementedIo, d);
 }
 
-u32 io_read(Context& c, u32 address, u32 width, u32 pc) { io_unhandled(c, address, width, false, 0, pc); }
-void io_write(Context& c, u32 address, u32 width, u32 value, u32 pc) { io_unhandled(c, address, width, true, value, pc); }
+// io_read and io_write, the dispatch to the machine's register table, live in system/io.cpp.
 
 // ---------------------------------------------------------------------------------------------
 // Interrupts and SWI
@@ -52,11 +53,29 @@ const char* poll_kind_name(PollKind kind) {
     return "?";
 }
 
-void poll_wait(Context&, u32, u32, u32) {}  // step 3: wait for the event the loop polls for
+// A polling loop's back-edge: the CPU gives way until something it could be waiting for may have changed (system/machine.cpp).
+void poll_wait(Context& c, u32 kind, u32 address, u32 pc) {
+    Machine* m = machine();
+    if (!m) return;
+    const int i = Machine::index_of(c);
+    CpuRun& s = m->cpu[i];
+    s.poll_kind = kind;
+    s.poll_address = address;
+    s.poll_pc = pc;
+    s.wait_pc = pc;
+    m->cpu_yield(i, Wait::poll);
+}
 
-void irq_service(Context&, u32) {}  // step 3: the BIOS's dispatch to the handler the game installed
+// A safe point with an interrupt pending: the BIOS's entry, the game's handler, the BIOS's exit (system/threads.cpp).
+void irq_service(Context& c, u32 pc) {
+    if (Machine* m = machine()) machine_irq_service(*m, c, pc);
+}
 
 void guest_swi(Context& c, u32 number, u32 comment, u32 pc) {
+    if (Machine* m = machine()) {
+        bios_swi(*m, c, number, comment, pc);
+        return;
+    }
     StopDetail d;
     d.pc = pc;
     d.value = number;
@@ -109,7 +128,12 @@ u32* cp15_register(Cp15State& s, u32 op) {
 
 void cp15_mcr(Context& c, u32 op, u32 value, u32 pc) {
     if (u32* reg = cp15_register(c.cp15, op)) {
-        *reg = value;  // step 3: the control, protection and TCM registers drive the memory views
+        *reg = value;
+        // The control register and the TCM region registers decide where ITCM and DTCM show in the ARM9's space.
+        const u32 crn = (op >> 12) & 15;
+        if (Machine* m = machine(); m && (crn == 1 || crn == 9)) {
+            if (const std::string e = m->remap_arm9(); !e.empty()) m->remap_failed(e);
+        }
         return;
     }
     unknown_cp15(c, op, pc, false);
@@ -127,6 +151,11 @@ u32 cp15_mrc(Context& c, u32 op, u32 pc) {
 }
 
 void cp15_wait(Context& c, u32 pc) {
+    if (Machine* m = machine()) {
+        m->cpu[0].wait_pc = pc;
+        m->cpu_halt(0);
+        return;
+    }
     StopDetail d;
     d.pc = pc;
     guest_stop(c, StopReason::WaitForInterrupt, d);
@@ -186,6 +215,7 @@ void msr_cpsr(Context& c, u32 mask, u32 value, u32 pc) {
         bank_switch(c, mode);
         c.cpsr = (c.cpsr & ~(kCpsrI | kCpsrF)) | (value & (kCpsrI | kCpsrF));  // T is the running function's state; a write to it is unpredictable
     }
+    if (Machine* m = machine()) m->irq_recompute(Machine::index_of(c));  // the I bit may have changed
 }
 
 u32 exception_return(Context& c, u32 target, u32 pc) {
@@ -194,6 +224,7 @@ u32 exception_return(Context& c, u32 target, u32 pc) {
     bank_switch(c, saved & kModeMask);
     c.flags = flags_of(c, saved);
     c.cpsr = (c.cpsr & ~(kCpsrI | kCpsrF)) | (saved & (kCpsrI | kCpsrF));
+    if (Machine* m = machine()) m->irq_recompute(Machine::index_of(c));
     return (saved & kCpsrT) ? (target | 1u) : (target & ~3u);
 }
 

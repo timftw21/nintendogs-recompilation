@@ -1,14 +1,18 @@
 cpu	image	function	head	back_edges	kind	polled	register	read_by	exit_condition	also_ended_by_a_counter
+arm9	static	0x020010a4	0x020010dc	0x020010ec	memory	computed address		bl #0x6c188	cmp r0, #0 ; beq #-0x18	no
 arm9	static	0x02001154	0x02001158	0x02001160	memory	0x0214ccfa		ldrh r2, [r1, #54]	ands r2, r2, r0 ; bne #-0x10	no
 arm9	static	0x0200129c	0x020013ac	0x020013b4	divsqrt	0x04000280	DIVCNT	ldrh r12, [r3]	ands r12, r12, #32768 ; bne #-0x10	no
 arm9	static	0x0200129c	0x02001464	0x0200146c	divsqrt	0x04000280	DIVCNT	ldrh r1, [r2]	ands r1, r1, #32768 ; bne #-0x10	no
 arm9	static	0x020016e8	0x02001754	0x0200175c	divsqrt	0x04000280	DIVCNT	ldrh r1, [r5]	ands r1, r1, #32768 ; bne #-0x10	no
 arm9	static	0x020016e8	0x020017cc	0x020017d4	divsqrt	0x04000280	DIVCNT	ldrh r1, [r12]	ands r1, r1, #32768 ; bne #-0x10	no
+arm9	static	0x020018dc	0x02001934	0x02001944	memory	computed address		bl #0x6b930	cmp r0, #0 ; beq #-0x18	no
 arm9	static	0x02001c2c	0x02001c30	0x02001c38	memory	0x0214cd00		ldr r0, [r12]	cmp r0, #1 ; beq #-0x10	no
+arm9	static	0x0200216c	0x020021b0	0x020021c0	memory	computed address		bl #0x6b0b4	cmp r0, #0 ; beq #-0x18	no
 arm9	static	0x0200245c	0x0200252c	0x02002538	memory	0x027ffc3c		ldr r1, [r2]	cmp r0, r1 ; beq #-0x14	no
 arm9	static	0x0200245c	0x0200255c	0x02002568	memory	0x027ffc3c		ldr r1, [r2]	cmp r0, r1 ; beq #-0x14	no
 arm9	static	0x0200245c	0x02002578	0x02002584	memory	0x027ffc3c		ldr r1, [r2]	cmp r0, r1 ; beq #-0x14	no
 arm9	static	0x02002b14	0x02002b54	0x02002b5c	memory	0x0214cd20		ldr r0, [r1]	cmp r0, #0 ; beq #-0x10	no
+arm9	static	0x02002cb8	0x02002cfc	0x02002d0c	memory	computed address		bl #0x6a568	cmp r0, #0 ; beq #-0x18	no
 arm9	static	0x02002dd8	0x02002ddc	0x02002de4	memory	0x0214cd34		ldr r0, [r1]	cmp r0, #0 ; bne #-0x10	no
 arm9	static	0x02006a20	0x02006a8c	0x02006a94	divsqrt	0x040002b0	SQRTCNT	ldrh r2, [r6]	ands r2, r2, #32768 ; bne #-0x10	no
 arm9	static	0x02006a20	0x02006aa4	0x02006aac	divsqrt	0x04000280	DIVCNT	ldrh r2, [r3]	ands r2, r2, #32768 ; bne #-0x10	no
@@ -41,8 +45,10 @@ arm9	static	0x0206cab0	0x0206cafc	0x0206cb0c	gxstat	0x04000600	GXSTAT	ldr r0, [r
 arm9	static	0x0206cfe0	0x0206d038	0x0206d040	memory	computed address		ldr r0, [r1]	ands r0, r0, #-2147483648 ; bne #-0x10	no
 arm9	static	0x0206d308	0x0206d3bc	0x0206d3d8	ipcsync	0x04000180	IPCSYNC	ldrh r0, [r3]	cmp r5, #0 ; ble #0x10	yes
 arm9	static	0x0206d414	0x0206d418	0x0206d420	memory	0x0214f570		ldr r0, [r12]	cmp r0, #1 ; beq #-0x10	no
+arm9	static	0x0206db24	0x0206db74	0x0206db84	memory	computed address		bl #-0x910	cmp r0, #0 ; beq #-0x18	no
 arm9	static	0x02077a10	0x02077a14	0x02077a1c	memory	0x02153de4		ldr r1, [r0]	cmp r1, #0 ; bne #-0x10	no
 arm9	static	0x0207f9bc	0x0207f9cc	0x0207f9e0	memory	0x02153ea4		ldr r1, [r1, #0xc]	cmp r1, #0 ; beq #0x4	no
+arm9	static	0x02080cfc	0x02080d30	0x02080d40	memory	computed address		bl #-0x13acc	cmp r0, #0 ; beq #-0x18	no
 arm9	static	0x02089c5c	0x02089c90	0x02089c98	divsqrt	0x040002b0	SQRTCNT	ldrh r0, [r2]	ands r0, r0, #32768 ; bne #-0x10	no
 arm9	static	0x02089c5c	0x02089ca0	0x02089ca8	divsqrt	0x040002b0	SQRTCNT	ldrh r0, [r1]	ands r0, r0, #32768 ; bne #-0x10	no
 arm7	wram	0x037fa370	0x037fa434	0x037fa474	io	0x04808268	WIFI+0x8268	ldrh r3, [r1]	cmp r8, #14 ; bhi #0x18	no
@@ -55,6 +61,7 @@ arm7	wram	0x038032f8	0x03803308	0x03803310	spi	0x040001a0	AUXSPICNT	ldrh r1, [r2
 arm7	wram	0x0380333c	0x03803380	0x03803388	memory	computed address		ldrh r0, [r4]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	wram	0x038036f8	0x03803730	0x03803738	card	0x040001a4	ROMCTRL	ldr r0, [r1]	ands r0, r0, #8388608 ; beq #-0x10	no
 arm7	wram	0x03803854	0x03803858	0x03803860	card	0x040001a4	ROMCTRL	ldr r2, [r3]	ands r2, r2, #-2147483648 ; bne #-0x10	no
+arm7	wram	0x03803d34	0x03803d60	0x03803d70	memory	computed address		bl #-0x59d8	cmp r0, #0 ; beq #-0x18	no
 arm7	wram	0x03804910	0x0380498c	0x03804994	spi	0x040001c0	SPICNT	ldrh r0, [r1]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	wram	0x03804910	0x038049b0	0x038049b8	spi	0x040001c0	SPICNT	ldrh r0, [r1]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	wram	0x03804910	0x038049cc	0x038049d4	spi	0x040001c0	SPICNT	ldrh r0, [r1]	ands r0, r0, #128 ; bne #-0x10	no
@@ -115,17 +122,23 @@ arm7	main	0x027f51dc	0x027f5248	0x027f5250	spi	0x040001c0	SPICNT	ldrh r2, [r3]	a
 arm7	main	0x027f51dc	0x027f5264	0x027f526c	spi	0x040001c0	SPICNT	ldrh r1, [r2]	ands r1, r1, #128 ; bne #-0x10	no
 arm7	main	0x027f51dc	0x027f5288	0x027f5290	spi	0x040001c0	SPICNT	ldrh r0, [r1]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	main	0x027f52a0	0x027f52f4	0x027f52fc	spi	0x040001c0	SPICNT	ldrh r0, [r3]	ands r0, r0, #128 ; bne #-0x10	no
+arm7	main	0x027f52a0	0x027f5320	0x027f5328	spi	0x040001c0	SPICNT	ldrh r0, [r12]	ands r0, r0, #128 ; bne #-0x10	no
+arm7	main	0x027f52a0	0x027f535c	0x027f5364	spi	0x040001c0	SPICNT	ldrh r1, [r3]	ands r1, r1, #128 ; bne #-0x10	no
 arm7	main	0x027f52a0	0x027f5384	0x027f538c	spi	0x040001c0	SPICNT	ldrh r0, [r1]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	main	0x027f52a0	0x027f53ac	0x027f53b4	spi	0x040001c0	SPICNT	ldrh r0, [r1]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	main	0x027f53cc	0x027f5420	0x027f5428	spi	0x040001c0	SPICNT	ldrh r0, [r3]	ands r0, r0, #128 ; bne #-0x10	no
+arm7	main	0x027f53cc	0x027f544c	0x027f5454	spi	0x040001c0	SPICNT	ldrh r0, [r12]	ands r0, r0, #128 ; bne #-0x10	no
+arm7	main	0x027f53cc	0x027f5488	0x027f5490	spi	0x040001c0	SPICNT	ldrh r1, [r3]	ands r1, r1, #128 ; bne #-0x10	no
 arm7	main	0x027f53cc	0x027f54b0	0x027f54b8	spi	0x040001c0	SPICNT	ldrh r0, [r1]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	main	0x027f53cc	0x027f54d8	0x027f54e0	spi	0x040001c0	SPICNT	ldrh r0, [r1]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	main	0x027f54f8	0x027f552c	0x027f5534	spi	0x040001c0	SPICNT	ldrh r0, [r3]	ands r0, r0, #128 ; bne #-0x10	no
+arm7	main	0x027f54f8	0x027f5558	0x027f5560	spi	0x040001c0	SPICNT	ldrh r0, [r4]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	main	0x027f54f8	0x027f5584	0x027f558c	spi	0x040001c0	SPICNT	ldrh r0, [r3]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	main	0x027f54f8	0x027f55a0	0x027f55a8	spi	0x040001c0	SPICNT	ldrh r0, [r3]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	main	0x027f54f8	0x027f55c8	0x027f55d0	spi	0x040001c0	SPICNT	ldrh r3, [r12]	ands r3, r3, #128 ; bne #-0x10	no
 arm7	main	0x027f54f8	0x027f5604	0x027f560c	spi	0x040001c0	SPICNT	ldrh r1, [r12]	ands r1, r1, #128 ; bne #-0x10	no
 arm7	main	0x027f5634	0x027f5668	0x027f5670	spi	0x040001c0	SPICNT	ldrh r0, [r3]	ands r0, r0, #128 ; bne #-0x10	no
+arm7	main	0x027f5634	0x027f5694	0x027f569c	spi	0x040001c0	SPICNT	ldrh r0, [r4]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	main	0x027f5634	0x027f56c0	0x027f56c8	spi	0x040001c0	SPICNT	ldrh r0, [r3]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	main	0x027f5634	0x027f56e8	0x027f56f0	spi	0x040001c0	SPICNT	ldrh r3, [r12]	ands r3, r3, #128 ; bne #-0x10	no
 arm7	main	0x027f5634	0x027f5724	0x027f572c	spi	0x040001c0	SPICNT	ldrh r1, [r12]	ands r1, r1, #128 ; bne #-0x10	no

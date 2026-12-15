@@ -1,0 +1,165 @@
+#include "system/hostmem.h"
+
+#include <algorithm>
+#include <cstring>
+
+#include "cpu/arena.h"
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <memoryapi.h>
+#pragma comment(lib, "onecore.lib")
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+namespace ndogs {
+
+namespace {
+
+int index_of(Cpu cpu) { return cpu == Cpu::arm9 ? 0 : 1; }
+
+#ifdef _WIN32
+
+HANDLE section_of(void* p) { return static_cast<HANDLE>(p); }
+
+// The placeholder or allocation at `at`: its base and size, or false when the page is not reserved.
+bool query(u8* at, u8*& allocation_base, u64& region_size, DWORD& state) {
+    MEMORY_BASIC_INFORMATION info{};
+    if (!VirtualQuery(at, &info, sizeof info)) return false;
+    allocation_base = static_cast<u8*>(info.AllocationBase);
+    region_size = info.RegionSize;
+    state = info.State;
+    return true;
+}
+
+// Makes [at, at + size) exactly one placeholder: splits it out of the placeholder around it when that one is bigger.
+void isolate(u8* at, u64 size, const char* what) {
+    u8* base = nullptr;
+    u64 region = 0;
+    DWORD state = 0;
+    if (!query(at, base, region, state) || state != MEM_RESERVE) fail("{}: 0x{:x} is not a reserved placeholder (state 0x{:x})", what, reinterpret_cast<u64>(at), state);
+    if (base == at && region == size) return;
+    if (!VirtualFree(at, size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER)) fail("{}: cannot split the placeholder at 0x{:x}+0x{:x} (Windows error {})", what, reinterpret_cast<u64>(at), size, GetLastError());
+}
+
+#endif
+
+}  // namespace
+
+HostMemory::HostMemory() {
+#ifdef _WIN32
+    section_ = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, phys::kTotal, nullptr);
+    if (!section_) fail("cannot create the {} KiB of DS memory (Windows error {})", phys::kTotal / 1024, GetLastError());
+    base_ = static_cast<u8*>(MapViewOfFile(section_of(section_), FILE_MAP_ALL_ACCESS, 0, 0, 0));
+    if (!base_) fail("cannot map the DS memory into the process (Windows error {})", GetLastError());
+#else
+    const int fd = memfd_create("nintendogs-ds-memory", 0);
+    if (fd < 0 || ftruncate(fd, phys::kTotal) != 0) fail("cannot create the {} KiB of DS memory", phys::kTotal / 1024);
+    section_ = reinterpret_cast<void*>(static_cast<intptr_t>(fd));
+    void* p = mmap(nullptr, phys::kTotal, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) fail("cannot map the DS memory into the process");
+    base_ = static_cast<u8*>(p);
+#endif
+    std::memset(base_ + phys::kEmptySlot, 0xFF, phys::kEmptySlotSize);
+}
+
+void HostMemory::unmap_all() {
+    for (int i = 0; i < 2; ++i) {
+        const Cpu cpu = i == 0 ? Cpu::arm9 : Cpu::arm7;
+        if (arena_reserved(cpu)) {
+            for (const View& v : views_[i]) {
+#ifdef _WIN32
+                UnmapViewOfFile2(GetCurrentProcess(), arena_ptr(cpu, v.guest), MEM_PRESERVE_PLACEHOLDER);
+#else
+                mmap(arena_ptr(cpu, v.guest), v.size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+#endif
+            }
+        }
+        views_[i].clear();
+    }
+}
+
+HostMemory::~HostMemory() {
+    unmap_all();
+#ifdef _WIN32
+    if (base_) UnmapViewOfFile(base_);
+    if (section_) CloseHandle(section_of(section_));
+#else
+    if (base_) munmap(base_, phys::kTotal);
+    if (section_) close(static_cast<int>(reinterpret_cast<intptr_t>(section_)));
+#endif
+}
+
+std::vector<View> HostMemory::zone(Cpu cpu, u32 begin, u32 end) const {
+    std::vector<View> out;
+    for (const View& v : views_[index_of(cpu)])
+        if (v.guest >= begin && v.guest < end) out.push_back(v);
+    return out;
+}
+
+void HostMemory::set_zone(Cpu cpu, u32 begin, u32 end, const std::vector<View>& views) {
+    if (!arena_reserved(cpu)) fail("set_zone: the {} address space is not reserved", cpu_name(cpu));
+    if (begin & 0xFFF || end & 0xFFF || end <= begin) fail("set_zone: the range 0x{:08x}-0x{:08x} is not page aligned", begin, end);
+    u32 at = begin;
+    for (const View& v : views) {
+        if (v.guest < at || v.size == 0 || (v.guest & 0xFFF) || (v.size & 0xFFF) || (v.offset & 0xFFF) || static_cast<u64>(v.guest) + v.size > end)
+            fail("set_zone: the view 0x{:08x}+0x{:x} does not fit the zone 0x{:08x}-0x{:08x} in order", v.guest, v.size, begin, end);
+        if (static_cast<u64>(v.offset) + v.size > phys::kTotal) fail("set_zone: the view 0x{:08x}+0x{:x} reaches past the DS memory", v.guest, v.size);
+        at = v.guest + v.size;
+    }
+    std::vector<View>& current = views_[index_of(cpu)];
+    const std::vector<View> old = zone(cpu, begin, end);
+    if (old == views) return;
+
+#ifdef _WIN32
+    const HANDLE process = GetCurrentProcess();
+    u8* const zone_begin = arena_ptr(cpu, begin);
+    const u64 zone_size = static_cast<u64>(end) - begin;
+    for (const View& v : old)
+        if (!UnmapViewOfFile2(process, arena_ptr(cpu, v.guest), MEM_PRESERVE_PLACEHOLDER)) fail("cannot unmap the view at 0x{:08x} of the {} space (Windows error {})", v.guest, cpu_name(cpu), GetLastError());
+    // The zone becomes one placeholder again: first cut it out of whatever placeholder surrounds it (once: the cuts stay), then merge the
+    // pieces the unmapped views left.
+    {
+        u8* base = nullptr;
+        u64 region = 0;
+        DWORD state = 0;
+        if (!query(zone_begin, base, region, state) || state != MEM_RESERVE) fail("the {} space at 0x{:08x} is not reserved", cpu_name(cpu), begin);
+        if (base < zone_begin || (base == zone_begin && region > zone_size)) {
+            if (!VirtualFree(zone_begin, zone_size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER)) fail("cannot cut the zone 0x{:08x}-0x{:08x} out of the {} space (Windows error {})", begin, end, cpu_name(cpu), GetLastError());
+            query(zone_begin, base, region, state);
+        }
+        if (!(base == zone_begin && region == zone_size) && !VirtualFree(zone_begin, zone_size, MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS))
+            fail("cannot merge the pieces of the zone 0x{:08x}-0x{:08x} of the {} space (Windows error {})", begin, end, cpu_name(cpu), GetLastError());
+    }
+    for (const View& v : views) {
+        isolate(arena_ptr(cpu, v.guest), v.size, "set_zone");
+        void* mapped = MapViewOfFile3(section_of(section_), process, arena_ptr(cpu, v.guest), v.offset, v.size, MEM_REPLACE_PLACEHOLDER, v.writable ? PAGE_READWRITE : PAGE_READONLY, nullptr, 0);
+        if (!mapped) fail("cannot map 0x{:x} bytes at 0x{:08x} of the {} space (Windows error {})", v.size, v.guest, cpu_name(cpu), GetLastError());
+        ++map_calls_;
+    }
+#else
+    const int fd = static_cast<int>(reinterpret_cast<intptr_t>(section_));
+    for (const View& v : old) {
+        void* p = mmap(arena_ptr(cpu, v.guest), v.size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+        if (p == MAP_FAILED) fail("cannot unmap the view at 0x{:08x} of the {} space", v.guest, cpu_name(cpu));
+    }
+    for (const View& v : views) {
+        void* p = mmap(arena_ptr(cpu, v.guest), v.size, v.writable ? PROT_READ | PROT_WRITE : PROT_READ, MAP_SHARED | MAP_FIXED, fd, v.offset);
+        if (p == MAP_FAILED) fail("cannot map 0x{:x} bytes at 0x{:08x} of the {} space", v.size, v.guest, cpu_name(cpu));
+        ++map_calls_;
+    }
+#endif
+    current.erase(std::remove_if(current.begin(), current.end(), [&](const View& v) { return v.guest >= begin && v.guest < end; }), current.end());
+    current.insert(current.end(), views.begin(), views.end());
+    std::sort(current.begin(), current.end(), [](const View& a, const View& b) { return a.guest < b.guest; });
+}
+
+}  // namespace ndogs

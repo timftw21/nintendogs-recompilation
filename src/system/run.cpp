@@ -1,0 +1,675 @@
+// nintendogs-tool run (DESIGN.txt section 8): boots the machine and runs it headless, muted and deterministic, and reports what happened.
+// The report names why the run stopped, how far it got, what the hardware coverage is by device, and the ranked queue of what the run (and
+// the census) found that nothing implements yet. A hang watchdog dumps both CPUs; stops carry a guest backtrace.
+
+#include "system/run.h"
+
+#include "system/devices.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <map>
+#include <print>
+#include <set>
+#include <thread>
+#include <unordered_map>
+
+#include "cpu/arena.h"
+#include "cpu/dispatch.h"
+#include "cpu/stop.h"
+#include "system/boot.h"
+#include "system/hardware_names.h"
+#include "system/hints.h"
+#include "system/host.h"
+#include "system/io.h"
+#include "system/machine.h"
+#include "system/observe.h"
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace ndogs {
+
+namespace {
+
+// ---- the host function to guest function map ("the generated address map") --------------------------------------------------------------
+
+struct Symbol {
+    uintptr_t host;
+    u32 guest;
+    int cpu;       // 9 or 7
+    int overlay;   // -1 outside the overlay region
+};
+
+std::vector<Symbol> g_symbols;
+
+std::unordered_map<uintptr_t, size_t> g_symbol_at;  // the host address a generated function starts at -> its entry in g_symbols
+
+void build_symbols() {
+    const GuestTables* t = tables_installed();
+    if (!t) return;
+    auto add = [&](const DispatchTable& table, int cpu, int overlay) {
+        for (u32 i = 0; i < table.count; ++i)
+            if (table.entries[i].fn) g_symbols.push_back({reinterpret_cast<uintptr_t>(table.entries[i].fn), table.entries[i].address & ~1u, cpu, overlay});
+    };
+    add(t->arm9, 9, -1);
+    for (int o = 0; o < 30; ++o) add(t->overlays[o], 9, o);
+    add(t->arm7, 7, -1);
+    add(t->bound_bodies_arm9, 9, -1);
+    add(t->bound_bodies_arm7, 7, -1);
+    std::sort(g_symbols.begin(), g_symbols.end(), [](const Symbol& a, const Symbol& b) { return a.host < b.host; });
+    for (size_t i = 0; i < g_symbols.size(); ++i) g_symbol_at[g_symbols[i].host] = i;
+}
+
+// The guest function a host code address lies in. On Windows the unwind table knows where the host function containing the address starts, so the
+// lookup is exact (the generated functions and the translated bodies under the bindings are the symbols); elsewhere it is the nearest symbol below,
+// bounded by the next one.
+const Symbol* symbol_of(uintptr_t host) {
+#ifdef _WIN32
+    DWORD64 image_base = 0;
+    if (PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(host, &image_base, nullptr)) {
+        const auto it = g_symbol_at.find(static_cast<uintptr_t>(image_base + entry->BeginAddress));
+        return it == g_symbol_at.end() ? nullptr : &g_symbols[it->second];
+    }
+    return nullptr;
+#else
+    if (g_symbols.empty() || host < g_symbols.front().host) return nullptr;
+    auto it = std::upper_bound(g_symbols.begin(), g_symbols.end(), host, [](uintptr_t v, const Symbol& s) { return v < s.host; });
+    const Symbol* s = &*(it - 1);
+    const uintptr_t limit = it != g_symbols.end() ? std::min<uintptr_t>(it->host, s->host + 0x40000) : s->host + 0x4000;
+    return host < limit ? s : nullptr;
+#endif
+}
+
+std::string describe_symbol(const Symbol& s, uintptr_t host) {
+    return std::format("{} {}0x{:08x} +0x{:x}", s.cpu == 9 ? "arm9" : "arm7", s.overlay >= 0 ? std::format("overlay {} ", s.overlay) : std::string(), s.guest, host - s.host);
+}
+
+// The guest functions on the running fiber's host stack, innermost first.
+std::string backtrace_of_this_stack() {
+    JsonWriter json;
+    json.begin_array();
+#ifdef _WIN32
+    void* frames[64];
+    const USHORT n = RtlCaptureStackBackTrace(0, 64, frames, nullptr);
+    const Symbol* last = nullptr;
+    for (USHORT i = 0; i < n; ++i) {
+        const uintptr_t at = reinterpret_cast<uintptr_t>(frames[i]);
+        const Symbol* s = symbol_of(at);
+        if (!s || s == last) continue;
+        last = s;
+        json.value(describe_symbol(*s, at));
+    }
+#endif
+    json.end_array();
+    return json.text();
+}
+
+// ---- the run's state, for the stop hook and the watchdog ------------------------------------------------------------------------------
+
+struct RunState {
+    Machine* machine = nullptr;
+    const InstallPaths* paths = nullptr;
+    RunOptions options;
+    std::chrono::steady_clock::time_point start;
+    std::atomic<bool> finished{false};
+    void* emulation_thread = nullptr;
+    // `run --profile`: where the host's instruction pointer was, sampled from another thread.
+    struct Samples {
+        std::unordered_map<u64, u64> guest;     // (cpu << 32) | guest function address
+        std::unordered_map<u64, u64> runtime;   // RVA of the host function in this tool
+        std::map<std::string, u64> foreign;     // samples in other modules (the fiber switch lives in ntdll)
+        u64 total = 0;
+    } samples;
+    u64 module_base = 0;
+};
+RunState* g_run = nullptr;
+
+const char* wait_name(Wait w) {
+    switch (w) {
+        case Wait::none: return "running or ready";
+        case Wait::halt: return "halted until an interrupt";
+        case Wait::poll: return "polling a loop";
+        case Wait::timer: return "in a timed wait";
+    }
+    return "?";
+}
+
+std::string hex32(u32 v) { return std::format("0x{:08x}", v); }
+
+void write_cpu_state(JsonWriter& json, const Machine& m, int i) {
+    const Context& c = *m.ctx[i];
+    const CpuRun& s = m.cpu[i];
+    json.begin_object();
+    json.field("cpu", i == 0 ? "arm9" : "arm7").field("state", wait_name(s.wait)).field("started", s.started);
+    json.field("wait_pc", hex32(s.wait_pc));
+    if (s.wait == Wait::poll) json.field("polling", std::format("{} at 0x{:08x} (loop back-edge 0x{:08x})", poll_kind_name(static_cast<PollKind>(s.poll_kind)), s.poll_address, s.poll_pc));
+    json.field("thread_key", hex32(s.running_key)).field("parked_threads", s.parked.size());
+    json.key("parked").begin_array();
+    for (const ParkedThread& p : s.parked) json.value(std::format("{} {}", hex32(p.key), p.kind == ParkedThread::Kind::in_irq_return ? "in an IRQ return" : "in a context load"));
+    json.end_array();
+    json.key("r").begin_array();
+    for (int k = 0; k < 15; ++k) json.value(hex32(c.r[k]));
+    json.end_array();
+    json.field("cpsr", hex32(c.flags | c.cpsr)).field("spsr", hex32(c.spsr));
+    json.field("ime", m.ime[i]).field("ie", hex32(m.ie[i])).field("if", hex32(m.ifl[i])).field("irq_pending", c.pending != 0);
+    json.field("slices", s.slices).field("polls", s.polls).field("halts", s.halts).field("irqs_taken", s.irqs_taken).field("thread_switches", s.thread_switches).field("fibers_created", s.fibers_created);
+    json.end_object();
+}
+
+// The coverage of the hardware by device: the registers the census says the game touches, which the table implements, which it ignores on purpose
+// (knowledge/platform-bindings.tsv), and which the run hit.
+struct DeviceCoverage {
+    u64 census = 0, implemented = 0, ignored = 0, hit = 0, unimplemented_sites = 0;
+};
+
+std::map<std::string, DeviceCoverage> coverage_by_device(const Machine* m, const InstallPaths& paths) {
+    std::map<std::string, DeviceCoverage> out;
+    const std::vector<IoReg> table = m ? std::vector<IoReg>() : make_io_table();
+    const std::vector<IoReg>& regs = m ? m->regs : table;
+    const Tsv census = read_tsv(paths.knowledge / "io_registers.tsv");
+    const int c_cpu = census.column("cpu"), c_addr = census.column("address"), c_loads = census.column("loads"), c_stores = census.column("stores");
+    for (const auto& row : census.rows) {
+        if (row.size() <= static_cast<size_t>(std::max({c_cpu, c_addr, c_loads, c_stores}))) continue;
+        const int cpu = row[c_cpu] == "arm7" ? 1 : 0;
+        const u32 address = static_cast<u32>(parse_number(row[c_addr]));
+        DeviceCoverage& d = out[io_device_of(cpu, address)];
+        ++d.census;
+        const IoReg* found = nullptr;
+        for (const IoReg& r : regs)
+            if ((r.cpus & (1u << cpu)) && address >= r.address && address < r.address + r.width) found = &r;
+        if (cpu == 1 && address >= 0x04800000 && address < 0x04810000 && wifi_models(address)) {  // the wireless window is modelled outside the table (wifi.cpp)
+            ++d.implemented;
+            if (m && wifi_touched(*const_cast<Machine*>(m), address)) ++d.hit;
+        } else if (found && (found->read || found->write)) {
+            ++d.implemented;
+            if (found->ignored) ++d.ignored;
+            if (found->reads[cpu] + found->writes[cpu]) ++d.hit;
+        } else {
+            d.unimplemented_sites += parse_number(row[c_loads]) + parse_number(row[c_stores]);
+        }
+    }
+    return out;
+}
+
+// The host functions of this tool by address, from the link map beside it (/MAP: "Publics by Value" lines "seg:offset  name  Rva+Base  f  lib:object"); empty when
+// there is none. The names are the linker's (decorated C++ names).
+std::vector<std::pair<u64, std::string>> read_link_map() {
+    std::vector<std::pair<u64, std::string>> out;
+#ifdef _WIN32
+    wchar_t path[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (!n) return out;
+    std::filesystem::path map = std::filesystem::path(std::wstring(path, n)).replace_extension(".map");
+    std::ifstream in(map);
+    if (!in) return out;
+    const u64 base = reinterpret_cast<u64>(GetModuleHandleW(nullptr));
+    u64 preferred = 0;
+    bool publics = false;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.find("Preferred load address is") != std::string::npos) preferred = std::strtoull(line.c_str() + line.find("is") + 2, nullptr, 16);
+        if (line.find("Publics by Value") != std::string::npos) {
+            publics = true;
+            continue;
+        }
+        if (!publics) continue;
+        std::istringstream words(line);
+        std::string segment, name, address;
+        if (!(words >> segment >> name >> address) || segment.size() < 6 || segment[4] != ':' || segment.compare(0, 4, "0001") != 0) continue;
+        out.emplace_back(std::strtoull(address.c_str(), nullptr, 16) - preferred + base, name);
+    }
+    std::sort(out.begin(), out.end());
+#endif
+    return out;
+}
+
+void write_report(JsonWriter& json, const RunState& rs, const char* outcome, const std::string* stop_report) {
+    Machine& m = *rs.machine;
+    json.field("outcome", outcome);
+    json.field("survey", rs.options.survey);
+    if (stop_report) json.key("stop").json(*stop_report);
+    json.key("progress").begin_object();
+    json.field("frames_requested", rs.options.frames).field("frames", m.frames);
+    json.key("vblank_interrupts").begin_object().field("arm9", m.vblank_irqs[0]).field("arm7", m.vblank_irqs[1]).end_object();
+    json.key("livelock").begin_object().field("checks", m.stall_checks).field("longest_run_of_unchanged_checks", m.max_stalled_checks).field("unchanged_checks_now", m.stalled_checks)
+        .field("verdict", m.stalled_checks >= 4 ? "livelock: the guest's RAM has not changed for the last 64 frames while the frames advance" : "advancing").end_object();
+    json.field("virtual_cycles", m.now).field("virtual_seconds", static_cast<double>(m.now) / static_cast<double>(kMasterClockHz));
+    json.field("scheduler_rounds", m.scheduler_rounds).field("time_jumps", m.time_jumps).field("events", m.events_fired);
+    json.end_object();
+    json.key("host").begin_object();
+    json.field("seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - rs.start).count());
+    json.field("scheduler_seconds", m.host_seconds).field("peak_private_bytes", host_peak_bytes()).field("private_bytes", host_private_bytes());
+    json.field("view_map_calls", m.mem.map_calls()).field("memory_view_rebuilds", m.remap_calls);
+    json.end_object();
+    json.key("cpus").begin_array();
+    for (int i = 0; i < 2; ++i) write_cpu_state(json, m, i);
+    json.end_array();
+    json.key("checks").begin_array();
+    for (const Machine::Check& c : m.checks) json.begin_object().field("what", c.what).field("ok", c.ok).field("bytes", c.bytes).field("detail", c.detail).end_object();
+    json.end_array();
+    json.key("overlays_loaded").begin_array();
+    for (const u32 o : m.overlay_loads) json.value(o);
+    json.end_array();
+    // Every overlay load, with the result of its image check (a load without a passing check fails the run).
+    u64 unchecked = 0;
+    json.key("overlays").begin_array();
+    for (size_t i = 0; i < m.overlay_loads.size(); ++i) {
+        const bool checked = i < m.overlay_checked.size() && m.overlay_checked[i];
+        if (!checked) ++unchecked;
+        json.begin_object().field("overlay", m.overlay_loads[i]).field("loaded_in_frame", i < m.overlay_load_frames.size() ? m.overlay_load_frames[i] : 0).field("image_check", checked ? "passed" : "missing").end_object();
+    }
+    json.end_array();
+    json.field("overlays_without_a_passing_check", unchecked);
+    // The bindings and how often each fired: a binding or a check that never fires shows up here with zeros.
+    json.key("bindings").begin_array();
+    for (const Machine::BindingRow& b : m.bindings)
+        json.begin_object().field("cpu", b.cpu == 0 ? "arm9" : "arm7").field("address", hex32(b.address)).field("name", b.name).field("kind", b.kind).field("calls", b.calls).field("condition_matched", b.matched).field("never_fired", b.matched == 0).end_object();
+    json.end_array();
+    json.key("events_by_source").begin_object();
+    {
+        static const char* names[] = {"line", "hblank", "wake", "timer", "spi", "sound", "card", "wifi", "geometry"};
+        for (int k = 0; k < 9; ++k) json.field(names[k], m.events_by_kind[k]);
+        json.field("per_frame_line", m.frames ? static_cast<double>(m.events_by_kind[0]) / static_cast<double>(m.frames) : 0.0);
+    }
+    json.end_object();
+    json.key("swi_hits").begin_object();
+    for (int i = 0; i < 2; ++i) {
+        json.key(i == 0 ? "arm9" : "arm7").begin_object();
+        for (u32 n = 0; n < 256; ++n)
+            if (m.swi_hits[i][n]) json.field(std::format("0x{:02x} {}", n, swi_name(i == 0 ? Cpu::arm9 : Cpu::arm7, n)), m.swi_hits[i][n]);
+        json.end_object();
+    }
+    json.end_object();
+
+    {
+        u64 divisions = 0, roots = 0;
+        math_counts(divisions, roots);
+        const Machine::DeviceStats& d = m.stats;
+        json.key("devices").begin_object()
+            .field("dma_transfers", d.dma_transfers).field("dma_units", d.dma_units).field("timer_overflows", d.timer_overflows)
+            .field("divisions", divisions).field("square_roots", roots)
+            .field("spi_bytes", d.spi_bytes).field("rtc_commands", d.rtc_commands).field("sound_mixer_steps", d.sound_steps)
+            .field("sound_mixer_steps_if_it_ran_all_the_time", m.now / 1024).field("sound_channel_starts", d.sound_channel_starts).field("sound_capture_starts", d.sound_capture_starts).field("sound_steps_taken_with_the_master_disabled", d.sound_steps_master_off)
+            .field("card_rom_blocks", d.card_blocks).field("card_rom_bytes", d.card_bytes)
+            .field("backup_spi_bytes", d.backup_bytes).field("backup_programs", d.backup_programs)
+            .field("geometry_commands", d.geometry_commands).field("geometry_swap_buffers", d.geometry_swaps).field("geometry_fifo_high_water", d.geometry_fifo_high)
+            .field("wifi_baseband_transfers", d.wifi_bb).field("wifi_rf_transfers", d.wifi_rf)
+            .field("mirror_canary_violations", m.mirror_canary_violations())
+            .end_object();
+    }
+    json.key("hardware").begin_object();
+    for (const auto& [device, d] : coverage_by_device(&m, *rs.paths))
+        json.key(device).begin_object().field("census_registers", d.census).field("implemented", d.implemented).field("ignored_on_purpose", d.ignored).field("hit_by_the_run", d.hit).field("unimplemented_access_sites", d.unimplemented_sites).end_object();
+    json.end_object();
+
+    json.key("frontier").begin_array();
+    std::vector<FrontierEntry> queue = m.frontier;
+    std::stable_sort(queue.begin(), queue.end(), [](const FrontierEntry& a, const FrontierEntry& b) { return a.hits > b.hits; });
+    for (const FrontierEntry& f : queue)
+        json.begin_object().field("device", f.device).field("what", f.what).field("cpu", f.cpu == 0 ? "arm9" : "arm7").field("address", hex32(f.address)).field("width", f.width)
+            .field("access", f.write ? "write" : "read").field("value", hex32(f.value)).field("first_pc", hex32(f.pc)).field("thread", hex32(f.thread)).field("hits", f.hits).end_object();
+    json.end_array();
+
+    {
+        // The registers the guest accessed most (a polling loop or a command port shows up here): the I/O handlers' share of a frame follows from these.
+        struct Row {
+            const IoReg* reg;
+            u64 reads, writes;
+        };
+        std::vector<Row> rows;
+        for (const IoReg& r : m.regs)
+            if (r.reads[0] + r.reads[1] + r.writes[0] + r.writes[1]) rows.push_back({&r, r.reads[0] + r.reads[1], r.writes[0] + r.writes[1]});
+        std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.reads + a.writes > b.reads + b.writes; });
+        u64 total = 0;
+        for (const Row& r : rows) total += r.reads + r.writes;
+        json.key("io_accesses").begin_object().field("total_through_the_register_table", total);
+        json.key("most_accessed").begin_array();
+        for (size_t i = 0; i < rows.size() && i < 16; ++i)
+            json.begin_object().field("register", rows[i].reg->name).field("address", hex32(rows[i].reg->address)).field("device", rows[i].reg->device).field("reads", rows[i].reads).field("writes", rows[i].writes).end_object();
+        json.end_array().end_object();
+    }
+    observe_finish(m);
+    observe_report(m, json);
+    if (m.options.profile) {
+        const Machine::Profile& p = m.prof;
+        const double seconds = m.host_seconds, ticks_per_second = p.loop_ticks && seconds > 0 ? static_cast<double>(p.loop_ticks) / seconds : 1.0;
+        json.key("profile").begin_object();
+        json.key("timing").begin_object().field("note", "rdtsc around the guest slices, the event processing and the I/O handlers (which run inside the slices)")
+            .field("loop_seconds", seconds).field("guest_slices_seconds", static_cast<double>(p.guest_ticks) / ticks_per_second)
+            .field("events_seconds", static_cast<double>(p.event_ticks) / ticks_per_second)
+            .field("scheduler_other_seconds", static_cast<double>(p.loop_ticks - p.guest_ticks - p.event_ticks) / ticks_per_second)
+            .field("io_handlers_seconds_inside_slices", static_cast<double>(p.io_ticks) / ticks_per_second).field("io_accesses", p.io_calls)
+            .field("slices", m.cpu[0].slices + m.cpu[1].slices).field("scheduler_rounds", m.scheduler_rounds).end_object();
+        const auto names = read_link_map();
+        const RunState::Samples& s = rs.samples;
+        auto top = [&](const std::unordered_map<u64, u64>& table, size_t n) {
+            std::vector<std::pair<u64, u64>> v(table.begin(), table.end());
+            std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second > b.second || (a.second == b.second && a.first < b.first); });
+            if (v.size() > n) v.resize(n);
+            return v;
+        };
+        json.key("samples").begin_object().field("total", s.total);
+        u64 guest_total = 0, runtime_total = 0, foreign_total = 0;
+        for (const auto& [k, c] : s.guest) guest_total += c;
+        for (const auto& [k, c] : s.runtime) runtime_total += c;
+        for (const auto& [k, c] : s.foreign) foreign_total += c;
+        json.field("in_translated_guest_code", guest_total).field("in_the_runtime_and_devices", runtime_total).field("in_other_modules", foreign_total);
+        json.key("other_modules").begin_object();
+        for (const auto& [k, c] : s.foreign) json.field(k, c);
+        json.end_object();
+        json.key("top_guest_functions").begin_array();
+        for (const auto& [key, c] : top(s.guest, 12))
+            json.begin_object().field("cpu", (key >> 32) == 9 ? "arm9" : "arm7").field("function", hex32(static_cast<u32>(key))).field("samples", c).field("share", s.total ? static_cast<double>(c) / static_cast<double>(s.total) : 0.0).end_object();
+        json.end_array();
+        json.key("top_runtime_functions").begin_array();
+        for (const auto& [rva, c] : top(s.runtime, 14)) {
+            const u64 address = rs.module_base + rva;
+            std::string name = "(no link map)";
+            if (!names.empty()) {
+                const auto it = std::upper_bound(names.begin(), names.end(), std::make_pair(address, std::string(1, '\xff')));
+                if (it != names.begin()) name = std::prev(it)->second;
+            }
+            json.begin_object().field("rva", hex32(static_cast<u32>(rva))).field("function", name).field("samples", c).field("share", s.total ? static_cast<double>(c) / static_cast<double>(s.total) : 0.0).end_object();
+        }
+        json.end_array();
+        json.end_object();
+        json.end_object();
+    }
+
+    json.field("dispatch_targets_dropped", dispatch_trace_dropped());
+    json.key("dispatch_targets_taken").begin_array();
+    for (const DispatchTrace& t : dispatch_trace_collect())
+        json.begin_object().field("cpu", t.cpu == 9 ? "arm9" : "arm7").field("target", hex32(t.target)).field("first_site", hex32(t.site)).field("count", t.count).end_object();
+    json.end_array();
+}
+
+void emit_run_json(const char* outcome, const std::string* stop_report) {
+    RunState& rs = *g_run;
+    JsonWriter json;
+    json.begin_object().field("command", "run");
+    write_report(json, rs, outcome, stop_report);
+    json.field("ok", false);
+    json.end_object();
+    std::print(stdout, "{}", json.text());
+    std::fflush(stdout);
+    try {
+        write_text(rs.paths->local / "reports" / "run.json", json.text());
+    } catch (...) {
+    }
+}
+
+void stop_hook(const std::string& report) {
+    if (g_run && !g_run->finished.exchange(true)) emit_run_json("stopped", &report);
+}
+
+// ---- guest memory faults --------------------------------------------------------------------------------------------------------------------
+// A load or store at an address no view maps faults in the host. The fault becomes a stop that names the guest address, the access and the guest
+// function that made it (DESIGN.txt section 2: faults become structured guest crash reports).
+#ifdef _WIN32
+LONG CALLBACK fault_handler(PEXCEPTION_POINTERS info) {
+    if (info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || !g_run || !g_run->machine) return EXCEPTION_CONTINUE_SEARCH;
+    Machine& m = *g_run->machine;
+    const u64 address = info->ExceptionRecord->ExceptionInformation[1];
+    const bool write = info->ExceptionRecord->ExceptionInformation[0] == 1;
+    int cpu = -1;
+    u64 guest = 0;
+    for (int i = 0; i < 2; ++i) {
+        const u64 base = reinterpret_cast<u64>(arena_ptr(i == 0 ? Cpu::arm9 : Cpu::arm7, 0));
+        if (address >= base && address < base + layout::kSpace) cpu = i, guest = address - base;
+    }
+    StopDetail d;
+    const Symbol* s = symbol_of(info->ContextRecord->Rip);
+    d.pc = s ? s->guest : 0;
+    d.value = static_cast<u32>(info->ContextRecord->Rip & 0xFFFFFFFF);
+    if (cpu < 0) {
+        d.address = static_cast<u32>(address);
+        d.text = "the host faulted outside the guest address spaces (a bug in the runtime); value is the low half of the faulting host address";
+        guest_stop(*m.ctx[m.current_cpu < 0 ? 0 : m.current_cpu], StopReason::Internal, d);
+    }
+    d.address = static_cast<u32>(guest);
+    d.width = 0;
+    d.text = write ? "store to an unmapped address (the guest function is the nearest generated one below the faulting host instruction)" : "load from an unmapped address (the guest function is the nearest generated one below the faulting host instruction)";
+    if (guest >= 0x06000000 && guest < 0x07000000 && !m.vram_conflict.empty()) d.text = m.vram_conflict.c_str();
+    guest_stop(*m.ctx[cpu], StopReason::UnmappedAccess, d);
+}
+#endif
+
+// ---- the hang watchdog -----------------------------------------------------------------------------------------------------------------------
+
+u64 progress_of(const Machine& m) { return m.scheduler_rounds + m.token + m.events_fired + m.now; }
+
+void watchdog_main() {
+    RunState& rs = *g_run;
+    const Machine& m = *rs.machine;
+    u64 last = progress_of(m);
+    auto since = std::chrono::steady_clock::now();
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (rs.finished.load()) return;
+        const u64 now = progress_of(m);
+        if (now != last) {
+            last = now;
+            since = std::chrono::steady_clock::now();
+            continue;
+        }
+        if (std::chrono::steady_clock::now() - since < std::chrono::milliseconds(rs.options.watchdog_ms)) continue;
+        if (rs.finished.exchange(true)) return;
+        // No progress: dump both CPUs, the guest threads and the host stack of the thread that is spinning, and end.
+        std::string stack = "[]";
+#ifdef _WIN32
+        if (rs.emulation_thread) {
+            HANDLE thread = static_cast<HANDLE>(rs.emulation_thread);
+            if (SuspendThread(thread) != static_cast<DWORD>(-1)) {
+                CONTEXT context{};
+                context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+                JsonWriter json;
+                json.begin_array();
+                if (GetThreadContext(thread, &context)) {
+                    const Symbol* last_symbol = nullptr;
+                    for (int depth = 0; depth < 64 && context.Rip; ++depth) {
+                        if (const Symbol* s = symbol_of(context.Rip); s && s != last_symbol) {
+                            last_symbol = s;
+                            json.value(describe_symbol(*s, context.Rip));
+                        }
+                        DWORD64 image_base = 0;
+                        PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
+                        if (!entry) {
+                            context.Rip = *reinterpret_cast<DWORD64*>(context.Rsp);
+                            context.Rsp += 8;
+                            continue;
+                        }
+                        void* handler_data = nullptr;
+                        DWORD64 establisher = 0;
+                        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, entry, &context, &handler_data, &establisher, nullptr);
+                    }
+                }
+                json.end_array();
+                stack = json.text();
+            }
+        }
+#endif
+        StopDetail d;
+        d.text = "no progress: the guest spins in code that never waits (a polling loop the analysis missed?) or the scheduler cannot go on";
+        // Build the report by hand: the running CPU's context is the one the stop report prints; the dump adds both CPUs.
+        JsonWriter report;
+        report.begin_object().key("hang").begin_object();
+        report.field("message", d.text).field("no_progress_ms", rs.options.watchdog_ms);
+        report.key("cpus").begin_array();
+        for (int i = 0; i < 2; ++i) write_cpu_state(report, m, i);
+        report.end_array();
+        report.key("host_stack_guest_functions").json(stack);
+        report.end_object().end_object();
+        std::fprintf(stderr, "%s\n", report.text().c_str());
+        emit_run_json("hang", &report.text());
+        std::fflush(stderr);
+        std::_Exit(kStopExitCode);
+    }
+}
+
+// `run --profile`: samples where the emulation thread's instruction pointer is, a few thousand times a second, from another thread.
+void profile_main() {
+#ifdef _WIN32
+    RunState& rs = *g_run;
+    HANDLE thread = static_cast<HANDLE>(rs.emulation_thread);
+    rs.module_base = reinterpret_cast<u64>(GetModuleHandleW(nullptr));
+    while (!rs.finished.load()) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(200);
+        while (std::chrono::steady_clock::now() < until) std::this_thread::yield();
+        if (SuspendThread(thread) == static_cast<DWORD>(-1)) continue;
+        CONTEXT context{};
+        context.ContextFlags = CONTEXT_CONTROL;
+        if (GetThreadContext(thread, &context)) {
+            ++rs.samples.total;
+            DWORD64 image_base = 0;
+            PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
+            const Symbol* s = symbol_of(context.Rip);
+            if (s) {
+                ++rs.samples.guest[(static_cast<u64>(s->cpu) << 32) | s->guest];
+            } else if (entry && image_base == rs.module_base) {
+                ++rs.samples.runtime[entry->BeginAddress];
+            } else {
+                HMODULE module = nullptr;
+                wchar_t name[MAX_PATH] = L"?";
+                if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(context.Rip), &module)) GetModuleFileNameW(module, name, MAX_PATH);
+                std::wstring w(name);
+                const size_t slash = w.find_last_of(L"\\/");
+                std::string narrow;
+                for (size_t i = slash == std::wstring::npos ? 0 : slash + 1; i < w.size(); ++i) narrow += static_cast<char>(w[i] < 128 ? w[i] : '?');
+                ++rs.samples.foreign[narrow];
+            }
+        }
+        ResumeThread(thread);
+    }
+#endif
+}
+
+}  // namespace
+
+// ---- the static frontier (also printed by boot --plan) -------------------------------------------------------------------------------------
+
+void write_static_frontier(JsonWriter& json, const InstallPaths& paths) {
+    const std::vector<IoReg> table = make_io_table();
+    struct Row {
+        std::string device;
+        u64 registers = 0, sites = 0;
+        std::vector<std::string> names;
+    };
+    std::map<std::string, Row> devices;
+    const Tsv census = read_tsv(paths.knowledge / "io_registers.tsv");
+    const int c_cpu = census.column("cpu"), c_addr = census.column("address"), c_name = census.column("register"), c_loads = census.column("loads"), c_stores = census.column("stores");
+    for (const auto& row : census.rows) {
+        if (row.size() <= static_cast<size_t>(std::max({c_cpu, c_addr, c_name, c_loads, c_stores}))) continue;
+        const int cpu = row[c_cpu] == "arm7" ? 1 : 0;
+        const u32 address = static_cast<u32>(parse_number(row[c_addr]));
+        bool implemented = false;
+        for (const IoReg& r : table)
+            if ((r.cpus & (1u << cpu)) && address >= r.address && address < r.address + r.width && (r.read || r.write)) implemented = true;
+        if (cpu == 1 && address >= 0x04800000 && address < 0x04810000 && wifi_models(address)) implemented = true;
+        if (implemented) continue;
+        Row& d = devices[io_device_of(cpu, address)];
+        d.device = io_device_of(cpu, address);
+        ++d.registers;
+        d.sites += parse_number(row[c_loads]) + parse_number(row[c_stores]);
+        if (d.names.size() < 40) d.names.push_back(std::format("{} {}", cpu ? "arm7" : "arm9", row[c_name]));
+    }
+    std::vector<Row> ranked;
+    for (auto& [name, d] : devices) ranked.push_back(std::move(d));
+    std::stable_sort(ranked.begin(), ranked.end(), [](const Row& a, const Row& b) { return a.sites > b.sites; });
+    json.begin_array();
+    for (const Row& d : ranked) {
+        json.begin_object().field("device", d.device).field("registers_unimplemented", d.registers).field("access_sites", d.sites);
+        json.key("registers").begin_array();
+        for (const std::string& n : d.names) json.value(n);
+        json.end_array().end_object();
+    }
+    json.end_array();
+}
+
+int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter& result) {
+    RunState rs;
+    rs.paths = &paths;
+    rs.options = options;
+    rs.start = std::chrono::steady_clock::now();
+    g_run = &rs;
+    build_symbols();
+    stop_set_backtrace_provider(backtrace_of_this_stack);
+    stop_set_hook(stop_hook);
+    dispatch_trace_enable();
+
+    // A headless run saves to a scratch backup image of its own, blank (0xFF: erased flash), never the player's save: the card device (phase 2) serves it.
+    const fs::path scratch_save = paths.local / "run_scratch.sav";
+    {
+        const std::vector<u8> blank(256 * 1024, 0xFF);
+        write_file(scratch_save, blank);
+    }
+    MachineOptions mo;
+    mo.survey = options.survey;
+    mo.save_path = scratch_save;
+    mo.state_hashes = options.state_hashes;
+    mo.snapshot_spec = options.snapshot;
+    mo.report_dir = paths.local / "reports";
+    mo.snapshot_dir = paths.local / "snapshots";
+    mo.watch_file = paths.knowledge / "hints" / "watch.tsv";
+    mo.profile = options.profile;
+    mo.max_frames = options.frames;
+    {
+        // YYYY-MM-DDTHH:MM:SS to seconds since 2000-01-01 (days from civil dates, after Howard Hinnant's algorithm).
+        int y = 2000, mo_ = 1, d = 1, h = 0, mi = 0, s = 0;
+        if (std::sscanf(options.rtc.c_str(), "%d-%d-%dT%d:%d:%d", &y, &mo_, &d, &h, &mi, &s) < 3 || y < 2000 || y > 2099 || mo_ < 1 || mo_ > 12 || d < 1 || d > 31) fail("--rtc wants YYYY-MM-DDTHH:MM:SS between 2000 and 2099, not '{}'", options.rtc);
+        const int yy = mo_ <= 2 ? y - 1 : y;
+        const int era = yy / 400, yoe = yy - era * 400, doy = (153 * (mo_ + (mo_ > 2 ? -3 : 9)) + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        const long long days = static_cast<long long>(era) * 146097 + doe - 719468 - 10957;  // 10957 days from 1970-01-01 to 2000-01-01
+        mo.rtc_start_seconds = static_cast<u64>(days * 86400 + h * 3600 + mi * 60 + s);
+    }
+    if (!options.frames) mo.max_cycles = 30 * kMasterClockHz;  // no frame target: thirty virtual seconds
+    mo.host_memory_limit = options.memory_limit_mb << 20;
+    BootData data;
+    std::unique_ptr<Machine> machine_ptr = boot_machine(paths, mo, data);
+    rs.machine = machine_ptr.get();
+    std::println(stderr, "run: booted; {} view mappings in {:.2f} s", machine_ptr->mem.map_calls(), std::chrono::duration<double>(std::chrono::steady_clock::now() - rs.start).count());
+
+#ifdef _WIN32
+    HANDLE self = nullptr;
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &self, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    rs.emulation_thread = self;
+#endif
+#ifdef _WIN32
+    AddVectoredExceptionHandler(1, fault_handler);
+#endif
+    std::thread watchdog(watchdog_main);
+    watchdog.detach();
+    std::thread sampler;
+    if (options.profile) sampler = std::thread(profile_main);
+
+    const Machine::Exit why = machine_ptr->run();
+    rs.finished = true;
+    if (sampler.joinable()) sampler.join();
+    card_save_flush(*machine_ptr, scratch_save);
+    const bool done = why == Machine::Exit::FramesDone;
+    write_report(result, rs, done ? "frames_completed" : "virtual_time_limit", nullptr);
+    u64 unchecked = 0;
+    for (size_t i = 0; i < machine_ptr->overlay_loads.size(); ++i)
+        if (i >= machine_ptr->overlay_checked.size() || !machine_ptr->overlay_checked[i]) ++unchecked;
+    const bool ok = done && machine_ptr->frontier.empty() && unchecked == 0;  // a run that loaded an overlay without a passing image check fails
+    result.field("ok", ok);
+    std::println(stderr, "run: {} frames, {:.3f} virtual s, {:.2f} host s", machine_ptr->frames, static_cast<double>(machine_ptr->now) / static_cast<double>(kMasterClockHz), machine_ptr->host_seconds);
+    g_run = nullptr;
+    stop_set_hook(nullptr);
+    return ok ? 0 : 1;
+}
+
+}  // namespace ndogs

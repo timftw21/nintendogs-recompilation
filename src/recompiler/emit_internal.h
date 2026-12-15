@@ -55,6 +55,9 @@ private:
     void build();
     void constant_flow();
     void find_polling_loops();
+    // A direct call to a function that only reads memory (loads, arithmetic and branches: no store, call, SWI or coprocessor access) and whose
+    // result a loop tests: the loop waits for memory the other CPU writes, as a loop that loads the word itself does.
+    bool is_reading_call(const Inst& call) const;
     void note_dynamic_transfer(const std::string& kind, bool constant_target);
     std::pair<std::string, std::string> origin_of(u32 reg, size_t index, int depth);
     void harvest();
@@ -142,6 +145,8 @@ private:
     std::string capture_tail(const Resolved& r, u32 target, Mode mode);
     u32 return_address() const { return cur_->addr + cur_->op.size + (cur_->op.mode == Mode::thumb ? 1u : 0u); }
     std::string site() const { return lit(cur_->addr); }
+    // The address a safe point reports: where the interrupted code resumes, with bit 0 set in Thumb state (the BIOS's IRQ entry saves T in SPSR).
+    std::string irq_site(u32 address) const { return lit(address | (fn_.mode == Mode::thumb ? 1u : 0u)); }
 
     const Program& prog_;
     const FnBody& fn_;

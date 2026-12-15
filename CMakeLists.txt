@@ -64,7 +64,33 @@ add_library(ndogs_core STATIC
     src/recompiler/ops_selftest.cpp
     src/recompiler/program.cpp
     src/recompiler/recompile.cpp
+    src/system/arm7.cpp
+    src/system/bios.cpp
+    src/system/boot.cpp
+    src/system/boot_plan.cpp
+    src/system/card.cpp
+    src/system/device_selftest.cpp
+    src/system/dma.cpp
+    src/system/fiber.cpp
+    src/system/firmware.cpp
+    src/system/geometry.cpp
     src/system/hardware_names.cpp
+    src/system/hints.cpp
+    src/system/host.cpp
+    src/system/hostmem.cpp
+    src/system/io.cpp
+    src/system/ipc.cpp
+    src/system/observe.cpp
+    src/system/machine.cpp
+    src/system/math.cpp
+    src/system/memory_map.cpp
+    src/system/run.cpp
+    src/system/sound.cpp
+    src/system/system_selftest.cpp
+    src/system/threads.cpp
+    src/system/wifi.cpp
+    src/system/timers.cpp
+    src/system/video.cpp
 )
 target_include_directories(ndogs_core PUBLIC src)
 target_compile_options(ndogs_core PRIVATE ${NDOGS_WARNINGS})
@@ -78,6 +104,10 @@ target_compile_options(nintendogs-tool PRIVATE ${NDOGS_WARNINGS})
 if(WIN32 AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     # wmain: arguments arrive as UTF-16 and are converted to UTF-8 once.
     target_link_options(nintendogs-tool PRIVATE /ENTRY:wmainCRTStartup)
+    # Identical generated functions (the SDK's empty hooks) stay separate: the address map behind guest backtraces needs one host address per guest function.
+    target_link_options(nintendogs-tool PRIVATE /OPT:NOICF)
+    # A link map beside the tool: `run --profile` names the host functions it samples from it.
+    target_link_options(nintendogs-tool PRIVATE "/MAP:$<TARGET_FILE_DIR:nintendogs-tool>/nintendogs-tool.map")
 endif()
 if(WIN32)
     # The guest address spaces sit at fixed addresses (src/cpu/layout.h). High-entropy ASLR scatters heaps and

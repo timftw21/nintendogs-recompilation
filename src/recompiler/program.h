@@ -42,8 +42,20 @@ struct Resolved {
     std::string note;
 };
 
+// How a native binding takes part in a guest function (knowledge/hints/bindings.tsv, DESIGN.txt sections 2 and 3).
+enum class BindKind : u8 {
+    none,
+    wrap,    // the translated body runs under its own name and the binding calls it: bind_<tag>_<address>(Context&, GuestFn translated)
+    native,  // the binding replaces the body: bind_<tag>_<address>(Context&)
+};
+
 struct Program {
     const ImageSet* set = nullptr;
+    std::map<std::pair<int, u32>, BindKind> bindings;  // (CPU 9 or 7, function address) -> how it is bound
+    BindKind binding(int cpu, u32 address) const {
+        const auto it = bindings.find({cpu, address});
+        return it == bindings.end() ? BindKind::none : it->second;
+    }
     const Explored* x = nullptr;
     std::vector<FnBody> functions;                      // sorted by (image, entry)
     std::unordered_map<u64, u32> index;                 // key(image, entry) -> position in `functions`

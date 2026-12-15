@@ -26,6 +26,8 @@
 #include "recompiler/images.h"
 #include "recompiler/recompile.h"
 #include "system/hardware_names.h"
+#include "system/run.h"
+#include "system/machine.h"
 
 using namespace ndogs;
 
@@ -45,6 +47,15 @@ commands:
              translate every instruction the exploration reaches into C++ in data/local/generated, and write the
              reports data/local/reports/recompile.json and knowledge/recompile_summary.json (needs extract). --stage
              tests writes the CPU test functions to data/local/generated_tests instead.
+  run        [--frames n] [--survey] [--watchdog-ms n] [--rtc 2000-01-01T00:00:00] [--state-hashes] [--snapshot list] [--profile]
+             boot the translated game on the machine, headless and muted, and run it until it stops, the frames are done or it hangs: the report
+             names the stop, the progress, the hardware coverage by device, the ranked queue of what nothing implements yet and the run-time
+             dispatch targets. --survey records unimplemented registers and SWIs and goes on (a diagnostic run, never a result). Needs recompile.
+             --state-hashes writes data/local/reports/state_hashes.tsv (a hash of every memory and of the device state at each VBlank). --snapshot takes a
+             comma list of frame numbers, first-display and first-swap and writes raw video state to data/local/snapshots (format: knowledge/snapshot_format.txt).
+             --profile times the scheduler, the events and the I/O handlers and samples where the host spends its time.
+  boot       --plan
+             the static boot path on both CPUs, the SWIs and registers it reaches, and the hardware frontier ranked by device (needs extract)
   cpu        [--smoke] [--unicorn] [--unicorn-functions] [--only text] [--cases n] [--functions n]
              check the translated CPU code: the SDK copy and fill routines against the host's memcpy and memset,
              every reached instruction form and whole functions against Unicorn (built by third_party/unicorn/build.cmd;
@@ -171,6 +182,7 @@ int command_selftest(JsonWriter& result) {
 
     cpu_selftests(check);
     recompiler_selftests(check);
+    system_selftests(check);
 #ifdef NDOGS_HAVE_GUEST
     {
         // The generated tables: every table sorted by address with no duplicates, and every entry a function.
@@ -231,6 +243,8 @@ struct RecompileArgs {
     RecompileOptions options;
 };
 CpuOptions g_cpu_options;
+RunOptions g_run_options;
+bool g_boot_plan = false;
 
 int command_inspect(const InstallPaths& paths, const InspectOptions& o, JsonWriter& result) {
     const Cpu cpu = o.cpu == "arm7" ? Cpu::arm7 : Cpu::arm9;
@@ -316,6 +330,22 @@ int main(int argc, char** argv) {
             g_cpu_options.unicorn_functions = true;
             continue;
         }
+        if (arg == "--survey") {
+            g_run_options.survey = true;
+            continue;
+        }
+        if (arg == "--plan") {
+            g_boot_plan = true;
+            continue;
+        }
+        if (arg == "--state-hashes") {
+            g_run_options.state_hashes = true;
+            continue;
+        }
+        if (arg == "--profile") {
+            g_run_options.profile = true;
+            continue;
+        }
         if (i + 1 >= argc) {
             std::print(stderr, "{} needs a value\n{}", arg, kUsage);
             return 2;
@@ -328,6 +358,10 @@ int main(int argc, char** argv) {
         else if (arg == "--overlay") inspect.overlay = std::atoi(value.c_str());
         else if (arg == "--stage") recompile.options.stage = value;
         else if (arg == "--shard-window") recompile.options.shard_window = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
+        else if (arg == "--rtc") g_run_options.rtc = value;
+        else if (arg == "--snapshot") g_run_options.snapshot = value;
+        else if (arg == "--frames") g_run_options.frames = std::strtoull(value.c_str(), nullptr, 0);
+        else if (arg == "--watchdog-ms") g_run_options.watchdog_ms = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
         else if (arg == "--only") g_cpu_options.only = value;
         else if (arg == "--cases") g_cpu_options.cases = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
         else if (arg == "--functions") g_cpu_options.functions = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
@@ -358,6 +392,21 @@ int main(int argc, char** argv) {
         else if (command == "census") code = command_census(paths, result);
         else if (command == "inspect") code = command_inspect(paths, inspect, result);
         else if (command == "recompile") code = command_recompile(paths, recompile.options, result);
+        else if (command == "run") {
+#ifdef NDOGS_HAVE_GUEST
+            tables_install(&guest_tables());
+            code = command_run(paths, g_run_options, result);
+#else
+            fail("this nintendogs-tool was built without the translated game: run recompile --stage all, then build again");
+#endif
+        }
+        else if (command == "boot") {
+            if (!g_boot_plan) {
+                std::print(stderr, "boot needs --plan\n{}", kUsage);
+                return 2;
+            }
+            code = command_boot_plan(paths, result);
+        }
         else if (command == "cpu") {
 #ifdef NDOGS_HAVE_GUEST_TESTS
             g_cpu_options.tests = &guest_test_tables();

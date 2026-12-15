@@ -257,11 +257,163 @@ straight-line instructions after it (the unrolled loops of the ARM9 and ARM7 div
   files that are not ours are listed and left alone, and `recompile.json` and `recompile_summary.json` carry a fingerprint of
   the output (name and SHA-256 of every file): clean regenerations, in-place reruns and the tests agree.
 
+## Findings from step 3, phase 1: the machine (2026-12-15)
+
+- **What runs.** `nintendogs-tool run` boots the translated game on a machine: both CPUs' fixed-base 4 GiB views with the DS's physical
+  memories mapped into them (`src/system/hostmem.cpp`, `memory_map.cpp`), one handler table for the I/O registers (`io.cpp`), the
+  scheduler and virtual clock (`machine.cpp`), guest threads on host fibers and the BIOS's interrupt entry (`threads.cpp`), the BIOS routines
+  (`bios.cpp`), the synthesised firmware (`firmware.cpp`) and process start (`boot.cpp`). The first run stops, in 0.13 s, at a named register:
+  DMA0CNT+2 (read, width 2) by the ARM9 at 0x0206c40c, in thread 0.
+- **Start-up equals the extraction.** After the translated start-up code ran (the ARM9's decompression of its own static binary, the autoload
+  copies and the BSS clear; the ARM7's autoload copies), RAM equals the extracted images byte for byte, excluding BSS: arm9 1,393,344 bytes (equal); arm7 159,504 bytes (equal).
+  The check runs inside the binding of the function each start-up routine ends in (bindings.tsv).
+- **Memory.** Views are replaced zone by zone (a zone is a range of one CPU's space, rebuilt only when WRAMCNT, VRAMCNT or CP15 changed what it shows).
+  The host maps and splits placeholders at 4 KiB granularity (tested on Windows 11; a view may start at any page of the backing section), so every
+  mirror is a real view: main RAM mirrored through 0x02FFFFFF, shared WRAM per WRAMCNT mirrored every 32 KiB or 16 KiB, the ARM7's 64 KiB WRAM
+  contiguous with the shared WRAM across 0x03800000, ITCM (32 KiB repeated across 32 MiB) and DTCM (16 KiB) from CP15, VRAM banks A-I by VRAMCNT with
+  their mirrors, and an empty GBA slot (reads 0xFF). The initial map costs about 1,900 map calls and 0.15 s. Palette and OAM are 2 KiB in the first half of
+  a 4 KiB page: the second half is not a mirror of the first (open item). Two banks mapped over the same addresses are left unmapped there and named (`vram_conflict`) until a later write resolves them (the bus would OR their data; phase 2: the game passes through such a state while it sets the banks); an access to them stops.
+  Accesses to unmapped addresses fault in the host and become a stop that names the guest address, access and function.
+- **Threads and interrupts.** Each guest thread runs on its own fiber; the SDK's OS_SaveContext and OS_LoadContext (both CPUs) are wrapped (the translated body runs, the
+  binding switches fibers) and the IRQ handler's own thread switch is followed through the SDK's current-thread record
+  (`hints/system_state.tsv`). A thread's fiber waits either in the context-load binding (resumed by returning to its call site, whose code is the epilogue the original
+  reaches when OS_SaveContext returns a second time: checked in `hints/bindings.tsv`) or inside irq_service (resumed by ending the interrupt). A new thread
+  starts on a new fiber at the address the loaded context names. Selftests drive both switches and the BIOS's interrupt entry and exit. (The thread counts of a real run are in the phase 2 findings:
+  the survey run of this phase, which stopped before the SDK's first switch, is not evidence of them.)
+- **Scheduling.** One host thread, fixed order (ARM9, ARM7): a CPU runs until it halts, waits for a time, polls (`poll_wait` at a polling loop's back-edge) or does an
+  IPC operation. A polling CPU is not resumed until something it could be waiting for changed; when both are stuck the clock jumps to the next event, and with no
+  event the run stops as a hang. The polling analysis now also accepts a loop that calls a function that only reads memory (the SDK's wait for the other CPU's PXI
+  callback is one: `a9_02080cfc`); seven loops joined `polling_loops.tsv`. A watchdog thread dumps both CPUs, the parked threads and the guest functions on the host stack of
+  the spinning thread when no progress is made for `--watchdog-ms`.
+- **Frontier.** `run --survey` records every register and SWI nothing implements and goes on with a zero (a diagnostic run, never a result); a run that goes on
+  meets reads of zero it cannot survive, so its list is a lower bound (this one ended at the BIOS read below after 12 entries in 2 devices). `boot --plan` follows
+  every direct call from the entry points (226 ARM9 and 268 ARM7 functions, 13 and 7 run-time dispatches left) and ranks the registers
+  they reach that nothing implements, by device: wireless 20, card 11, display 10, math 8, timers 7, system 4, sound 3, spi 2, dma 1, geometry 1, input 1, rtc 1. By access sites in the whole
+  census: display 40 registers/850 sites, wireless 133 registers/391 sites, system 4 registers/200 sites, geometry 28 registers/199 sites, math 11 registers/105 sites, spi 2 registers/65 sites, timers 8 registers/32 sites, card 23 registers/29 sites. The IPC registers (with their interrupts and the hand-over to the
+  other CPU at each send), the interrupt controller, DISPSTAT, VCOUNT, POSTFLG, HALTCNT, WRAMCNT and the VRAM bank controls are implemented.
+- **Data the game reads from the BIOS.** The SDK's cartridge-module code (`a9_02000ee8`, called from the OS initialisation) copies 156 bytes from 0xFFFF0020, the ARM9
+  BIOS ROM (`cpu_copy32` 0x0206cc0c, destination 0x0214cc04), after reading the GBA slot's header: the Nintendo logo the BIOS keeps (GBATEK, DS Cartridge Header
+  and BIOS: the same 156 bytes as the header's logo at 0xC0, which the extraction verifies by CRC-16). Phase 1 stopped there as an unmapped access; phase 2 serves
+  the window from the header's logo (below). The BIOS is never dumped.
+- **BIOS.** Implemented from GBATEK: WaitByLoop (a timed wait: 4 cycles an iteration on the ARM7, 2 master cycles on the ARM9), Halt, Sleep (a halt: GBATEK gives no details),
+  SoundBias (steps SOUNDBIAS), CpuSet, GetCRC16, LZ77UnCompReadByCallbackWrite16bit (the callbacks are the game's translated functions), GetSineTable, GetPitchTable.
+  The three tables are rules whose output matches an independent reimplementation's tables entry for entry (phase 2, `bios_tables.tsv`). IntrWait and VBlankIntrWait are not implemented (the game does not call them).
+
+## Findings from step 3, phase 2: the devices (2026-12-15)
+
+Everything below is reproduced by the command named with it, on the final build (clean build 0 warnings; `selftest` 224 tests, all pass; `cpu --smoke` 18,000
+cases and `cpu --unicorn` 3,024,000 cases (documented-effect 4,000 and probes 301,000 included) and `cpu --unicorn-functions` 114,551 cases in 4,684 functions: 0
+mismatches; regeneration byte-identical in a clean tree and in place).
+
+- **Where the run ends.** `nintendogs-tool run --frames 600` (exit 1) stops at frame 170, 2.837 virtual seconds, 0.32 host seconds, 38 MiB: the ARM9 starts a display capture
+  (DISPCAPCNT 0x04000064 = 0x80370010, in overlay 3, from 0x020db7fc). The capture unit needs the rendered image, which is step 4. Before that the game has loaded
+  874,496 bytes from the card in 1,708 blocks, read 227,499 bytes of the backup chip (the save), run 4,852 geometry commands with 2 SWAP_BUFFERS (the first 3D frames are
+  submitted), divided 219,774 times and taken 1,276 timer overflows. `run --frames 1200 --survey` records the capture start and goes on: it completes 1,200 frames (20.05
+  virtual seconds, 1.9 host seconds) with exactly one entry on the frontier, DISPCAPCNT (275 starts), and 1,032 SWAP_BUFFERS. `run --frames 5` completes (exit 0).
+  Two runs of `run --frames 600` give identical frames, virtual cycles, device counts and thread counts; `--rtc 2009-02-13T23:31:30` gives a different run (the game reads
+  the clock).
+- **Threads in a real run (review item 1).** `run --frames 5`: ARM9 15 switches on 2 fibers, ARM7 30 switches on 7 fibers (`cpus[].thread_switches`, `fibers_created` in
+  `run.json`); `run --frames 600`: ARM9 43,935 switches (3 fibers), ARM7 1,513 (7 fibers), every resume checked as below and none a ThreadFault. The phase 1 hand-back's
+  "5 + 1 fibers" came from a build before the POSTFLG and HALTCNT fixes and no command of the final build reproduced it; it is withdrawn.
+- **Thread resume checks (item 2).** `hints/thread_switch.tsv` pairs each CPU's OS_LoadContext call site with the return site OS_SaveContext's contexts resume at and the mode
+  they may have (data, with its evidence). `switch_thread` stops with a ThreadFault naming both addresses when a thread parked in OS_LoadContext came from another call site,
+  or is loaded to any address but that return site, in Thumb state or in another mode, and when a thread parked in an interrupt is loaded to anything but its interrupted address
+  with its Thumb bit. The checks are plain functions (`thread_resume_fault`, `thread_park_fault`) with a selftest per case. A thread that is not parked (a new thread) is not checked: its
+  first resume is the address its context names (open item).
+- **BIOS tables (item 3).** `bios_tables.tsv` has each table's rule, reference and checksum. Sine and pitch are exact rules (round(sin(i pi / 128) 32767), round((2^(i / 768) - 1) 65536)) that
+  reproduce DeSmuME's HLE BIOS tables (desmume/src/bios.cpp, commit 859d47e7ff99d0eef4adf318d8aa6fdc3afd3e5a) in all 64 and 768 entries. GetVolumeTable is the four-segment decibel rule
+  (divider 16, 4, 2, 1 from indices 0, 483, 603, 663) that reproduces all 724 entries, but only with a fitted step: the reference has 126 where the formula rounds to 127 at indices
+  602, 662 and 722, and 127 appears nowhere else, so the rule saturates 128 and above to 127 and steps an exact 127 down to 126. That step is the one thing not derived from anything
+  independent; it is flagged in the TSV and in the hand-back. Selftests pin the SHA-256 of each table's bytes to the reference's. No table value is embedded.
+- **BIOS logo (item 4).** The cartridge-module code's `cpu_copy32` from 0xFFFF0020 (156 bytes) is served from the header's logo by a binding (`hints/bindings.tsv`); a read of the BIOS range
+  outside that window stops (`UnmappedAccess`). GBATEK documents the logo's position in the header and that the BIOS verifies only its CRC; it does not document the BIOS-side address, so the
+  address and length are the game's own. Selftests copy the window and check that another source runs the translated routine.
+- **Palette and OAM mirrors (item 5).** `knowledge/video_mirror_sites.tsv` (generated by `recompile`) lists every constant access to 0x05000800-0x05FFFFFF and 0x07000800-0x07FFFFFF: none.
+  At run time every access to 0x05001000-0x05FFFFFF and 0x07001000-0x07FFFFFF faults and stops, and the unused second half of each 4 KiB page is a 0xDD canary checked at the end of the
+  run (`devices.mirror_canary_violations`: 0 in every run above). Limit: a non-constant read of 0x05000800-0x05000FFF returns the canary unseen. Row in `platform-bindings.tsv`.
+- **Smaller (item 6).** `run --rtc <ISO date-time>` (default 2000-01-01T00:00:00): the RTC reads that time plus the virtual time. A livelock verdict in the report: a hash of the guest RAM every 16
+  frames, a verdict of "livelock" when it has not changed for 4 checks (64 frames) while the frames advance (`progress.livelock`; "advancing" in every run above). The `parked`, `graveyard` and
+  `overlay_loads` vectors reserve 256 entries up front. `bios.cpp` cites GBATEK's WaitByLoop figures: GBATEK gives no cycles per iteration, only the r0 that waits 1 ms (20BAh on the ARM7, twice that on the ARM9 with the BIOS cached, half with it not), which is 4.00, 2.00 and 8.00 master cycles an iteration; the ARM9's cost now follows its CP15 state (instruction cache on and the region at 0xFFFF0000 instruction cachable, as the SDK's start-up code sets them).
+- **Devices.** One source file each in `src/system/`, each with its GBATEK page and known-answer selftests in `device_selftest.cpp`:
+  DMA (`dma.cpp`, DS DMA Transfers): immediate, VBlank, HBlank, DS card (one word a data-ready) and geometry FIFO (bursts of 112 words) start modes; runs instantly at its trigger.
+  Timers (`timers.cpp`, DS Timers): prescalers, cascade, interrupts; the counter is computed from the virtual clock, one event per overflow. Divider and square root (`math.cpp`, DS Maths):
+  every mode, division by zero and -MAX / -1, never busy. SPI (`arm7.cpp`, DS SPI Bus, Firmware, Power Management Device, Touch Screen Controller): the synthesised firmware (READ, RDSR, WREN,
+  WRDI; a write stops), power management registers, touch X, Y, Z1, Z2, AUX and the temperature channels in the 12- and 8-bit packings, one byte per 8 baud periods. RTC (`arm7.cpp`, DS Real-Time
+  Clock): the bit-banged protocol, status registers, the date and time and time commands, set and read in BCD with 12- and 24-hour modes. Sound (`sound.cpp`, DS Sound): 16 channels' registers and
+  state, the mixer step every 1,024 master cycles (32,728.5 Hz), one-shot channels ending at their length, loops, two capture units writing the muted mix (zeros), POWCNT2 gating; no output.
+  Wireless (`wifi.cpp`, DS Wifi I/O Map, Control, Baseband Chip, RF Chip): an empty radio environment, the register file the WM driver configures, the baseband (chip ID 6Dh) and RF serial
+  interfaces, the microsecond counter, 8 KiB of RAM; transmit requests and the other unmodelled triggers stop. Card (`card.cpp`, DS Cartridge I/O Ports, Protocol, Backup, Firmware Serial Flash
+  Memory): the ROM bus with commands 00h, 90h, 9Fh, B7h and B8h (KEY2 is transparent to software, so the plain image is served; 4 KiB wrap and the 0-7FFFh redirect from GBATEK; transfer time from the
+  card clock and gap 1) and the 256 KiB backup flash with READ, RDSR, WREN, WRDI, PW, PP, PE, SE, DP, RDP and busy times from GBATEK's typical figures. Display (`video.cpp`): the 2D engines'
+  registers stored for step 4, POWCNT1, the gaps between registers dropped, DISPCAPCNT stops when started. Geometry (`geometry.cpp`, DS 3D Geometry Commands, Status, Matrix Stack): the packed GXFIFO
+  parser, the direct command ports, the 256-entry FIFO with its 4-entry pipe, each command's cycle count, SWAP_BUFFERS holding the engine until the VBlank, the position and projection stack pointers
+  and the error flag, GXSTAT, the FIFO interrupt and the DMA request; write-only controls stored. Keys (`arm7.cpp`): KEYINPUT 0x3FF, EXTKEYIN 0x7F (nothing pressed, lid open).
+- **A phase 1 bug found.** IF is write-one-to-clear: a halfword or byte write merged with the register's value cleared every pending bit outside the written bytes. IoReg has a `w1c` flag now.
+- **Decisions that are not GBATEK's.** The power management device's register 0 starts at 0Dh and the touch temperature channels read constants (6ACh, 6D0h): the hand-off state and calibration values
+  the SDK does not depend on on this path. Busy times of the baseband (64 cycles) and RF (96 cycles) transfers are invented (GBATEK gives none). The backup image is written when the run ends (DESIGN
+  asks for an atomic write after each write or erase sequence: step 5). A read of the card ROM beyond a trimmed dump stops.
+- **What is not computed.** Vertices, matrices and polygons are not processed: the geometry result registers (CLIPMTX_RESULT, VECMTX_RESULT, POS_RESULT, VEC_RESULT, RAM_COUNT, RDLINES_COUNT) have no
+  read handler (a read stops), and BOX_TEST, POS_TEST and VEC_TEST stop when executed. The census has no read of any of them. The CPU geometry engine of DESIGN section 4 will do the math.
+
+## Findings from step 3, phase 3: the first frame (2026-12-15)
+
+Reproduced on the final build by the command named with each item (clean build 0 warnings; `selftest` 247 tests, all pass; `cpu --smoke` 18,000 cases, `cpu --unicorn` 3,024,000 and
+`cpu --unicorn-functions` 114,551 cases in 4,684 functions: 0 mismatches; regeneration byte-identical in place, game output `63a58d24...`, tests `d6a19c0b...`).
+
+- **The overlay image check ran never, and now it must.** `bind_a9_0208022c` acted when LR was 0x02088994, which is the address of the `bl` itself; a generated call leaves the return address, 0x02088998
+  (`inspect arm9 0x0208898c`; the generated code has `r14 = 0x2088998u`). The selftest had set the LR the code expected. The call site is now data (`hints/bindings.tsv`, column `data`:
+  `call_site=0x02088994:arm`), the machine derives the return address as the site plus 4 (plus 5 for Thumb), and the selftests derive LR from the row and also try the bl's own address.
+  FS_StartOverlay's binding stops the run (OverlayMismatch) when the start returns without the check having run, and `run` fails (`ok` false, `overlays_without_a_passing_check`) for any load
+  without a passing check. `run --frames 600`: overlay 3 loaded in frame 154, check passed (`checks` has its row; the binding saw 890 calls, 1 at the call site).
+- **Guest addresses are data.** Swept `src/system`: the call site and the BIOS logo window (address, size, header offset) moved to `bindings.tsv`; the start-up and overlay stops take their pc
+  from the binding rows; `thread_switch.tsv`, `boot_state.tsv`, `system_state.tsv` and `watch.tsv` already were data. What remains as literals is hardware (the BIOS range at 0xFFFF0000, the I/O
+  map), two sentinels this machine invents (the return addresses 0xFFFF0050 and 0xFFFF0100 inside the BIOS range, never executed) and the DTCM label in `hardware_names.cpp` that only
+  prints in reports. `run.json` has `bindings`: each binding's calls and how often its condition held (`never_fired`).
+- **Device stops are attributed.** A stop a device handler raises takes the guest pc of the I/O instruction (`Machine::io_pc`, installed as the stop's pc hint) and so its image; a DMA's accesses keep
+  the instruction that started it, events have none. The DISPCAPCNT stop is `pc 0x020db8f4`, image `arm9.static`, thread `0x02153f80` (printed in hex now).
+- **The first frame (`run --frames 600`, `run.json` `first_frame`).** Both screens are display-enabled from frame 19 (virtual cycle 10.49 M, 0.31 s): engine A on the upper screen
+  (POWCNT1 0x820F, bit 15), engine B on the lower; display mode 1, BG mode 0 with BG2 only on both; 3D off; master brightness 0x4010 on both (up, factor 16: full white);
+  VRAM: A = engine A BG at 0x06000000, B = engine A BG at 0x06020000, C = engine B BG at 0x06200000, G = engine A OBJ at 0x06400000. The first SWAP_BUFFERS executes in frame 156 (cycle 87,641,377,
+  2.615 s) and takes effect at the VBlank of frame 157: engine A shows BG0 as the 3D layer plus OBJ (BG mode 0, DISP3DCNT 0x1E, 3D on), engine B BG mode 3 with BG3 and OBJ; VRAM then: A and B
+  3D texture slots 0 and 1, E texture palette, F engine A BG, G engine A OBJ, H and I engine B BG, C and D LCDC; master brightness is still 0x4010, full white, at frame 169 too.
+- **Determinism by state.** `run --state-hashes` writes `data/local/reports/state_hashes.tsv`: per VBlank a hash of main RAM, both WRAMs, the VRAM banks, palette, OAM and the device state (interrupt
+  controller, IPC, DMA, timers, 2D registers, SPI, RTC, sound, card with the save image, geometry FIFO and stacks, wireless), and the combined hash; `run.json` `state_hashes.series_sha256` summarises. Two
+  runs of `run --frames 600 --state-hashes` give identical files (series `9159cf89...`); `--rtc 2009-02-13T23:31:30` changes the device state hash from frame 1 (the game sets the clock
+  at start-up) and so every frame's combined hash after it (`094804d1...`). Selftests show a changed RAM word changes only its region's hash.
+- **The VBlank wait count n** (`hints/watch.tsv`, sampled at every VBlank, `run.json` `watch`): n is 1 from frame 18 to 1,200, with the structure absent (unset) in frames 1-17 and 152-156 (it is
+  reallocated while overlay 3 loads); the game runs at 60 Hz throughout those 1,200 frames (20 virtual seconds) and n never changes. The scenes beyond frame 1,200 are not reached.
+- **The ARM7 microphone timer reload** is not reached in 1,200 frames: ARM7 timer 3 is written once, with control 0, in frame 3 (`run.json` `timer_writes` lists every distinct reload and control value
+  each timer was given and when). The question stays open for step 5 (a run that asks for the microphone).
+- **Snapshots.** `run --snapshot first-display,first-swap,169` writes raw video state to `data/local/snapshots/frame_<N>_<tag>/` (format and limits: `snapshot_format.txt`, version 1): both engines'
+  registers, the nine VRAM banks, palette, OAM, the 3D control registers, the geometry commands since the previous SWAP_BUFFERS and those of the stream that ended with it, a log of every 2D register
+  write with its scanline and a log of every DMA transfer. Frames 19, 157 and 169 were written: in none of them does a register write happen on a visible scanline other than the single scanline the
+  game writes its registers on (118 at frame 157, 192 and 248 elsewhere), and every DMA is immediate: no per-line register change, HBlank DMA or palette change by DMA exists in those frames (the
+  logs are there for when one does). Frame 157's previous-frame stream holds 13 commands (the first 3D scene submission); frame 169 shows the same stream (no swap in between).
+- **Overlays in 1,200 frames** (`run --frames 1200 --survey`, `run.json` `overlays`): only overlay 3 is loaded (frame 154), its image check passed.
+- **The mixer steps (item 7).** `sound_mixer_steps` is 14,424 of the 92,852 the clock allows in 170 frames because the mixer runs only while a channel plays or a capture runs: it sleeps otherwise (no
+  event) and restarts on the next 1,024-cycle boundary, which no register can tell from stepping all the time. It is not gated by the master enable (`devices.sound_steps_taken_with_the_master_disabled` = 0).
+  Steps per 100 frames of the 1,200-frame run: 11,672, 19,164, then 54,706 every 100 frames from frame 200 on = exactly 547.06 a frame (560,190 / 1,024): the sound driver plays all the time from
+  about frame 200; before that it plays in bursts (`sound_channel_starts` 104, capture starts 0).
+- **Measurements** (no instrumentation, `run --frames 1200 --survey`, 20.05 virtual s in 1.65 host s, peak 39 MiB; per frame, host seconds between VBlanks): all 1,199 frames mean 1.27 ms, median 1.04, p99 2.38,
+  max 24.4; the 446 frames up to the card's last block (loading) mean 1.60, median 1.85, p99 5.6; the 753 steady-state frames after it mean 1.07 ms, median 1.04, p99 1.51, max 1.69. Frames 500-1,200: 1.068 ms,
+  10,747 scheduler rounds, 4,920 guest slices and 5,860 events per frame: geometry 4,839, sound 547, line 263, HBlank 192, timer 16, SPI 3, card 0. The 170-frame run's 1,067,721 rounds and 546,738 time jumps
+  are loading: 446,123 of its 548,064 events are card events (one per ROM word and one per backup-chip byte), 2,600 a frame. `run --profile` (rdtsc around the pieces, ~15 % overhead; a 200-microsecond
+  sampler of the host instruction pointer; the link map names the functions): of 1.97 s, guest slices 1.27 s (65 %), event processing 0.56 s (28 %), scheduler 0.14 s (7 %); the I/O handlers, inside the slices,
+  0.79 s (40 % of the loop) for 19.2 M accesses (16,000 a frame: GXFIFO 6.5 M writes, the divider and root registers 0.4-0.5 M each for the IRQ handler's save and restore at 207 interrupts a frame, AUXSPICNT,
+  IF/IME/IE). Samples: translated guest code 6 %, the runtime and devices 63 % (Machine::io_write 14 %, Machine::run 13 %, Machine::io_read 8 %, geometry advance 4 %, Machine::schedule 4 %,
+  Machine::fire 3 %, view rebuilds `sort_views`, `set_zone`, `remap` 4.5 % for 1,497 rebuilds), other modules 30 % (ntdll and KERNELBASE fiber switches 22 %, functions without unwind data 7 %, memcpy 1 %).
+  The benchmark target is 1.000 ms per complete frame with rendering; the machine alone is 1.07 ms. Step 6 proposals (none made): one event per geometry command is 83 % of the events (batch: the engine
+  needs an event only where a CPU or an interrupt can see a change: the half-full and empty crossings, idle for a GXSTAT poll, the VBlank release); give the constant-address I/O accesses the emitter
+  knows (GXFIFO, the divider) a direct handler call instead of the table search and width split; wake a polling CPU by what its loop reads rather than by every change (5.6 M slices, 11 M fiber
+  switches in 1,200 frames); run the muted mixer lazily (547 events a frame); rebuild the memory views only when CP15, WRAMCNT or VRAMCNT changed what they show; compute the card's word
+  readiness from the clock at the read instead of an event per word and per byte.
+
 ## Open items
 
-- Read the VBlank wait count `n` (halfword at `*0x0214CDB8`) at the first frame (above).
-- Decode how the ARM7 microphone handler (0x03805FC8) turns the requested rate into the timer 3 reload value.
-- The 508 run-time dispatches have no proven target set. A trace of a real run (step 3) will show which are used; they stay
-  in `transfer_classes.tsv`.
-- Unicorn is QEMU: it cannot say what the real cores do where its model differs (the exception file lists those cases and
-  GBATEK decides), and it has no ARM7TDMI. The ARM7's unpredictable multiply flags stay unpredictable.
+- Display capture (DISPCAPCNT start, first at frame 170, 275 starts in 1,200 frames) is the next stop of `run`; it needs the 2D renderer and the 3D output (step 4).
+- Step 5: the sound capture units write silence because the mixer is muted; their buffers are game-visible RAM, so compute the real mix even when muted ("muted" only means it is not sent to the host).
+  Step 5's audio comparison against hardware captures can also overturn the GetVolumeTable fitted step (`bios_tables.tsv`).
+- The ARM7 microphone handler's timer 3 reload (0x03805FC8, the requested 0x105D clocks per sample) is not reached in 1,200 frames; decode it when a run asks for the microphone.
+- The run-time dispatches have no proven target set; `run` lists the ones taken (`dispatch_targets_taken`).
+- The first resume of a new thread is not checked against the thread's entry.
+- Unicorn is QEMU: it cannot say what the real cores do where its model differs (the exception file lists those cases and GBATEK decides), and it has no ARM7TDMI.

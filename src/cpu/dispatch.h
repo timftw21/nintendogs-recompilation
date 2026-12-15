@@ -13,6 +13,7 @@
 // the resident one is not among them.
 
 #include <string>
+#include <vector>
 
 #include "cpu/context.h"
 #include "install/rom.h"
@@ -45,6 +46,10 @@ struct GuestTables {
     const GuestImageInfo* images;
     u32 image_count;
     u32 overlay_base, overlay_end;            // the shared region [overlay_base, overlay_end)
+    // The translated bodies of the functions the machine binds (knowledge/hints/bindings.tsv, kind wrap): the dispatch tables hold the bindings, these
+    // the code under them, so that a host address in a body maps to its guest function (guest backtraces). Sorted by address.
+    DispatchTable bound_bodies_arm9;
+    DispatchTable bound_bodies_arm7;
 };
 
 // Defined by the generated tables.cpp (the ndogs_guest library), not by the runtime.
@@ -75,6 +80,16 @@ int overlay_select(const s8* candidates, u32 resident);
 u32 dispatch_call(Context& c, u32 target, u32 site);
 // An indirect tail call: reads Context::jump_target and jump_site and tail-calls the target.
 u32 dispatch_jump(Context& c);
+
+// What a diagnostic run records about the indirect calls and branches that were dispatched at run time (knowledge/transfer_classes.tsv lists the sites):
+// each distinct (CPU, target) with the first calling site and a count. Off until dispatch_trace_enable; the table is preallocated.
+struct DispatchTrace {
+    u32 cpu = 0, target = 0, site = 0;
+    u64 count = 0;
+};
+void dispatch_trace_enable();
+u64 dispatch_trace_dropped();  // targets that did not fit the table
+std::vector<DispatchTrace> dispatch_trace_collect();
 
 // Names the program image holding `address` for `cpu` ("" when unknown or no tables are installed).
 std::string_view guest_image_at(Cpu cpu, u32 address);

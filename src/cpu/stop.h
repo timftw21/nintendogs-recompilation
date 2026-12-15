@@ -31,6 +31,13 @@ enum class StopReason : u32 {
     Breakpoint,             // BKPT
     MemoryFault,            // the host faulted on a guest access
     Internal,               // a runtime invariant failed
+    Hang,                   // both CPUs wait and nothing can wake them, or the watchdog found no progress
+    UnmappedAccess,         // a guest load or store at an address no view maps (the host faulted)
+    UnimplementedRegisterBit,  // an I/O register access whose value or width asks for behaviour nothing implements
+    ThreadFault,            // a guest thread switch that does not match what the SDK saved or loaded
+    OverlayMismatch,        // the bytes of a loaded overlay differ from the extracted image
+    ImageMismatch,          // RAM after the start-up code differs from the extracted images
+    MemoryLimit,            // the run passed the host memory limit (1 GiB private bytes)
 };
 
 const char* stop_reason_name(StopReason reason);
@@ -66,7 +73,13 @@ std::string stop_report_json(const Context& c, StopReason reason, const StopDeta
 
 // For the CPU checks: while an escape is set, a stop records its report in stop_info() and jumps back to the jmp_buf (std::longjmp)
 // instead of printing and ending the process. Generated code and the runtime hold no destructors, so the jump skips nothing.
+// Where a stop that names no guest pc (a device handler's) gets one: the guest address of the I/O instruction being handled, which the machine installs.
+using PcHint = u32 (*)(const Context& c);
+void stop_set_pc_hint(PcHint hint);
 void stop_set_escape(void* jump_buffer);  // a std::jmp_buf*, or null to clear
+// A guest backtrace for a stop report: a function returning the text of a JSON array (the machine installs one that maps the host stack to guest functions).
+using BacktraceProvider = std::string (*)();
+void stop_set_backtrace_provider(BacktraceProvider provider);
 // Where the report is also written (empty: stderr only).
 void stop_set_report_file(const std::string& path);
 // Called with the report text just before the process ends, so a harness can flush what it has.

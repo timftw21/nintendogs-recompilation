@@ -1,0 +1,32 @@
+kind	cpu	target	value	evidence
+word	both	0x027ff800	$chip_id	What the firmware leaves for a cartridge boot: the ROM chip ID at 0x027ff800, 0x027ff804 and their copies at 0x027ffc00, 0x027ffc04. melonDS NDS::SetupDirectBoot (src/NDS.cpp), the reference implementation of the hand-off, writes them; the ID is the manufacturer C2h and the chip size in MB minus 1 (GBATEK, DS Cartridge Protocol): 32 MB (header device capacity 8) gives 0x00001fc2. The game's PXI and boot-type code reads this area (0x027ffc00-0x027ffc40 in the generated code).
+word	both	0x027ff804	$chip_id	as above
+word	both	0x027ffc00	$chip_id	as above
+word	both	0x027ffc04	$chip_id	as above
+half	both	0x027ff808	$header_crc16	The header's own CRC-16 (header offset 0x15e) at 0x027ff808 and 0x027ffc08 (melonDS SetupDirectBoot).
+half	both	0x027ffc08	$header_crc16	as above
+half	both	0x027ff80a	$secure_crc16	The secure area CRC-16 (header offset 0x6c) at 0x027ff80a and 0x027ffc0a (melonDS SetupDirectBoot).
+half	both	0x027ffc0a	$secure_crc16	as above
+half	both	0x027ff850	0x5835	The value the firmware's boot code leaves in the boot check area (melonDS SetupDirectBoot writes 0x5835 at 0x027ff850 and 0x027ffc10). The SDK's boot-type routine 0x0207fb90 and the ARM7's 0x03803c50 read the halfword at 0x027ffc10.
+half	both	0x027ffc10	0x5835	as above
+half	both	0x027ffc30	0xffff	melonDS SetupDirectBoot writes 0xffff here (the SDK keeps its cartridge module information at 0x027ffc30; the ARM9 start-up code reads it, 0x02000cd0).
+half	both	0x027ffc40	0x0001	The boot indicator: melonDS SetupDirectBoot writes 1 here; the SDK's thread and boot code reads 0x027ffc40 (16 sites in the generated code).
+bytes	both	0x027ffe00	$header_copy	The firmware loads the cartridge header (0x170 bytes) to 0x027ffe00 (GBATEK, DS Cartridge Header: "loaded from ROM Addr 0 to Main RAM 27FFE00h on Power-up"; melonDS copies 0x170 bytes).
+bytes	both	0x027ffc80	$user_settings	The newer copy of the user settings, 0x70 bytes, at 0x027ffc80 (GBATEK, DS Firmware User Settings: "Current settings are at 27FFC80h"). The game's OS_GetOwnerInfo reads the colour, birthday, nickname length, message length and language from here.
+reg	arm9	r12	$entry	The firmware jumps to the entry with R12 = LR = the entry address (melonDS SetupDirectBoot).
+reg	arm9	lr	$entry	as above
+reg	arm9	sp_sys	0x03002f7c	The BIOS's stacks in the DTCM at 0x03000000 (melonDS SetupDirectBoot): system 0x03002f7c, IRQ 0x03003f80, SVC 0x03003fc0. The start-up code sets its own stacks before it uses any (0x0200080c-0x02000848).
+reg	arm9	sp_irq	0x03003f80	as above
+reg	arm9	sp_svc	0x03003fc0	as above
+reg	arm7	r12	$entry	As for the ARM9.
+reg	arm7	lr	$entry	as above
+reg	arm7	sp_sys	0x0380fd80	The ARM7's BIOS stacks in its WRAM (melonDS SetupDirectBoot): system 0x0380fd80, IRQ 0x0380ff80, SVC 0x0380ffc0; the start-up code sets its own (0x0238002c-0x02380058).
+reg	arm7	sp_irq	0x0380ff80	as above
+reg	arm7	sp_svc	0x0380ffc0	as above
+cp15	arm9	control	0x00052078	The control register the firmware leaves (melonDS SetupDirectBoot CP15Write 0x100): ITCM and DTCM enabled (bits 18 and 16), caches and the protection unit as the BIOS sets them.
+cp15	arm9	itcm	0x00000020	ITCM at 0, 32 MB region (melonDS: CP15Write 0x911, 0x00000020).
+cp15	arm9	dtcm	0x0300000a	DTCM at 0x03000000, 16 KiB (melonDS: CP15Write 0x910, 0x0300000a); the BIOS stacks above are in it.
+io	both	postflg	1	POSTFLG is 1 after the firmware's boot (melonDS SetupDirectBoot: PostFlag9 = PostFlag7 = 1).
+io	arm9	exmemcnt	0xe880	EXMEMCNT as the firmware leaves it (melonDS SetupDirectBoot: SetExMemCnt(0, 0xe880)).
+io	both	wramcnt	3	After reset the ARM7 owns all 32 KiB of shared WRAM (melonDS MapSharedWRAM(3); GBATEK, WRAMCNT).
+io	arm9	powcnt1	0x820f	POWCNT1 as the firmware leaves it: LCDs, both engines, 3D rendering and geometry on, engine A on the upper screen (melonDS NDS::SetupDirectBoot PowerControl9 = 0x820F; GBATEK, DS Power Control, bits 0-3, 9 and 15).

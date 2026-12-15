@@ -100,6 +100,14 @@ struct Stats {
     u64 plain_constant_sites = 0;        // a proven constant outside the I/O range: a plain access
     u64 literal_loads_folded = 0;        // a PC-relative load of a word in the image, emitted as an immediate
     u64 block_transfers = 0;
+    // Constant accesses to the part of the palette and OAM regions the machine does not mirror (0x05000800-0x05FFFFFF, 0x07000800-0x07FFFFFF):
+    // the evidence that the game never reaches those mirrors through an address the generator can prove (knowledge/video_mirror_sites.tsv).
+    struct MirrorSite {
+        int image = -1;
+        u32 site = 0, address = 0;
+        bool store = false;
+    };
+    std::vector<MirrorSite> video_mirror_sites;
     u64 byte_stores_to_video = 0;        // TODO step 3: the bus rules for byte writes to palette, OAM and VRAM
     u64 swi_sites = 0, cp15_sites = 0, cp15_noops = 0, mode_changes = 0, psr_transfers = 0;
     u64 interrupt_checks_entry = 0, interrupt_checks_back_edge = 0;

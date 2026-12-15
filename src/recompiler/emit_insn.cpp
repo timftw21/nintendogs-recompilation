@@ -374,7 +374,10 @@ std::string FunctionEmitter::io_load_text(u8 width, bool sign, const std::string
 
 void FunctionEmitter::mem_load(const std::string& dest, u8 width, bool sign, const std::string& a, std::optional<u32> k, bool) {
     if (k && !layout::is_io(*k)) {
-        if (!harvesting_) ++stats_.plain_constant_sites;
+        if (!harvesting_) {
+            ++stats_.plain_constant_sites;
+            if ((*k >= 0x05000800 && *k < 0x06000000) || (*k >= 0x07000800 && *k < 0x08000000)) stats_.video_mirror_sites.push_back({image_index_, cur_->addr, *k, false});
+        }
         set_dest(dest, plain_load(width, sign, lit(*k)));
         return;
     }
@@ -429,6 +432,7 @@ void FunctionEmitter::mem_store(u8 width, const std::string& a, std::optional<u3
         if (!harvesting_) {
             ++stats_.plain_constant_sites;
             if (width == 1 && *k >= 0x05000000 && *k < 0x08000000) ++stats_.byte_stores_to_video;
+            if ((*k >= 0x05000800 && *k < 0x06000000) || (*k >= 0x07000800 && *k < 0x08000000)) stats_.video_mirror_sites.push_back({image_index_, cur_->addr, *k, true});
         }
         line(plain_store(width, lit(*k), v));
         return;
@@ -748,7 +752,7 @@ void FunctionEmitter::note_unresolved_overlay(u32 target) {
 void FunctionEmitter::emit_back_edge_check() {
     if (!harvesting_) ++stats_.interrupt_checks_back_edge;
     line("back_edge_barrier();");
-    line(std::format("if (G_UNLIKELY(c.pending)) {{ {}irq_service(c, {}); {} }}", spill(false, true), site(), reload_text()));
+    line(std::format("if (G_UNLIKELY(c.pending)) {{ {}irq_service(c, {}); {} }}", spill(false, true), irq_site(cur_->addr), reload_text()));
 }
 
 void FunctionEmitter::emit_goto(u32 target) {

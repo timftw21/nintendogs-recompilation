@@ -194,8 +194,9 @@ GenerateSummary generate_program(const Program& program, const GenerateOptions& 
         std::string text = kHeader;
         for (const emit::IoStub& s : io_stubs) {
             const auto& [cpu, address, width, store] = s;
-            if (store) text += std::format("void {}(Context& c, u32 v, u32 pc) {{ io_unhandled(c, 0x{:08x}u, {}, true, v, pc); }}\n", emit::io_stub_name(s), address, width);
-            else text += std::format("u32 {}(Context& c, u32 pc) {{ io_unhandled(c, 0x{:08x}u, {}, false, 0, pc); }}\n", emit::io_stub_name(s), address, width);
+            // The register's handler is looked up by (CPU, address, width) in the machine's table (system/io.cpp); a register nothing implements stops there.
+            if (store) text += std::format("void {}(Context& c, u32 v, u32 pc) {{ io_write(c, 0x{:08x}u, {}, v, pc); }}\n", emit::io_stub_name(s), address, width);
+            else text += std::format("u32 {}(Context& c, u32 pc) {{ return io_read(c, 0x{:08x}u, {}, pc); }}\n", emit::io_stub_name(s), address, width);
             (void)cpu;
             ++summary.io_stubs;
         }
@@ -206,6 +207,22 @@ GenerateSummary generate_program(const Program& program, const GenerateOptions& 
     {
         std::string text = kHeader;
         for (const Table* t : tables) text += std::format("extern const DispatchEntry kDispatch_{0}[];\nextern const u32 kDispatch_{0}_count;\n", t->name);
+        // The translated bodies of the bound functions (BindKind::wrap), for the address map behind guest backtraces.
+        std::vector<std::pair<u32, std::string>> bodies[2];  // (address | thumb bit, name) per CPU, ARM9 first
+        for (const FnBody& f : program.functions) {
+            const Image& im = set.images[f.image];
+            const int cpu = im.cpu == Cpu::arm7 ? 7 : 9;
+            if (program.binding(cpu, f.entry) != BindKind::wrap) continue;
+            const std::string name = program.function_name(f.image, f.entry) + "_translated";
+            text += std::format("u32 {}(Context& c);\n", name);
+            bodies[cpu == 7].emplace_back(f.entry | (f.mode == Mode::thumb ? 1u : 0u), name);
+        }
+        for (int cpu = 0; cpu < 2; ++cpu) {
+            std::sort(bodies[cpu].begin(), bodies[cpu].end());
+            text += std::format("static const DispatchEntry kBoundBodies_{}[] = {{\n", cpu == 0 ? "arm9" : "arm7");
+            for (const auto& [key, name] : bodies[cpu]) text += std::format("    {{0x{:08x}u, {}}},\n", key, name);
+            text += bodies[cpu].empty() ? "    {0, nullptr},\n};\n" : "};\n";
+        }
         text += "\nstatic const GuestImageInfo kImages[] = {\n";
         for (const Image& im : set.images) {
             if (!im.code()) continue;
@@ -218,7 +235,8 @@ GenerateSummary generate_program(const Program& program, const GenerateOptions& 
         size_t code_images = 0;
         for (const Image& im : set.images)
             if (im.code()) ++code_images;
-        text += std::format("        kImages, {}, 0x{:08x}u, 0x{:08x}u,\n    }};\n    return tables;\n}}\n}}  // namespace ndogs\n", code_images, set.overlay_base, set.overlay_end);
+        text += std::format("        kImages, {}, 0x{:08x}u, 0x{:08x}u,\n", code_images, set.overlay_base, set.overlay_end);
+        text += std::format("        {{kBoundBodies_arm9, {}}},\n        {{kBoundBodies_arm7, {}}},\n    }};\n    return tables;\n}}\n}}  // namespace ndogs\n", bodies[0].size(), bodies[1].size());
         out.put("tables.cpp", text);
     }
 

@@ -1,0 +1,62 @@
+ndogs-video-snapshot, format version 1
+=======================================
+
+Written by `nintendogs-tool run --snapshot <list>` to data/local/snapshots/frame_<NNNNNN>_<tag>/, one directory per snapshot (data/ is never committed).
+The list is comma separated: frame numbers (frame f is the one that begins at the f-th VBlank, counting from 1), `first-display` (the first VBlank at which
+either screen shows its engine's picture: LCDs and the engine powered by POWCNT1 and the engine's display mode not "off") and `first-swap` (the VBlank at which the
+first SWAP_BUFFERS takes effect). The tag is `frame`, `first-display` or `first-swap`; a frame asked for in more than one way has the tags joined with `+`.
+
+Time of the snapshot: the start of that VBlank (scanline 192), before the VBlank's own DMA transfers and before the geometry engine executes anything more: the
+registers and memories are what the 192 visible lines of that frame were drawn from, and the logs hold everything that happened since the previous VBlank.
+Every multi-byte value is little endian. A change of this layout changes `version`.
+
+manifest.json
+    format           "ndogs-video-snapshot"
+    version          1
+    frame, virtual_cycle (master clock, 33,513,982 Hz), scanline, tag
+    files[]          file, bytes, sha256, what (the same description as below)
+    *_overflowed     a log that filled its fixed capacity (65,536 register writes, 16,384 DMA transfers, 1,048,576 geometry records) and dropped records
+    video_state      the decoded state: POWCNT1, which engine drives which screen, per screen the display mode, BG mode, enabled layers, BGxCNT values,
+                     whether BG0 is the 3D layer (engine A), master brightness; the 3D state (on, DISP3DCNT); each VRAM bank's VRAMCNT and what it is mapped as
+
+regs_engine_a.bin, regs_engine_b.bin   (0x70 bytes each)
+    The 2D engine registers as the game wrote them: byte i is the register byte at 0x04000000 + i (engine A) or 0x04001000 + i (engine B). DISPCNT is at 0x00,
+    BG0CNT-BG3CNT at 0x08-0x0F, BG scroll at 0x10-0x1F, the affine parameters and reference points at 0x20-0x3F, window registers 0x40-0x4B, MOSAIC 0x4C, BLDCNT 0x50,
+    BLDALPHA 0x52, BLDY 0x54, MASTER_BRIGHT 0x6C; engine A also holds DISP3DCNT (0x60), DISPCAPCNT (0x64) and DISP_MMEM_FIFO (0x68). Registers the hardware makes
+    write-only are stored too. DISPSTAT and VCOUNT are not 2D engine registers and are not here.
+
+vram_bank_a.bin ... vram_bank_i.bin   (sizes 128K, 128K, 128K, 128K, 64K, 16K, 16K, 32K, 16K)
+    Each VRAM bank's raw bytes whatever its mapping; manifest.video_state.vram_banks gives each bank's VRAMCNT and what it is mapped as (GBATEK, DS Memory
+    Control: VRAMCNT_A-I, bits 0-2 MST, 3-4 OFS, 7 enable).
+
+palette.bin   (2048 bytes)
+    engine A BG palette 0x000 (256 colours of 15 bits), engine A OBJ palette 0x200, engine B BG palette 0x400, engine B OBJ palette 0x600.
+
+oam.bin   (2048 bytes)
+    The OAM: 128 entries of 4 halfwords per engine (engine A 0x000-0x3FF, engine B 0x400-0x7FF); every fourth halfword of the entries is also a rotation/scaling parameter.
+
+gx_control.bin   (1024 bytes)
+    Byte i is the 3D control register byte at 0x04000000 + i for the write-only registers the game wrote: EDGE_COLOR 0x330 (16 bytes), ALPHA_TEST_REF 0x340,
+    CLEAR_COLOR 0x350, CLEAR_DEPTH 0x354, CLRIMAGE_OFFSET 0x356, FOG_COLOR 0x358, FOG_OFFSET 0x35C, FOG_TABLE 0x360 (32 bytes), TOON_TABLE 0x380 (64 bytes),
+    DISP_1DOT_DEPTH 0x610 (stored at index 0x210: its address modulo 0x400). The file covers 0x04000000-0x040003FF. DISP3DCNT is in regs_engine_a.bin.
+
+gx_commands_since_swap.bin, gx_commands_previous_frame.bin   (records of 8 bytes: u32 command id, u32 parameter)
+    The geometry commands the engine executed, in order, one record per parameter word (a command with no parameter has one record with 0; a command with N
+    parameters has N records with the same id). Ids are GBATEK's: 0x10 MTX_MODE ... 0x50 SWAP_BUFFERS ... 0x72 VEC_TEST.
+    since_swap       the records executed since the previous SWAP_BUFFERS (the frame being built)
+    previous_frame   the records of the stream that ended with the previous SWAP_BUFFERS, that SWAP_BUFFERS (id 0x50) as its last record: the commands that produced
+                     the picture that swap shows
+    Matrices and vertices are not processed by the machine: the stream is the renderer's input.
+
+display_writes.bin   (records of 12 bytes)
+    u16 scanline; u16 register offset (0x000-0x06F engine A, 0x1000-0x106F engine B); u8 width in bytes; u8 source (0 ARM9, 1 ARM7, 2 a DMA channel); u16 reserved
+    (0); u32 value (as stored, after the register's write mask). Every 2D register write since the previous VBlank, in order. Scanlines 192-262 belong to the previous
+    frame's VBlank (they set up this frame); 0-191 are this frame's visible lines. A renderer applies a record to its register copy when it reaches that scanline.
+
+dma_log.bin   (records of 20 bytes)
+    u16 scanline; u8 cpu (0 ARM9, 1 ARM7); u8 channel; u32 control (as the game wrote it, including the enable bit); u32 source; u32 destination; u32 units (halfwords or
+    words moved by this transfer). Every DMA transfer since the previous VBlank: HBlank DMAs into registers, palette, OAM or VRAM happen between scanlines and are not
+    visible in the final bytes of palette.bin, oam.bin and the VRAM banks; the log says when.
+
+Limits: writes to palette, OAM and VRAM by the CPUs are not logged (only the final bytes and the DMA transfers are); a game that changes them mid-frame by CPU
+stores from an HBlank interrupt is not reproduced by this format (the display_writes log covers registers only).

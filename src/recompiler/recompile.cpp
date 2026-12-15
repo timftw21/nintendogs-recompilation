@@ -236,6 +236,43 @@ void write_summary(JsonWriter& json, const CodeAnalysis& a, const Program& progr
     json.end_array();
 }
 
+// knowledge/hints/bindings.tsv (hand-written, each row with its evidence): the SDK functions the runtime takes part in. A row names a
+// function by CPU and address; the emitter then calls bind_<tag>_<address> from that function (see BindKind). A row for an address that
+// is not a function entry of the program is an error: the evidence went stale.
+void load_bindings(const fs::path& file, Program& program) {
+    if (!fs::exists(file)) return;
+    const std::vector<u8> bytes = read_file(file);
+    const std::string text(bytes.begin(), bytes.end());
+    size_t at = text.find('\n');
+    if (at == std::string::npos) return;
+    ++at;
+    while (at < text.size()) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::vector<std::string> cells;
+        for (size_t cell = at; cell <= end;) {
+            const size_t tab = text.find('\t', cell);
+            const size_t stop = std::min(tab == std::string::npos ? end : tab, end);
+            cells.push_back(text.substr(cell, stop - cell));
+            if (stop >= end) break;
+            cell = stop + 1;
+        }
+        at = end + 1;
+        if (cells.size() < 5 || cells[0].empty()) continue;
+        const int cpu = cells[0] == "arm7" ? 7 : cells[0] == "arm9" ? 9 : 0;
+        const u32 address = static_cast<u32>(std::strtoul(cells[1].c_str(), nullptr, 0));
+        const BindKind kind = cells[2] == "wrap" ? BindKind::wrap : cells[2] == "native" ? BindKind::native : BindKind::none;
+        if (cpu == 0 || kind == BindKind::none) fail("{}: a binding row names '{}' '{}' (the CPU is arm9 or arm7, the kind wrap or native)", display(file), cells[0], cells[2]);
+        bool found = false;
+        for (const FnBody& f : program.functions) {
+            const Cpu fcpu = program.set->images[f.image].cpu;
+            if (f.entry == address && (fcpu == Cpu::arm7 ? 7 : 9) == cpu) found = true;
+        }
+        if (!found) fail("{}: no function of the {} program starts at 0x{:08x} (binding '{}')", display(file), cells[0], address, cells[3]);
+        program.bindings[{cpu, address}] = kind;
+    }
+}
+
 }  // namespace
 
 int command_recompile(const InstallPaths& paths, const RecompileOptions& options, JsonWriter& result) {
@@ -245,7 +282,8 @@ int command_recompile(const InstallPaths& paths, const RecompileOptions& options
 
     const CodeAnalysis analysis = analyze_code(paths);
     std::println(stderr, "recompile: explored in {:.1f} s; building the function bodies", seconds_since(start));
-    const Program program = build_program(analysis.set, analysis.x);
+    Program program = build_program(analysis.set, analysis.x);
+    load_bindings(paths.knowledge / "hints" / "bindings.tsv", program);
     if (options.stage == "tests") {
         // The CPU tests against Unicorn (emit_tests.cpp): they come from the same program map and emitter as the game code.
         TestsOptions to;
@@ -328,6 +366,16 @@ int command_recompile(const InstallPaths& paths, const RecompileOptions& options
                                 p.address && layout::is_io(p.address) ? io_register_label(im.cpu, p.address) : std::string(), text_at(p.image, p.load), exit, p.bounded ? "yes" : "no");
         }
         write_text(paths.knowledge / "polling_loops.tsv", loops);
+        // Constant accesses to the palette and OAM addresses the machine does not mirror (platform-bindings.tsv): the generator's evidence.
+        std::vector<emit::Stats::MirrorSite> mirrors = stats.video_mirror_sites;
+        std::sort(mirrors.begin(), mirrors.end(), [](const auto& x, const auto& y) { return std::tie(x.image, x.site, x.address, x.store) < std::tie(y.image, y.site, y.address, y.store); });
+        mirrors.erase(std::unique(mirrors.begin(), mirrors.end(), [](const auto& x, const auto& y) { return std::tie(x.image, x.site, x.address, x.store) == std::tie(y.image, y.site, y.address, y.store); }), mirrors.end());
+        std::string mirror_tsv = "cpu\timage\tsite\taddress\taccess\n";
+        for (const auto& s : mirrors) {
+            const Image& im = analysis.set.images[s.image];
+            mirror_tsv += std::format("{}\t{}\t0x{:08x}\t0x{:08x}\t{}\n", cpu_name(im.cpu), im.name, s.site, s.address, s.store ? "store" : "load");
+        }
+        write_text(paths.knowledge / "video_mirror_sites.tsv", mirror_tsv);
     }
 
     const bool covered = program.orphan_instructions == 0;

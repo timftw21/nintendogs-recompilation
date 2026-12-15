@@ -1,0 +1,165 @@
+#pragma once
+// What the devices of the machine share (DESIGN.txt section 3): the entry points the scheduler, the display timing and the other devices call.
+
+#include <filesystem>
+#include <memory>
+
+#include "system/machine.h"
+
+namespace ndogs {
+
+// A timer overflow event (system/timers.cpp). `seq` identifies the event: a timer rewritten since leaves it stale.
+void timer_event(Machine& m, u32 arg, u64 seq, u64 time);
+// The master clock ticks one timer of `cpu` has made by cycle `now` (the counter the register reads).
+u32 timer_counter(const Machine& m, int cpu, int n);
+
+// DMA channels that wait for a start event: 1 VBlank, 2 HBlank, 3 the start of a display line, 4 main memory display, 5 the DS card, 7 the geometry FIFO.
+void dma_trigger(Machine& m, int mode);
+// The card's data-ready: the channels in the DS card start mode (timing 5 on the ARM9, 2 on the ARM7) move one word each.
+void dma_trigger_card(Machine& m);
+
+void math_reset();
+void math_counts(u64& divisions, u64& roots);  // the divider and square-root unit's state (one machine at a time)
+
+// SPI (ARM7) transfers, the sound mixer and the card bus finish their steps here.
+void spi_event(Machine& m, u64 time);
+void sound_event(Machine& m, u64 time);
+void card_event(Machine& m, u32 arg, u64 time);
+void wifi_event(Machine& m, u32 arg, u64 time);
+// The geometry engine (system/geometry.cpp): advances to `time`, then raises the FIFO interrupt and the DMA request its state calls for.
+void geometry_event(Machine& m, u64 time);
+// IF bit 21 stays set while the FIFO condition of GXSTAT bits 30-31 holds (an acknowledge does not clear it).
+void geometry_irq_hold(Machine& m);
+// The wireless window 0x04800000-0x0480FFFF: true when handled (value in/out), false when the address is not wireless.
+bool wifi_access(Machine& m, int cpu, bool write, u32 address, u32 width, u32& value);
+bool wifi_models(u32 address);
+bool wifi_touched(Machine& m, u32 address);
+// Writes the backup image to `file` if the game changed it.
+void card_save_flush(Machine& m, const std::filesystem::path& file);
+
+// The ARM7's serial devices and the RTC (system/arm7.cpp).
+struct Arm7State {
+    // SPI (GBATEK, DS Serial Peripheral Interface Bus)
+    u16 spicnt = 0;
+    u8 spi_in = 0;                  // the byte the last transfer received
+    bool spi_busy = false;
+    u64 spi_seq = 0;
+    // firmware flash
+    enum class Flash : u8 { idle, address, data, status } flash = Flash::idle;
+    u8 flash_command = 0;
+    u32 flash_address = 0;
+    int flash_address_bytes = 0;
+    bool flash_write_enable = false;
+    // power management
+    u8 power_regs[8] = {0x0D, 0, 0, 0, 0, 0, 0, 0};
+    int power_phase = 0;            // 0 waiting for the index, 1 for the data
+    u8 power_index = 0;
+    bool power_read = false;
+    // touch screen controller
+    u32 tsc_stream = 0;
+    bool touch_down = false;
+    u16 touch_x = 0, touch_y = 0;   // 12-bit readings when down
+    u16 aux = 0x800;                // the microphone's reading (silence)
+    // RTC (GBATEK, DS Real-Time Clock)
+    u16 rtc_io = 0;                 // the register as last written
+    bool rtc_cs = false, rtc_sck = true;
+    int rtc_bits = 0, rtc_phase = 0;   // bits shifted in the current byte, 0 command / 1 data
+    u8 rtc_shift = 0, rtc_command = 0, rtc_out = 0, rtc_byte = 0, rtc_bytes_left = 0;
+    u8 rtc_buffer[7] = {};
+    int rtc_buffer_at = 0;
+    u8 rtc_status1 = 0, rtc_status2 = 0, rtc_free = 0, rtc_adjust = 0, rtc_alarm1[3] = {}, rtc_alarm2[3] = {}, rtc_int1_freq = 0;
+    s64 rtc_offset_seconds = 0;     // set by a write of the date and time
+    u16 rcnt = 0x8000;
+};
+
+// The sound hardware (system/sound.cpp, GBATEK "DS Sound"): 16 channels and two capture units, stepped by a mixer on the virtual clock at 32,728.5 Hz
+// (33,513,982 / 1024). The mixer produces no output (muted), but every channel's state the ARM7's driver can read (start/busy, position, loop) is exact.
+struct SoundChannel {
+    u32 control = 0, source = 0, length = 0;
+    u16 timer = 0, loop_start = 0;
+    u64 position = 0;       // in samples from the start of the data
+    u64 accumulated = 0;    // master cycles toward the next sample
+    bool playing = false;
+    u32 adpcm_header = 0;
+};
+struct SoundState {
+    SoundChannel channel[16];
+    u16 control = 0, bias = 0x200;
+    u8 capture_control[2] = {};
+    u32 capture_destination[2] = {};
+    u16 capture_length[2] = {};
+    u64 capture_position[2] = {};
+    bool mixer_scheduled = false;
+    u64 mixer_time = 0;     // the cycle the next mixer step falls at
+    u64 steps = 0;          // mixer steps taken
+    u32 active_channels = 0;
+};
+// Writes a SOUNDxCNT register (also for the selftests).
+void sound_channel_control_write(Machine& m, int channel, u32 value);
+
+// The geometry engine's command side (system/geometry.cpp, GBATEK "DS 3D Geometry Commands", "DS 3D Status", "DS 3D Matrix Stack"): the command FIFO with its
+// pipe, the packed-command parser, the matrix-stack pointers GXSTAT shows, and the timing of each command. Vertices, matrices and polygons are not
+// processed here (the CPU geometry engine of DESIGN.txt section 4 does that for the renderer); nothing the boot path reads depends on them.
+struct GeometryState {
+    struct Entry {
+        u8 cmd = 0;
+        u32 param = 0;
+        u64 arrival = 0;
+    };
+    static constexpr u32 kRing = 2048;  // fixed: the FIFO's 256 entries and the pipe, with room for the DMA's overfill (GBATEK warns of it)
+    Entry ring[kRing];
+    u32 head = 0, size = 0;
+    // the GXFIFO word parser
+    u32 packed = 0;
+    int packed_left = 0, params_left = 0;
+    u8 current_cmd = 0;
+    // the engine
+    u64 engine_time = 0;        // when it finishes what it has started
+    u64 stack_busy_until = 0;
+    u64 event_time = 0;         // the next Geometry event already scheduled (0: none)
+    // matrix stacks and status
+    u8 matrix_mode = 0;
+    u8 projection_level = 0, position_level = 0, texture_level = 0;
+    bool stack_error = false;
+    u8 irq_mode = 0;            // GXSTAT bits 30-31
+    u64 executed = 0, swaps = 0;
+    u32 polygon_attr = 0;
+    // 3D control registers the renderer reads in step 4 (all write-only on the hardware)
+    u8 control[0x400] = {};
+};
+// Pushes one GXFIFO word, or one write to a command port (command `cmd`, 0 for the GXFIFO itself).
+void geometry_write(Machine& m, int cpu, u8 cmd, u32 value);
+// GXSTAT as the hardware reads it now.
+u32 geometry_status(Machine& m);
+
+// The card bus (system/card.cpp, GBATEK "DS Cartridge I/O Ports", "DS Cartridge Protocol", "DS Cartridge Backup", "DS Firmware Serial Flash Memory").
+struct CardState {
+    // The ROM side: a block transfer started by ROMCTRL bit 31 sends the eight command bytes, waits the gap, then delivers the block one word at a time.
+    u16 auxcnt = 0;
+    u32 romctrl = 0;
+    u8 command[8] = {};
+    bool busy = false;          // ROMCTRL bit 31
+    bool word_ready = false;    // ROMCTRL bit 23
+    u32 word = 0;
+    u32 block_bytes = 0, delivered = 0;
+    u8 kind = 0;                // the command's class (see card.cpp)
+    u32 address = 0;
+    const std::vector<u8>* rom = nullptr;
+    u32 chip_id = 0;
+    // The backup flash on the card's SPI bus (AUXSPICNT bit 13): ST M45PE20-style, 256 KiB, pages of 256 bytes, sectors of 64 KiB.
+    std::vector<u8> save;
+    bool save_dirty = false;
+    u8 spi_in = 0;
+    bool spi_busy = false;
+    enum class Flash : u8 { idle, address, data, status, ignore } flash = Flash::idle;
+    u8 flash_command = 0;
+    u32 flash_address = 0;
+    int flash_address_bytes = 0;
+    bool write_enable = false, write_in_progress = false;
+    u64 write_seq = 0;
+    std::vector<u8> page;       // the bytes of a page write or program in flight
+    u32 page_start = 0;
+    bool deep_power_down = false;
+};
+
+}  // namespace ndogs

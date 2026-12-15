@@ -324,6 +324,37 @@ PollKind kind_of_register(Cpu cpu, u32 address) {
 
 }  // namespace
 
+bool FunctionEmitter::is_reading_call(const Inst& call) const {
+    if (call.insn->flow != Flow::call) return false;
+    const Resolved r = prog_.resolve(image_index_, call.insn->target, call.insn->target_mode);
+    if (r.kind != Resolved::Kind::function) return false;
+    const FnBody* body = prog_.find(r.image, r.address);
+    if (!body) return false;
+    const Image& im = prog_.set->images[r.image];
+    bool loads = false;
+    for (const u32 address : body->addresses) {
+        const Insn& insn = prog_.x->code[r.image].at(address);
+        if (insn.flow == Flow::call || insn.flow == Flow::indirect_call || insn.flow == Flow::indirect_branch || insn.flow == Flow::swi || insn.flow == Flow::exception_return || insn.flow == Flow::trap) return false;
+        const Op op = decode_op(insn, im.isa());
+        switch (op.kind) {
+            case Kind::dp: case Kind::mul: case Kind::b: case Kind::mrs: break;
+            case Kind::bx:
+                if (insn.flow != Flow::ret) return false;
+                break;
+            case Kind::ldst:
+                if (!op.load || op.width == 8) return false;
+                loads = true;
+                break;
+            case Kind::ldm:
+                if (!op.load) return false;
+                loads = true;
+                break;
+            default: return false;
+        }
+    }
+    return loads;
+}
+
 void FunctionEmitter::find_polling_loops() {
     const size_t n = insts_.size();
     std::vector<std::vector<int>> preds(n);
@@ -333,7 +364,18 @@ void FunctionEmitter::find_polling_loops() {
     for (size_t i = 0; i < n; ++i)
         for (const int s : insts_[i].succ)
             if (insts_[s].addr <= insts_[i].addr) by_head[s].push_back(static_cast<int>(i));
+    // A head several back-edges return to may hold a wait inside a larger loop (an inner polling loop whose exit continues the outer one): the union of the
+    // loops is tried first, then each back-edge's own loop.
+    std::vector<std::pair<int, std::vector<int>>> groups;
     for (const auto& [head, sources] : by_head) {
+        groups.emplace_back(head, sources);
+        if (sources.size() > 1)
+            for (const int one : sources) groups.emplace_back(head, std::vector<int>{one});
+    }
+    for (const auto& [head, sources] : groups) {
+        bool already = true;
+        for (const int b : sources) already = already && insts_[b].poll >= 0;
+        if (already) continue;
         // The natural loop: everything that reaches a back-edge without passing the head.
         std::set<int> loop{head};
         std::vector<int> work(sources.begin(), sources.end());
@@ -345,12 +387,13 @@ void FunctionEmitter::find_polling_loops() {
         }
         // Only reads, arithmetic and conditional branches: no store, call, SWI, coprocessor or PSR write.
         bool pure = true, exit_by_condition = false;
-        std::vector<int> loads;
+        std::vector<int> loads, reading_calls;
         u16 written = 0;
         for (const int m : loop) {
             const Inst& in = insts_[m];
             switch (in.op.kind) {
                 case Kind::dp: case Kind::mul: case Kind::b: case Kind::mrs: break;
+                case Kind::bl: break;  // a call: below, where it must be a call that only reads memory
                 case Kind::ldst:
                     if (!in.op.load || in.op.width == 8) pure = false;
                     else loads.push_back(m);
@@ -358,7 +401,8 @@ void FunctionEmitter::find_polling_loops() {
                 case Kind::swp: loads.push_back(m); break;  // an acquire loop on a lock word
                 default: pure = false; break;
             }
-            if (in.insn->flow == Flow::call || in.insn->flow == Flow::indirect_call || in.insn->flow == Flow::swi) pure = false;
+            if (in.insn->flow == Flow::call && is_reading_call(in)) reading_calls.push_back(m);
+            else if (in.insn->flow == Flow::call || in.insn->flow == Flow::indirect_call || in.insn->flow == Flow::swi) pure = false;
             if (in.op.kind == Kind::dp && in.op.rd == 15) pure = false;
             written |= in.insn->writes;
             // An exit: a successor outside the loop from a conditional instruction.
@@ -367,7 +411,7 @@ void FunctionEmitter::find_polling_loops() {
             if (in.op.cond != 14 && in.falls && !loop.contains(index_at(in.addr + in.insn->size))) exit_by_condition = true;
             if (in.op.cond != 14 && (in.insn->flow == Flow::ret || in.insn->flow == Flow::branch) && in.succ.empty()) exit_by_condition = true;
         }
-        if (!pure || loads.empty() || !exit_by_condition) continue;
+        if (!pure || (loads.empty() && reading_calls.empty()) || !exit_by_condition) continue;
         // Registers the loop carries from one iteration to the next: read before the loop's first write of them, in address order.
         u16 carried = 0, seen_written = 0;
         for (const int m : loop) {
@@ -417,6 +461,14 @@ void FunctionEmitter::find_polling_loops() {
             break;
         }
         cur_ = nullptr;
+        if (!found && !reading_calls.empty()) {
+            // The loop calls a function that reads the shared word for it (the SDK's PXI_IsCallbackReady, for one): a wait on memory.
+            p.kind = "memory";
+            p.kind_id = static_cast<u32>(PollKind::memory);
+            p.address = 0;
+            p.load = insts_[reading_calls.front()].addr;
+            found = true;
+        }
         if (!found) continue;
         p.bounded = carried != 0;
         if (p.bounded && p.kind == "memory") continue;  // a counted loop over memory is not a wait
@@ -646,9 +698,18 @@ void FunctionEmitter::emit_all() {
 
 std::string FunctionEmitter::assemble() {
     std::string out;
-    out += std::format("// {} 0x{:08x} {}{}\n", image_.label(), fn_.entry, mode_name(fn_.mode), fn_.source == Source::irq_handler ? " irq handler" : "");
-    out += std::format("u32 {}(Context& c) {{\n", test_ ? test_name_ : prog_.function_name(image_index_, fn_.entry));
-    out += std::format("    if (G_UNLIKELY(c.pending)) irq_service(c, {});\n", lit(fn_.entry));
+    const std::string name = test_ ? test_name_ : prog_.function_name(image_index_, fn_.entry);
+    const BindKind bound = test_ ? BindKind::none : prog_.binding(image_.cpu == Cpu::arm7 ? 7 : 9, fn_.entry);
+    // The binding comes first, so that a host address inside the translated body that follows lies after the function's own symbol (the address map
+    // behind guest backtraces maps a host address to the nearest function entry below it).
+    if (bound == BindKind::wrap) {
+        out += std::format("u32 {}_translated(Context& c);\nu32 bind_{}(Context& c, GuestFn translated);\nu32 {}(Context& c) {{ return bind_{}(c, {}_translated); }}\n\n", name, name, name, name, name);
+    } else if (bound == BindKind::native) {
+        out += std::format("u32 bind_{}(Context& c);\nu32 {}(Context& c) {{ return bind_{}(c); }}\n\n", name, name, name);
+    }
+    out += std::format("// {} 0x{:08x} {}{}{}\n", image_.label(), fn_.entry, mode_name(fn_.mode), fn_.source == Source::irq_handler ? " irq handler" : "", bound != BindKind::none ? " (bound natively)" : "");
+    out += std::format("u32 {}(Context& c) {{\n", bound != BindKind::none ? name + "_translated" : name);
+    out += std::format("    if (G_UNLIKELY(c.pending)) irq_service(c, {});\n", irq_site(fn_.entry));
     std::vector<std::string> items;
     for (int r = 0; r < 15; ++r)
         if (((used_ | defd_) >> r) & 1) items.push_back(std::format("r{} = c.r[{}]", r, r));

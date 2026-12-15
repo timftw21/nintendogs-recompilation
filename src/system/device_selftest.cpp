@@ -1,0 +1,533 @@
+// Known-answer self tests of the devices (DESIGN.txt section 8). Every expected value comes from GBATEK's description of the hardware (the page named at
+// each group) or from a computation done here by hand, never from the code under test.
+
+#include <csetjmp>
+#include <cstdio>
+#include <filesystem>
+
+#include "common/selftest.h"
+#include "cpu/arena.h"
+#include "system/devices.h"
+#include "system/firmware.h"
+#include "system/machine.h"
+#include "system/observe.h"
+#include "cpu/stop.h"
+#include "common/file.h"
+
+// The generated code's binding of cpu_copy32 (system/threads.cpp).
+ndogs::u32 bind_a9_0206cc0c(ndogs::Context& c, ndogs::GuestFn translated);
+
+namespace ndogs {
+
+namespace {
+
+u32 never_translated(Context&) { return 0xDEAD; }
+
+struct Rig {
+    Machine m;
+    Rig() : m(MachineOptions{}) { m.current_cpu = -1; }
+    explicit Rig(const MachineOptions& o) : m(o) { m.current_cpu = -1; }  // no CPU fiber is running: a device that would wait for the scheduler must not
+    void w(int cpu, u32 a, u32 width, u32 v) { m.io_write(*m.ctx[cpu], a, width, v, 0); }
+    u32 r(int cpu, u32 a, u32 width) { return m.io_read(*m.ctx[cpu], a, width, 0); }
+    u8* mem(Cpu cpu, u32 a) { return arena_ptr(cpu, a); }
+    u32 rd(Cpu cpu, u32 a) {
+        u32 v;
+        std::memcpy(&v, mem(cpu, a), 4);
+        return v;
+    }
+    void wr(Cpu cpu, u32 a, u32 v) { std::memcpy(mem(cpu, a), &v, 4); }
+};
+
+}  // namespace
+
+void device_selftests(const CheckFn& check) {
+    // ---- the divider and the square-root unit (GBATEK, DS Maths)
+    {
+        Rig t;
+        auto divide = [&](u32 mode, s64 n, s64 d, s64& q, s64& rem) {
+            t.w(0, 0x04000280, 2, mode);
+            t.w(0, 0x04000290, 4, static_cast<u32>(n));
+            t.w(0, 0x04000294, 4, static_cast<u32>(static_cast<u64>(n) >> 32));
+            t.w(0, 0x04000298, 4, static_cast<u32>(d));
+            t.w(0, 0x0400029C, 4, static_cast<u32>(static_cast<u64>(d) >> 32));
+            q = static_cast<s64>(static_cast<u64>(t.r(0, 0x040002A0, 4)) | (static_cast<u64>(t.r(0, 0x040002A4, 4)) << 32));
+            rem = static_cast<s64>(static_cast<u64>(t.r(0, 0x040002A8, 4)) | (static_cast<u64>(t.r(0, 0x040002AC, 4)) << 32));
+        };
+        s64 q, rem;
+        divide(0, 100, 7, q, rem);
+        check("DIV mode 0: 100 / 7 = 14 remainder 2, never busy", q == 14 && rem == 2 && !(t.r(0, 0x04000280, 2) & 0x8000));
+        divide(0, -100, 7, q, rem);
+        check("DIV mode 0: -100 / 7 = -14 remainder -2 (the quotient truncates toward zero), both sign-extended to 64 bits", q == -14 && rem == -2);
+        divide(0, 5, 0, q, rem);
+        check("DIV mode 0 by zero: the remainder is the numerator, the quotient -1 with the upper 32 bits inverted (0x00000000FFFFFFFF), DIVCNT bit 14 set", rem == 5 && static_cast<u64>(q) == 0x00000000FFFFFFFFull && (t.r(0, 0x04000280, 2) & 0x4000));
+        divide(0, -5, 0, q, rem);
+        check("DIV mode 0 by zero with a negative numerator: the quotient is +1 with the upper 32 bits inverted (0xFFFFFFFF00000001)", rem == -5 && static_cast<u64>(q) == 0xFFFFFFFF00000001ull);
+        divide(0, static_cast<s32>(0x80000000), -1, q, rem);
+        check("DIV mode 0: -2^31 / -1 gives 0x0000000080000000 (-MAX, upper half inverted), remainder 0", static_cast<u64>(q) == 0x0000000080000000ull && rem == 0);
+        divide(1, 0x100000000ll, 3, q, rem);
+        check("DIV mode 1 (64 / 32): 2^32 / 3 = 0x55555555 remainder 1", q == 0x55555555 && rem == 1);
+        divide(2, -0x100000000ll * 5, 0x100000000ll, q, rem);
+        check("DIV mode 2 (64 / 64): -5 * 2^32 / 2^32 = -5 remainder 0, the zero flag clear", q == -5 && rem == 0 && !(t.r(0, 0x04000280, 2) & 0x4000));
+        divide(2, 7, 0, q, rem);
+        check("DIV mode 2 by zero: the quotient is -1 (all 64 bits), the remainder the numerator", q == -1 && rem == 7);
+        divide(2, INT64_MIN, -1, q, rem);
+        check("DIV mode 2: -2^63 / -1 stays -2^63 (the overflow), remainder 0", q == INT64_MIN && rem == 0);
+        auto root = [&](u32 mode, u64 param) {
+            t.w(0, 0x040002B0, 2, mode);
+            t.w(0, 0x040002B8, 4, static_cast<u32>(param));
+            t.w(0, 0x040002BC, 4, static_cast<u32>(param >> 32));
+            return t.r(0, 0x040002B4, 4);
+        };
+        check("SQRT: 32-bit mode 0x10000 -> 0x100, 99 -> 9, 2 -> 1 (the integer part)", root(0, 0x10000) == 0x100 && root(0, 99) == 9 && root(0, 2) == 1);
+        check("SQRT: 64-bit mode 2^32 -> 2^16, 2^64-1 -> 2^32-1, and the 32-bit mode ignores the upper word", root(1, 1ull << 32) == 0x10000 && root(1, ~0ull) == 0xFFFFFFFFu && root(0, 0x100000000ull + 16) == 4);
+    }
+    // ---- timers (GBATEK, DS Timers): the counter is the reload plus the elapsed cycles over the prescaler
+    {
+        Rig t;
+        t.w(0, 0x04000100, 2, 0xFFF0);
+        t.w(0, 0x04000102, 2, 0x00C0);  // enable, IRQ, prescaler 1
+        t.m.now = 10;
+        check("TM0 counts one per master cycle at prescaler 1: reload FFF0h, after 10 cycles FFFAh", t.r(0, 0x04000100, 2) == 0xFFFA);
+        t.w(0, 0x04000104, 2, 0x0000);
+        t.w(0, 0x04000106, 2, 0x0081);  // enable, prescaler 64
+        t.m.now = 10 + 128;
+        check("TM1 at prescaler 64 counts 128 cycles as 2", t.r(0, 0x04000104, 2) == 2);
+        timer_event(t.m, 0, t.m.timer[0][0].seq, 16);
+        check("an overflow reloads the counter and raises the timer's interrupt", t.m.ifl[0] & irq::Timer0);
+        t.w(0, 0x04000108, 2, 0xFFFF);
+        t.w(0, 0x0400010A, 2, 0x00C4);  // timer 2: cascade, IRQ... (counts timer 1's overflows)
+        timer_event(t.m, 1, t.m.timer[0][1].seq, 20000);
+        check("a cascaded timer counts the previous timer's overflows (here the first count: FFFFh + 1 overflows it)", (t.m.ifl[0] & (irq::Timer0 << 2)) != 0);
+    }
+    // ---- DMA (GBATEK, DS DMA Transfers)
+    {
+        Rig t;
+        for (u32 i = 0; i < 4; ++i) t.wr(Cpu::arm9, 0x02000000 + 4 * i, 0x11111111u * (i + 1));
+        t.w(0, 0x040000D4, 4, 0x02000000);
+        t.w(0, 0x040000D8, 4, 0x02000100);
+        t.w(0, 0x040000DC, 4, 0x84000004);  // 4 words, 32-bit, enable, immediate
+        bool same = true;
+        for (u32 i = 0; i < 4; ++i) same = same && t.rd(Cpu::arm9, 0x02000100 + 4 * i) == 0x11111111u * (i + 1);
+        check("DMA3 immediate: four words copied, the enable bit cleared afterwards", same && !(t.r(0, 0x040000DC, 4) & 0x80000000u));
+        t.wr(Cpu::arm9, 0x02000200, 0xCAFEBABE);
+        t.w(0, 0x040000D4, 4, 0x02000200);
+        t.w(0, 0x040000D8, 4, 0x02000300);
+        t.w(0, 0x040000DC, 4, 0x85000008);  // control 8500h: enable, 32-bit units, source fixed (bits 7-8 = 2); 8 words
+        bool fill = true;
+        for (u32 i = 0; i < 8; ++i) fill = fill && t.rd(Cpu::arm9, 0x02000300 + 4 * i) == 0xCAFEBABE;
+        check("DMA with a fixed source fills: eight words of CAFEBABEh", fill);
+        t.wr(Cpu::arm9, 0x02000400, 0x01020304);
+        t.w(0, 0x040000B0, 4, 0x02000400);
+        t.w(0, 0x040000B4, 4, 0x02000500);
+        t.w(0, 0x040000B8, 4, 0x90000001);  // VBlank start (bits 12-13 = 1), 1 word, 16-bit units? bit 10 clear: two bytes
+        const bool waiting = t.rd(Cpu::arm9, 0x02000500) == 0;
+        dma_trigger(t.m, 1);
+        check("DMA0 in VBlank mode waits for the VBlank, then moves its (16-bit) unit", waiting && (t.rd(Cpu::arm9, 0x02000500) & 0xFFFF) == 0x0304);
+    }
+    // ---- SPI: the firmware, the power management device and the touch screen controller (GBATEK, DS SPI Bus, Firmware, Power Management Device, TSC)
+    {
+        Rig t;
+        const Firmware fw = synthesise_firmware(OwnerProfile{});
+        t.m.firmware = &fw.image;
+        auto spi = [&](u32 control, u32 data) {
+            t.w(1, 0x040001C0, 2, control);
+            t.w(1, 0x040001C2, 2, data);
+            spi_event(t.m, t.m.now);
+            return t.r(1, 0x040001C2, 2);
+        };
+        spi(0x8900, 0x03);  // firmware, hold: READ
+        spi(0x8900, 0x00);
+        spi(0x8900, 0x00);
+        spi(0x8900, 0x36);  // address 000036h: the MAC address of the calibration block
+        bool same = true;
+        for (int i = 0; i < 6; ++i) same = same && spi(i == 5 ? 0x8100 : 0x8900, 0) == fw.image[0x36 + i];
+        check("SPI firmware READ 03h streams the synthesised flash: the six MAC address bytes at 036h", same);
+        spi(0x8100, 0x06);  // WREN, released
+        spi(0x8900, 0x05);
+        check("SPI firmware WREN then RDSR: the write enable latch (bit 1) is set, the chip not busy", spi(0x8100, 0) == 0x02);
+        spi(0x8800, 0x80);  // power management (device 0): read register 0
+        const u32 power = spi(0x8000, 0);
+        check("SPI power management register 0 reads back (backlights and the amplifier on at the hand-off)", power == 0x0D);
+        spi(0x8A00, 0x91);  // touch: control byte start | channel 1 (Y) | 12-bit
+        const u32 hi = spi(0x8A00, 0x00), lo = spi(0x8200, 0x00);
+        check("SPI touch screen: with no pen the Y channel reads FFFh (GBATEK), in the reply's 12-bit packing", (((hi << 8) | lo) >> 3) == 0xFFF);
+        spi(0x8A00, 0xD1);  // channel 5 (X)
+        const u32 xhi = spi(0x8A00, 0x00), xlo = spi(0x8200, 0x00);
+        check("SPI touch screen: with no pen the X channel reads 000h", (((xhi << 8) | xlo) >> 3) == 0);
+        t.m.a7->touch_down = true;
+        t.m.a7->touch_x = 0x800;
+        t.m.a7->touch_y = 0x234;
+        spi(0x8A00, 0xD1);
+        const u32 phi = spi(0x8A00, 0x00), plo = spi(0x8200, 0x00);
+        check("SPI touch screen: a pen at X = 800h reads 800h", (((phi << 8) | plo) >> 3) == 0x800);
+    }
+    // ---- the RTC (GBATEK, DS Real-Time Clock): bit-banged through 0x04000138, LSB first
+    {
+        Rig t;
+        t.m.options.rtc_start_seconds = 1234567890ull - 946684800ull;  // 2009-02-13 23:31:30, a Friday
+        auto select = [&](bool on) { t.w(1, 0x04000138, 2, on ? 0x74 : 0x70); };
+        auto send = [&](u8 byte) {
+            for (int i = 0; i < 8; ++i) {
+                const u32 bit = (byte >> i) & 1;
+                t.w(1, 0x04000138, 2, 0x74 | bit);
+                t.w(1, 0x04000138, 2, 0x76 | bit);
+            }
+        };
+        auto receive = [&]() {
+            u8 v = 0;
+            for (int i = 0; i < 8; ++i) {
+                t.w(1, 0x04000138, 2, 0x64);
+                t.w(1, 0x04000138, 2, 0x66);
+                v = static_cast<u8>(v | ((t.r(1, 0x04000138, 2) & 1) << i));
+            }
+            return v;
+        };
+        select(false), select(true);
+        send(0x06);  // status register 1 write
+        send(0x02);  // 24-hour mode
+        select(false), select(true);
+        send(0xA6);  // date and time read (command index 2, read)
+        u8 b[7];
+        for (u8& x : b) x = receive();
+        select(false);
+        check("RTC date and time read: 09-02-13, Friday (5), 23:31:30 in BCD in 24-hour mode", b[0] == 0x09 && b[1] == 0x02 && b[2] == 0x13 && b[3] == 0x05 && b[4] == 0x23 && b[5] == 0x31 && b[6] == 0x30);
+        select(true);
+        send(0x86);  // status register 1 read
+        check("RTC status register 1 reads back the 24-hour bit", receive() == 0x02);
+        select(false);
+    }
+    // ---- the card: ROM blocks and the backup flash (GBATEK, DS Cartridge I/O Ports, Protocol, Backup, Firmware Serial Flash Memory)
+    {
+        Rig t;
+        std::vector<u8> rom(0x20000);
+        for (size_t i = 0; i < rom.size(); ++i) rom[i] = static_cast<u8>((i * 7 + (i >> 8)) & 0xFF);
+        t.m.card->rom = &rom;
+        t.m.card->chip_id = 0x1FC2;
+        t.m.card->save.assign(256 * 1024, 0xFF);
+        t.m.exmemcnt = 0;  // the ARM9 owns the slot
+        t.w(0, 0x040001A0, 2, 0x8000);
+        auto command = [&](u8 cmd, u32 address, u32 romctrl) {
+            t.w(0, 0x040001A8, 1, cmd);
+            t.w(0, 0x040001A9, 1, address >> 24);
+            t.w(0, 0x040001AA, 1, (address >> 16) & 0xFF);
+            t.w(0, 0x040001AB, 1, (address >> 8) & 0xFF);
+            t.w(0, 0x040001AC, 1, address & 0xFF);
+            for (u32 a = 0x040001AD; a <= 0x040001AF; ++a) t.w(0, a, 1, 0);
+            t.w(0, 0x040001A4, 4, romctrl);
+        };
+        auto word = [&]() {
+            card_event(t.m, 0, t.m.now);
+            return t.r(0, 0x04100010, 4);
+        };
+        command(0xB7, 0x9000, 0xA1000000 | 0x00400000u);  // block size 1 (200h bytes), RESB released, start
+        check("card B7h read at 9000h: the busy bit is set, the first word is not ready until the card's gap has passed", (t.r(0, 0x040001A4, 4) & 0x80000000u) && !(t.r(0, 0x040001A4, 4) & 0x00800000u));
+        const u32 first = word();
+        u32 expect;
+        std::memcpy(&expect, &rom[0x9000], 4);
+        check("card B7h read at 9000h: the first word is the ROM's bytes 9000h-9003h (little endian) and DRQ drops after the read", first == expect && !(t.r(0, 0x040001A4, 4) & 0x00800000u));
+        u32 last = 0;
+        for (u32 i = 1; i < 128; ++i) {
+            card_event(t.m, 1, t.m.now);
+            last = t.r(0, 0x04100010, 4);
+        }
+        std::memcpy(&expect, &rom[0x91FC], 4);
+        check("card block of 200h bytes ends after 128 words: the last word is bytes 91FCh-91FFh, busy cleared", last == expect && !(t.r(0, 0x040001A4, 4) & 0x80000000u));
+        command(0xB7, 0x9FFC, 0xA1000000 | 0x00400000u);
+        word();
+        card_event(t.m, 1, t.m.now);
+        std::memcpy(&expect, &rom[0x9000], 4);
+        check("card read across a 4 KiB boundary wraps to the start of the same 4 KiB block (GBATEK)", t.r(0, 0x04100010, 4) == expect);
+        t.w(0, 0x040001A4, 4, 0);
+        // finish that block so the next command can start
+        for (int i = 2; i < 128; ++i) {
+            card_event(t.m, 1, t.m.now);
+            t.r(0, 0x04100010, 4);
+        }
+        command(0xB7, 0x0100, 0xA1000000 | 0x00400000u);
+        std::memcpy(&expect, &rom[0x8000 + 0x100], 4);
+        check("card read at 0100h is redirected to 8000h + (addr AND 1FFh) (GBATEK)", word() == expect);
+        for (int i = 1; i < 128; ++i) {
+            card_event(t.m, 1, t.m.now);
+            t.r(0, 0x04100010, 4);
+        }
+        command(0x90, 0, 0xA7000000);  // block size 7: 4 bytes
+        check("card chip ID command 90h returns the 4-byte ID", word() == 0x1FC2);
+        // the backup flash
+        auto flash = [&](u32 control, u32 data) {
+            t.w(0, 0x040001A0, 2, control);
+            t.w(0, 0x040001A2, 2, data);
+            card_event(t.m, 2, t.m.now);
+            return t.r(0, 0x040001A2, 2);
+        };
+        flash(0xA000, 0x06);  // WREN (hold clear: released after the byte)
+        flash(0xA040, 0x0A);  // PW: page write
+        flash(0xA040, 0x00);
+        flash(0xA040, 0x01);
+        flash(0xA040, 0x00);  // address 000100h
+        flash(0xA040, 0x5A);
+        flash(0xA000, 0xA5);  // the last byte releases the chip select
+        flash(0xA040, 0x05);
+        const u32 busy = flash(0xA000, 0);
+        card_event(t.m, 3, t.m.now);
+        flash(0xA040, 0x05);
+        const u32 ready = flash(0xA000, 0);
+        check("backup flash page write: busy (WIP set) until its 11 ms have passed, then ready, write enable cleared", (busy & 3) == 1 && ready == 0);
+        flash(0xA040, 0x03);
+        flash(0xA040, 0x00);
+        flash(0xA040, 0x01);
+        flash(0xA040, 0x00);
+        const u32 b0 = flash(0xA040, 0), b1 = flash(0xA000, 0);
+        check("backup flash READ: the programmed bytes come back, the rest of the page is erased (FFh)", b0 == 0x5A && b1 == 0xA5);
+        flash(0xA000, 0x06);
+        flash(0xA040, 0x02);  // PP: page program ANDs
+        flash(0xA040, 0x00);
+        flash(0xA040, 0x01);
+        flash(0xA040, 0x00);
+        flash(0xA000, 0x0F);
+        card_event(t.m, 3, t.m.now);
+        flash(0xA040, 0x03);
+        flash(0xA040, 0x00);
+        flash(0xA040, 0x01);
+        flash(0xA040, 0x00);
+        check("backup flash page program only clears bits: 5Ah AND 0Fh = 0Ah", flash(0xA000, 0) == 0x0A);
+        flash(0xA000, 0x06);
+        flash(0xA040, 0xD8);  // SE: sector erase
+        flash(0xA040, 0x00);
+        flash(0xA040, 0x01);
+        flash(0xA000, 0x00);
+        card_event(t.m, 3, t.m.now);
+        flash(0xA040, 0x03);
+        flash(0xA040, 0x00);
+        flash(0xA040, 0x01);
+        flash(0xA040, 0x00);
+        check("backup flash sector erase sets the 64 KiB sector to FFh", flash(0xA000, 0) == 0xFF);
+        check("the save image changed (it is flushed after the run)", t.m.card->save_dirty);
+    }
+    // ---- the sound hardware (GBATEK, DS Sound): a one-shot channel ends at its length; the mixer runs at 1024 master cycles a step
+    {
+        Rig t;
+        t.m.powcnt2 = 1;
+        t.w(1, 0x04000500, 2, 0x8000);  // master enable
+        t.w(1, 0x04000404, 4, 0x02000000);
+        t.w(1, 0x04000408, 2, 0x10000 - 512);  // 512 timer ticks: 1024 master cycles a sample
+        t.w(1, 0x0400040A, 2, 0);
+        t.w(1, 0x0400040C, 4, 2);  // two words: eight 8-bit samples
+        t.w(1, 0x04000400, 4, 0x80000000u | (2u << 27) | (0u << 29) | 127u);  // start, one-shot, PCM8
+        for (int i = 0; i < 7; ++i) sound_event(t.m, t.m.now);
+        const bool playing = t.r(1, 0x04000400, 4) & 0x80000000u;
+        sound_event(t.m, t.m.now);
+        check("a one-shot PCM8 channel of 8 samples at one sample a mixer step is busy for 7 steps and ends at the 8th", playing && !(t.r(1, 0x04000400, 4) & 0x80000000u));
+        check("SOUNDBIAS keeps its 10 bits and powers up at 200h", t.r(1, 0x04000504, 2) == 0x200);
+    }
+    // ---- the geometry command FIFO and GXSTAT (GBATEK, DS 3D Geometry Commands, DS 3D Status, DS 3D Matrix Stack)
+    {
+        Rig t;
+        auto cmd = [&](u32 port, u32 value) { t.w(0, port, 4, value); };
+        cmd(0x04000440, 1);  // MTX_MODE: position
+        cmd(0x04000444, 0);  // MTX_PUSH
+        cmd(0x04000444, 0);
+        t.m.now = 100;
+        u32 status = t.r(0, 0x04000600, 4);
+        check("GXSTAT shows the position stack level after two pushes (bits 8-12 = 2) and an empty, idle engine", ((status >> 8) & 0x1F) == 2 && (status & (1u << 26)) && !(status & (1u << 27)));
+        cmd(0x04000448, 1);  // MTX_POP 1
+        t.m.now = 200;
+        status = t.r(0, 0x04000600, 4);
+        check("MTX_POP by 1 brings the level back to 1", ((status >> 8) & 0x1F) == 1 && !(status & 0x8000));
+        for (int i = 0; i < 31; ++i) {
+            cmd(0x04000444, 0);
+            t.m.now += 20;
+        }
+        status = t.r(0, 0x04000600, 4);
+        check("pushing past the 31st entry sets the stack error flag (bit 15), and writing 1 to it clears it", (status & 0x8000));
+        t.w(0, 0x04000600, 4, 0x8000);
+        check("GXSTAT bit 15 is cleared by writing 1", !(t.r(0, 0x04000600, 4) & 0x8000));
+    }
+    {
+        // SWAP_BUFFERS holds the engine until the VBlank: entries pile up in the FIFO
+        Rig u;
+        u32 status = 0;
+        u.w(0, 0x04000540, 4, 1);
+        for (int i = 0; i < 10; ++i) u.w(0, 0x04000440, 4, 1);
+        u.m.now = 1000;
+        status = u.r(0, 0x04000600, 4);
+        check("after SWAP_BUFFERS the engine waits for the VBlank: ten MTX_MODE entries queue (six beyond the 4-entry pipe), busy, less than half full", ((status >> 16) & 0x1FF) == 6 && (status & (1u << 25)) && (status & (1u << 27)) && !(status & (1u << 26)));
+        u.m.now = static_cast<u64>(kVisibleLines) * kCyclesPerLine + 1000;
+        status = u.r(0, 0x04000600, 4);
+        check("after the VBlank the queue drains: FIFO empty", (status & (1u << 26)) != 0 && ((status >> 16) & 0x1FF) == 0);
+    }
+    {
+        // GXFIFO packed words: MTX_MODE (10h) and MTX_PUSH (11h) in one word, then MTX_MODE's parameter
+        Rig p;
+        u32 status = 0;
+        p.w(0, 0x04000400, 4, 0x00001110);
+        p.w(0, 0x04000400, 4, 1);
+        p.m.now = 500;
+        status = p.r(0, 0x04000600, 4);
+        check("a packed GXFIFO word of MTX_MODE and MTX_PUSH followed by MTX_MODE's parameter: the push lands on the position stack (level 1)", ((status >> 8) & 0x1F) == 1 && !(status & (1u << 13)));
+    }
+    {
+        // DMA in geometry-FIFO mode feeds the same parser in bursts
+        Rig d;
+        u32 status = 0;
+        d.wr(Cpu::arm9, 0x02000000, 0x00001110);
+        d.wr(Cpu::arm9, 0x02000004, 1);
+        d.w(0, 0x040000B0, 4, 0x02000000);
+        d.w(0, 0x040000B4, 4, 0x04000400);
+        d.w(0, 0x040000B8, 4, 0xF4400002);  // 2 words; control F440h: enable, geometry FIFO timing (7), 32-bit units, destination fixed
+        geometry_event(d.m, 0);
+        d.m.now = 500;
+        status = d.r(0, 0x04000600, 4);
+        check("DMA in geometry-FIFO mode (timing 7) sends its words when the FIFO is less than half full", ((status >> 8) & 0x1F) == 1);
+    }
+    // ---- the wireless hardware with no radio (GBATEK, DS Wifi I/O Map, Baseband Chip, RF Chip)
+    {
+        Rig t;
+        t.m.powcnt2 = 3;
+        auto reg = [&](u32 offset) { return t.r(1, 0x04808000 + offset, 2); };
+        auto put = [&](u32 offset, u32 v) { t.w(1, 0x04808000 + offset, 2, v); };
+        check("W_ID reads 1440h on the original DS", reg(0x000) == 0x1440);
+        put(0x006, 0xFFFF);
+        check("W_MODE_WEP keeps bits 0-6", reg(0x006) == 0x007F);
+        put(0x168, 0);  // W_BB_POWER: BB accesses need it 0
+        put(0x15A, 0x5A);
+        put(0x158, 0x5020);  // write BB register 20h
+        check("the baseband is busy right after a transfer starts", reg(0x15E) == 1);
+        wifi_event(t.m, 0, t.m.now);
+        put(0x158, 0x6020);  // read BB register 20h
+        wifi_event(t.m, 0, t.m.now);
+        check("baseband register 20h reads back what was written, the transfer is done", reg(0x15C) == 0x5A && reg(0x15E) == 0);
+        put(0x158, 0x6000);
+        wifi_event(t.m, 0, t.m.now);
+        check("baseband register 00h is the chip ID 6Dh", reg(0x15C) == 0x6D);
+        put(0x17E, 0x1234);
+        put(0x17C, (3 << 2) | 1);  // RF register 3 = (1 << 16) | 1234h
+        wifi_event(t.m, 1, t.m.now);
+        put(0x17E, 0);
+        put(0x17C, (3 << 2) | 0x80);
+        wifi_event(t.m, 1, t.m.now);
+        check("RF register 3 reads back the 18-bit value written (Type 2 chip, 24-bit transfers)", reg(0x17E) == 0x1234 && (reg(0x17C) & 3) == 1);
+        t.w(1, 0x04804010, 2, 0xBEEF);
+        check("wifi RAM stores halfwords and mirrors every 8 KiB (4804010h = 4806010h)", t.r(1, 0x04806010, 2) == 0xBEEF);
+    }
+    // ---- the BIOS logo window: cpu_copy32 from 0xFFFF0020 is served from the header's logo, nothing else of the BIOS range is
+    {
+        Rig t;
+        machine_install(&t.m);
+        Machine::BindingRow window;
+        window.cpu = 0, window.address = 0x0206cc0c, window.kind = "wrap", window.name = "bios_logo_window";
+        t.m.bindings.push_back(window);
+        t.m.bios_window_base = 0xFFFF0020;
+        t.m.bios_window.resize(156);
+        for (u32 i = 0; i < 156; ++i) t.m.bios_window[i] = static_cast<u8>(0x40 + i);
+        Context& c = *t.m.ctx[0];
+        c.r[0] = 0xFFFF0020, c.r[1] = 0x02000100, c.r[2] = 156, c.r[14] = 0x02000444;
+        const u32 ret = bind_a9_0206cc0c(c, never_translated);
+        bool same = true;
+        for (u32 i = 0; i < 156; ++i) same = same && *t.mem(Cpu::arm9, 0x02000100 + i) == static_cast<u8>(0x40 + i);
+        check("cpu_copy32 from the ARM9 BIOS logo window copies the header's 156 logo bytes and returns to its caller", same && ret == 0x02000444);
+        c.r[0] = 0x02000200, c.r[1] = 0x02000300, c.r[2] = 4;
+        check("cpu_copy32 from anywhere else runs the translated routine", bind_a9_0206cc0c(c, never_translated) == 0xDEAD);
+        machine_install(nullptr);
+    }
+    // ---- stops a device handler raises carry the guest instruction of the I/O access, and the report prints the thread in hex
+    {
+        Rig t;
+        machine_install(&t.m);
+        std::jmp_buf escape;
+        stop_set_escape(&escape);
+        bool stopped = false;
+        if (setjmp(escape) == 0) t.w(0, 0x04000064, 4, 0x80370010);  // display capture started: a device stop; the access was made with pc 0
+        else stopped = true;
+        stop_set_escape(nullptr);
+        check("a device stop with no pc of its own gets none when the access had none", stopped && stop_info().detail.pc == 0);
+        stop_set_escape(&escape);
+        stopped = false;
+        if (setjmp(escape) == 0) t.m.io_write(*t.m.ctx[0], 0x04000064, 4, 0x80370010, 0x020DB8F4);
+        else stopped = true;
+        stop_set_escape(nullptr);
+        check("a device handler's stop carries the guest pc of the I/O instruction that made the access", stopped && stop_info().reason == StopReason::UnimplementedRegisterBit && stop_info().detail.pc == 0x020DB8F4);
+        t.m.ctx[0]->thread = 0x02153F80;
+        StopDetail d;
+        d.pc = 0x020DB8F4;
+        const std::string report = stop_report_json(*t.m.ctx[0], StopReason::UnimplementedRegisterBit, d);
+        check("the stop report prints the thread in hex", report.find("\"thread\": \"0x02153f80\"") != std::string::npos);
+        machine_install(nullptr);
+    }
+    // ---- what a run observes: the first frames, the watched variable, the state hashes and the snapshots
+    {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "ndogs_selftest_snapshots";
+        std::filesystem::remove_all(dir);
+        MachineOptions options;
+        options.state_hashes = true;
+        options.snapshot_spec = "3,first-display,first-swap";
+        options.snapshot_dir = dir;
+        options.report_dir = dir;
+        Rig t(options);
+        Machine& m = t.m;
+        Observer& o = *m.obs;
+        Observer::Watch watch;
+        watch.name = "n", watch.cpu = 0, watch.address = 0x02000100, watch.width = 2, watch.indirect = true;
+        o.watches.push_back(watch);
+        t.wr(Cpu::arm9, 0x02000100, 0x02000200);  // the pointer
+        std::memcpy(t.mem(Cpu::arm9, 0x02000200), "\x01\x00", 2);
+        m.frames = 1;
+        observe_vblank(m);
+        check("before the display is on neither screen is enabled and no swap happened", o.first_display_frame[0] < 0 && o.first_display_frame[1] < 0 && o.first_swap_effect_frame < 0);
+        // Engine A on the upper screen (POWCNT1 bit 15), both engines powered, display mode 1.
+        t.w(0, 0x04000304, 2, 0x820F);
+        t.w(0, 0x04000000, 4, 0x00010800);       // engine A: graphics display, BG3
+        m.frames = 2;
+        observe_vblank(m);
+        check("the upper screen's first display-enabled frame is the first VBlank with its engine powered and its display mode on; the lower screen's needs engine B", o.first_display_frame[0] == 2 && o.first_display_frame[1] < 0);
+        t.w(0, 0x04001000, 4, 0x00010100);       // engine B: graphics display, BG0
+        m.frames = 3;
+        observe_vblank(m);
+        check("engine B enables the lower screen", o.first_display_frame[1] == 3);
+        check("the state at the first display-enabled frame names the engines, the layers and the VRAM mapping", o.state_first_display.find("\"layers\"") != std::string::npos && o.state_first_display.find("BG3") != std::string::npos && o.state_first_display.find("\"mapped_as\"") != std::string::npos);
+        // A SWAP_BUFFERS executed (the geometry engine reports it to the observer) takes effect at the next VBlank.
+        observe_gx(m, 0x50, 1);
+        m.frames = 4;
+        observe_vblank(m);
+        check("the first SWAP_BUFFERS is reported with the frame it executed in and the VBlank it takes effect at", o.first_swap_executed_frame == 3 && o.first_swap_effect_frame == 4);
+        check("a watched variable read through a pointer is kept as runs of equal values", o.watches[0].runs.size() == 1 && o.watches[0].runs[0].value == 1 && o.watches[0].runs[0].last == 4);
+        std::memcpy(t.mem(Cpu::arm9, 0x02000200), "\x02\x00", 2);
+        m.frames = 5;
+        observe_vblank(m);
+        check("a change of the watched value starts a new run", o.watches[0].runs.size() == 2 && o.watches[0].runs[1].value == 2 && o.watches[0].runs[1].first == 5);
+        check("a snapshot was written for frame 3 (asked by number), for the first display-enabled frame and for the first swap", o.written.size() == 3 && o.written[0].frame == 2 && o.written[1].frame == 3 && o.written[2].frame == 4);
+        const std::filesystem::path first = dir / "frame_000002_first-display";
+        const std::string manifest = [&] {
+            const std::vector<u8> bytes = read_file(first / "manifest.json");
+            return std::string(bytes.begin(), bytes.end());
+        }();
+        check("the manifest names the format and its version and lists every raw file", manifest.find("ndogs-video-snapshot") != std::string::npos && manifest.find("\"version\": 1") != std::string::npos && manifest.find("vram_bank_i.bin") != std::string::npos && manifest.find("gx_commands_previous_frame.bin") != std::string::npos);
+        check("the raw files have the documented sizes (112 bytes of registers per engine, 2 KiB of palette, 2 KiB of OAM, bank sizes)", std::filesystem::file_size(first / "regs_engine_a.bin") == 0x70 && std::filesystem::file_size(first / "palette.bin") == 0x800 && std::filesystem::file_size(first / "oam.bin") == 0x800 && std::filesystem::file_size(first / "vram_bank_e.bin") == 0x10000 && std::filesystem::file_size(first / "gx_control.bin") == 0x400);
+        uint8_t regs[2];
+        const std::vector<u8> regs_a = read_file(first / "regs_engine_a.bin");
+        std::memcpy(regs, regs_a.data() + 2, 2);
+        check("regs_engine_a.bin holds the registers as written (DISPCNT high half = display mode 1 | VRAM block bits)", regs[0] == 0x01 && regs[1] == 0x00);
+        check("every VBlank adds a row to the state hash series", o.hashes.size() == 5 && o.hashes[0].all != o.hashes[1].all);
+        const u64 before = o.hashes.back().main_ram;
+        t.wr(Cpu::arm9, 0x02300000, 0xDEADBEEF);
+        m.frames = 6;
+        observe_vblank(m);
+        check("a changed word of main RAM changes the main RAM hash and nothing else changes (the video memories stay)", o.hashes.back().main_ram != before && o.hashes.back().vram == o.hashes[4].vram && o.hashes.back().palette == o.hashes[4].palette);
+        const u64 io_before = io_state_hash(m);
+        check("the device state hash is a function of the state: the same twice", io_state_hash(m) == io_before);
+        t.w(0, 0x04000100, 2, 0x1234);  // TM0CNT_L reload
+        check("a device register write changes the device state hash", io_state_hash(m) != io_before);
+        std::filesystem::remove_all(dir);
+    }
+    // ---- thread resumes: each wrong case is named by the check the thread switch makes
+    {
+        Machine::ThreadPair pair{0x02000020, 0x02000010, 1u << kModeSys};
+        const u32 sys = 0x1F;
+        check("a context OS_SaveContext made (return site, System mode, ARM state) is accepted", !thread_resume_fault(pair, ParkedThread::Kind::in_context_load, 0x02000010, sys, 0));
+        check("a loaded context whose pc is not the save routine's return site is a fault (an edited context, a longjmp)", thread_resume_fault(pair, ParkedThread::Kind::in_context_load, 0x02000014, sys, 0) != nullptr);
+        check("a loaded context in Thumb state or in IRQ mode is a fault", thread_resume_fault(pair, ParkedThread::Kind::in_context_load, 0x02000011, sys, 0) != nullptr && thread_resume_fault(pair, ParkedThread::Kind::in_context_load, 0x02000010, 0x12, 0) != nullptr);
+        check("a thread interrupted at an address resumes at exactly it, with its Thumb bit", !thread_resume_fault(pair, ParkedThread::Kind::in_irq_return, 0x02000123, 0x3F, 0x02000123) && thread_resume_fault(pair, ParkedThread::Kind::in_irq_return, 0x02000122, 0x3F, 0x02000123) != nullptr);
+        check("OS_LoadContext must be called from the paired call site", !thread_park_fault(pair, 0x02000020) && thread_park_fault(pair, 0x02000024) != nullptr);
+    }
+}
+
+}  // namespace ndogs

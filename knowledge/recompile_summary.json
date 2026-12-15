@@ -371,7 +371,7 @@
   ],
   "generated": {
     "files": 120,
-    "sha256": "96cacebd021368b0ecac440c8f6f4ef57d7345ee95023f6a400b9b152afafda5"
+    "sha256": "63a58d249ecc0105c843092c896f23c36ad8b38379a8a9d3496f8a067d416c9d"
   },
   "io": {
     "constant_sites_direct_handler_calls": 2302,
@@ -460,19 +460,19 @@
     }
   },
   "polling_loops": {
-    "loops": 137,
+    "loops": 150,
     "also_ended_by_a_counter": 1,
     "by_cpu_and_kind": {
       "arm7.card": 2,
       "arm7.io": 6,
       "arm7.ipcsync": 2,
-      "arm7.memory": 3,
-      "arm7.spi": 78,
+      "arm7.memory": 4,
+      "arm7.spi": 84,
       "arm9.card": 1,
       "arm9.divsqrt": 17,
       "arm9.gxstat": 4,
       "arm9.ipcsync": 1,
-      "arm9.memory": 23
+      "arm9.memory": 29
     }
   },
   "unpredictable_flags": {

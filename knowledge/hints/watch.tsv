@@ -1,0 +1,2 @@
+name	cpu	address	through_pointer	width	evidence
+vblank_wait_n	arm9	0x0214cdb8	1	2	The VBlank wait count n: the halfword at offset 0 of the structure whose pointer is stored at 0x0214cdb8. The scene loops' per-frame function (vblank_wait 0x02003fa4, hints/sdk_functions.tsv) calls OS_WaitIrq(TRUE, 1) n times, so the cadence is 60 / n Hz (disassembly 0x02004054-0x02004098: r8 = 0x0214cdb8, ldr r0,[r8]; ldrh r0,[r0]). The run samples it at every VBlank.

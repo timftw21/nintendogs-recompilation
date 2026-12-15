@@ -172,6 +172,11 @@ Preserve guest addresses, memory layouts and CPU behaviour:
   control goes back to (bit 0: Thumb), and the caller checks it against its
   own return address; native bindings return it too. A veneer is translated
   as a function of its own that tail-calls its target.
+- Bindings: knowledge/hints/bindings.tsv lists every native binding with the
+  guest addresses it relies on (call sites, windows) and its evidence; no
+  guest address is a literal in the runtime. Each run reports how often each
+  binding fired and how often its condition matched, so a binding that never
+  fires is visible.
 
 3. DS hardware and system bindings
 
@@ -251,10 +256,13 @@ or poll. Generation finds polling loops, whose only exit depends on a time
 register (VCOUNT, DISPSTAT, a timer), an IPC or geometry status flag, or memory
 the other CPU writes. Such a loop waits for its event instead of spinning: the
 clock jumps to the next event, or the other CPU runs.
-knowledge/polling_loops.tsv lists each one (137 in this build, mostly SPI,
+knowledge/polling_loops.tsv lists each one (150 in this build, mostly SPI,
 shared-memory and divider waits; none polls VCOUNT, DISPSTAT or a timer, as
 the game waits for VBlank through the SDK's thread library), and the hang
-watchdog names any loop the analysis missed.
+watchdog names any loop the analysis missed. A loop the analysis cannot call
+pure (the SDK's card block read stores beside a conditional device read)
+waits in the register handler instead: a status read that finds the device
+busy with nothing to take yields to the scheduler.
 
 Both CPUs run on one host thread in a fixed order, switching at waits, IPC
 operations and polling loops, so every run with the same inputs is identical.
@@ -479,13 +487,18 @@ structured JSON results and failure exit codes:
                    the game read from the microphone as WAV
   run              headless game runs: offscreen Vulkan, muted audio, virtual
                    clock, input scripts (buttons, touch strokes, microphone
-                   clips, the lid), save import, a set RTC, frame counts
-                   (--frames), frame captures (--capture), screenshot
-                   checkpoints (--screenshots, PNGs of each screen) and the
-                   Vulkan validation layer (--vk-validation). Every GPU wait
-                   has a time limit, and a lost device names the last
-                   dispatches that ran (--frame-capture and --perf-capture
-                   take the debug captures below at a chosen VBlank)
+                   clips, the lid), save import, a set RTC (--rtc), frame
+                   counts (--frames), state hashes per VBlank
+                   (--state-hashes), raw video snapshots (--snapshot,
+                   knowledge/snapshot_format.txt), frame captures
+                   (--capture), screenshot checkpoints (--screenshots, PNGs
+                   of each screen), a host profile (--profile) and the
+                   Vulkan validation layer (--vk-validation). --survey
+                   records unimplemented registers and SWIs and goes on: a
+                   diagnostic, never a result. Every GPU wait has a time
+                   limit, and a lost device names the last dispatches that
+                   ran (--frame-capture and --perf-capture take the debug
+                   captures below at a chosen VBlank)
   frame            read a frame capture: both screens taken apart line by
                    line and layer by layer (each background, sprite, window
                    and blend decision; every polygon with its attributes and
