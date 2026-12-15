@@ -4,17 +4,17 @@
   "code": {
     "rounds": 13,
     "instructions": {
-      "arm9.arm": 294663,
+      "arm9.arm": 294661,
       "arm9.thumb": 115,
-      "overlays.arm": 125121,
+      "overlays.arm": 125119,
       "overlays.thumb": 0,
       "arm7.arm": 37402,
       "arm7.thumb": 22
     },
     "code_bytes": {
-      "arm9.arm": 1178652,
+      "arm9.arm": 1178644,
       "arm9.thumb": 230,
-      "overlays.arm": 500484,
+      "overlays.arm": 500476,
       "overlays.thumb": 0,
       "arm7.arm": 149608,
       "arm7.thumb": 44
@@ -34,21 +34,21 @@
         "autoload_hook": 1,
         "call": 3670,
         "entry": 1,
-        "gap": 268,
+        "gap": 266,
         "irq_handler": 1,
         "pointer": 2051,
         "register_target": 33,
-        "total": 6025
+        "total": 6023
       },
       "overlays": {
         "call": 372,
-        "gap": 497,
+        "gap": 495,
         "pointer": 1790,
-        "total": 2659
+        "total": 2657
       }
     },
-    "distinct_mnemonics": 73,
-    "distinct_forms": 680,
+    "distinct_mnemonics": 72,
+    "distinct_forms": 677,
     "swi": {
       "arm9 0x03 WaitByLoop": 1,
       "arm9 0x0b CpuSet": 1,
@@ -68,11 +68,11 @@
     "cp15_operations": 29,
     "other_coprocessor_instructions": {},
     "gaps": {
-      "runs": 122,
-      "bytes": 179082,
+      "runs": 119,
+      "bytes": 179098,
       "data": {
-        "runs": 86,
-        "bytes": 173692
+        "runs": 83,
+        "bytes": 173708
       },
       "pointer table": {
         "runs": 3,
@@ -98,13 +98,13 @@
     "jump_tables": 822,
     "irq_handler_stores": 3,
     "return_points": 4,
-    "unresolved_transfers": 509,
+    "unresolved_transfers": 507,
     "undefined_reached": 0,
     "conflicts": 0,
     "outside_targets": 0,
     "overlay_references_from_outside": 1848,
     "rejected_pointers": 0,
-    "llvm_disagreements": 1,
+    "llvm_disagreements": 0,
     "llvm_multiply_fallbacks": 8897,
     "llvm_c": "C:\\Program Files\\LLVM\\bin\\LLVM-C.dll",
     "files": "instruction_mnemonics.tsv, instruction_forms.tsv, functions.tsv, code_coverage.tsv, code_gaps.tsv, swi_sites.tsv, io_registers.tsv, cp15_operations.tsv, jump_tables.tsv, overlay_references.tsv, unresolved_transfers.tsv, code_anomalies.tsv"

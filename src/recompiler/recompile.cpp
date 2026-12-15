@@ -7,6 +7,7 @@
 #include "recompiler/analysis.h"
 #include "recompiler/disasm.h"
 #include "recompiler/emit_program.h"
+#include "recompiler/emit_tests.h"
 #include "system/hardware_names.h"
 #include "recompiler/program.h"
 
@@ -175,6 +176,7 @@ void write_summary(JsonWriter& json, const CodeAnalysis& a, const Program& progr
         }
         json.end_array();
 
+        if (gen) json.key("generated").begin_object().field("files", gen->files).field("sha256", gen->sha256).end_object();
         json.key("io").begin_object();
         json.field("constant_sites_direct_handler_calls", stats->io_constant_sites);
         json.field("checked_sites_inline_range_check", stats->io_checked_sites);
@@ -237,13 +239,23 @@ void write_summary(JsonWriter& json, const CodeAnalysis& a, const Program& progr
 }  // namespace
 
 int command_recompile(const InstallPaths& paths, const RecompileOptions& options, JsonWriter& result) {
-    if (options.stage != "analysis" && options.stage != "generate" && options.stage != "all") fail("unknown stage '{}': use analysis, generate or all", options.stage);
-    const bool generate = options.stage != "analysis";
+    if (options.stage != "analysis" && options.stage != "generate" && options.stage != "all" && options.stage != "tests") fail("unknown stage '{}': use analysis, generate, tests or all", options.stage);
+    const bool generate = options.stage != "analysis" && options.stage != "tests";
     const auto start = std::chrono::steady_clock::now();
 
     const CodeAnalysis analysis = analyze_code(paths);
     std::println(stderr, "recompile: explored in {:.1f} s; building the function bodies", seconds_since(start));
     const Program program = build_program(analysis.set, analysis.x);
+    if (options.stage == "tests") {
+        // The CPU tests against Unicorn (emit_tests.cpp): they come from the same program map and emitter as the game code.
+        TestsOptions to;
+        to.out_dir = paths.local / "generated_tests";
+        result.field("stage", options.stage);
+        const bool ok = generate_tests(program, to, result);
+        result.field("seconds", seconds_since(start));
+        result.field("ok", ok);
+        return ok ? 0 : 1;
+    }
 
     std::map<std::string, u64> explored_by_group;
     for (size_t i = 0; i < analysis.set.images.size(); ++i)
@@ -347,6 +359,10 @@ int command_recompile(const InstallPaths& paths, const RecompileOptions& options
         result.field("shard_window_bytes", options.shard_window).field("shards", gen.shards).field("dispatch_tables", gen.dispatch_tables).field("dispatch_entries", gen.dispatch_entries);
         result.field("overlay_stubs", gen.overlay_stubs).field("overlay_stub_candidates_dropped", gen.stub_candidates_dropped).field("io_stubs", gen.io_stubs);
         result.field("files", gen.files).field("files_written", gen.files_written).field("files_unchanged", gen.files_unchanged).field("stale_files_removed", gen.stale_removed).field("bytes", gen.bytes);
+        result.field("sha256", gen.sha256);
+        result.key("foreign_files_left_alone").begin_array();
+        for (const std::string& f : gen.foreign_files) result.value(f);
+        result.end_array();
         result.end_object();
         // The summary is the only part of the report committed to knowledge/: deterministic, without timings or paths.
         write_text(paths.knowledge / "recompile_summary.json", summary.text());

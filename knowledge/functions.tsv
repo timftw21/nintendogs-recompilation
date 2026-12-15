@@ -1,8 +1,6 @@
 cpu	image	address	mode	found_by	from
 arm9	static	0x020000cc	thumb	call	static:0200104c
 arm9	static	0x02000136	thumb	call	static:02000e08
-arm9	static	0x02000598	arm	gap	
-arm9	static	0x0200065c	arm	gap	
 arm9	static	0x02000800	arm	entry	
 arm9	static	0x02000900	arm	call	static:02000858
 arm9	static	0x02000914	arm	call	static:02000884
@@ -9171,8 +9169,6 @@ arm9	overlay_06	0x02163cc0	arm	pointer	static:0213703c
 arm9	overlay_06	0x02163cf4	arm	pointer	static:02137038
 arm9	overlay_06	0x02163d28	arm	pointer	static:02137034
 arm9	overlay_06	0x02163d54	arm	pointer	static:02137030
-arm9	overlay_06	0x02163dec	arm	gap	
-arm9	overlay_06	0x02163df0	arm	gap	
 arm9	overlay_07	0x0215a0c0	arm	call	overlay_07:0215c0e8
 arm9	overlay_07	0x0215a2fc	arm	pointer	overlay_07:0215a7f0
 arm9	overlay_07	0x0215a45c	arm	pointer	overlay_07:0215ba30

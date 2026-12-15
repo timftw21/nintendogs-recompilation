@@ -89,7 +89,7 @@ struct Insn {
     bool sets_flags = false;
     u8 compare_reg = kNoReg;  // CMP Rn, #imm
     u32 compare_imm = 0;
-    bool unusual = false;   // valid but not what compilers emit (lone Thumb BL halves)
+    bool unusual = false;   // valid but not what compilers emit (lone Thumb BL halves, data processing into PC other than MOV, ADD and SUB)
     u32 swi = 0;            // the comment field as the BIOS reads it
     ValueOp value;
     MemoryOp memory;

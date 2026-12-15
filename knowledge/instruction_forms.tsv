@@ -575,7 +575,6 @@ eor r, lr, r	1	0	0	0	0	0	1
 eor r, r, r, lsl r	1	0	0	0	0	0	1
 ldm sp, {list,sp,lr} ^	0	0	0	0	1	0	1
 ldmdb r, {list}	1	0	0	0	0	0	1
-ldmib r!, {list,pc} ^	1	0	0	0	0	0	1
 ldr lr, [r, #]!	1	0	0	0	0	0	1
 ldr lr, [r, lr, lsl #]	1	0	0	0	0	0	1
 ldr lr, [sp]	1	0	0	0	0	0	1
@@ -595,7 +594,6 @@ ldrb r, [lr, r, lsr #]	1	0	0	0	0	0	1
 ldrb r, [lr, r]	0	0	1	0	0	0	1
 ldrb r, [r, lr, lsr #]	1	0	0	0	0	0	1
 ldrb<c> lr, [r]	1	0	0	0	0	0	1
-ldrbt pc, [r], #	0	0	1	0	0	0	1
 ldrh lr, [lr, #]	0	0	0	0	1	0	1
 ldrh lr, [lr, r]	0	0	1	0	0	0	1
 ldrh lr, [r, #]!	1	0	0	0	0	0	1
@@ -653,7 +651,6 @@ orrs r, r, r, lsl r	1	0	0	0	0	0	1
 ror r, r, lr	1	0	0	0	0	0	1
 rrx r, r	1	0	0	0	0	0	1
 rsb<c> lr, lr, #	1	0	0	0	0	0	1
-rsbs pc, r, r, asr #	1	0	0	0	0	0	1
 sbc lr, r, r	1	0	0	0	0	0	1
 sbc r, lr, r	1	0	0	0	0	0	1
 sbcs r, r, lr	1	0	0	0	0	0	1

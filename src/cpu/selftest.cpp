@@ -121,13 +121,29 @@ void cpu_selftests(const CheckFn& check) {
         msr_cpsr(c, 1, kModeSvc, 0);
         c.spsr = 0x00000030u;  // User, Thumb
         check("exception return to a Thumb context sets bit 0 of the target", exception_return(c, 0x02000006u, 0) == 0x02000007u);
-        msr_cpsr(c, 1, kModeSvc, 0);
+        bank_switch(c, kModeSvc);  // the exception return above left User mode, which a write to the mode cannot leave
         c.r[13] = 0x7000;
         c.r[14] = 0x7001;
         msr_cpsr(c, 1, kModeUsr, 0);
         c.r[13] = 0x9000;
-        msr_cpsr(c, 1, kModeSvc, 0);
+        bank_switch(c, kModeSvc);  // (a write to the mode from User mode is ignored, as it is on the cores)
         check("LDM/STM with the S bit reach the User bank", user_reg_get(c, 13) == 0x9000 && (user_reg_set(c, 14, 0x55), user_reg_get(c, 14) == 0x55) && c.r[13] == 0x7000 && c.r[14] == 0x7001);
+    }
+
+    // ---- what the CPU checks against Unicorn found (phase 3)
+    {
+        Context c;
+        context_init(c, 9);
+        msr_cpsr(c, 1, kModeUsr | kCpsrI, 0);
+        msr_cpsr(c, 9, 0xF0000000u | kModeSvc, 0);  // from User mode: the control field is privileged and the write leaves it alone
+        check("MSR in User mode writes the flags and leaves the mode and the interrupt masks", c.flags == 0xF0000000u && (c.cpsr & kModeMask) == kModeUsr && (c.cpsr & kCpsrI));
+        Context a;
+        context_init(a, 7);
+        msr_cpsr(a, 8, 0xF8000000u, 0);
+        check("the ARM7TDMI has no Q flag: MSR CPSR_f drops bit 27 there and the ARM9 keeps it", a.flags == 0xF0000000u && (msr_cpsr(c, 1, kModeSvc, 0), msr_cpsr(c, 8, 0xF8000000u, 0), c.flags == 0xF8000000u));
+        a.spsr = 0xF8000010u;
+        exception_return(a, 0x02000000u, 0);
+        check("an exception return on the ARM7 restores the flags without Q", a.flags == 0xF0000000u);
     }
 
     // ---- CP15

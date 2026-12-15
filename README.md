@@ -49,6 +49,9 @@ the input is unsupported, 2 on a usage error and 3 on an internal error.
 | `extract` | verifies, then unpacks the binaries, overlays and NitroFS and records the layout in `knowledge/` |
 | `census` | explores both CPUs' code and counts instructions, functions, SWIs, I/O registers, assets, textures and sounds into `knowledge/` |
 | `inspect arm9 <address>` | which image holds an address, its memory region or register, and its disassembly |
+| `recompile --stage all` | translates every reached instruction of both CPUs into C++ in `data/local/generated/`; the next build compiles it into the tool |
+| `recompile --stage tests` | writes the CPU test functions to `data/local/generated_tests/` |
+| `cpu --smoke`, `--unicorn`, `--unicorn-functions` | checks the translated CPU against the host and against Unicorn (build it first with `third_party\unicorn\build.cmd`) |
 
 ## Legal
 

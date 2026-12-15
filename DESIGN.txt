@@ -383,13 +383,23 @@ Later sets follow the game: walks and the park, shops, the three competitions
 and Bark Mode with no one nearby.
 
 Check instruction semantics against an independent reference (Unicorn, loaded
-at run time by nintendogs-tool only) using generated edge cases: its ARM946
-model for ARM9 code and its ARMv4T model (TI925T) for ARM7 code. Where a model
-differs from the real cores (unpredictable cases, unaligned halfwords,
-multiply flags), GBATEK decides and the exceptions are listed. Headless runs
-can also capture function cases (registers plus touched memory) and replay them
-through both. The geometry engine's arithmetic is checked against GBATEK's
-definitions the same way.
+at run time by nintendogs-tool only): its ARM946 model for ARM9 code and its
+ARMv4T model (TI925T; Unicorn has no ARM7TDMI) for ARM7 code. The check has
+two levels. First, every operand form the exploration reaches, per CPU and
+state, gets test functions from the game's own emitter (recompile --stage
+tests, a separate library in nintendogs-tool only), run on random register,
+flag, mode and memory states and compared register by register, flag by flag
+and write by write. Second, whole functions that need no hardware run on
+random arguments through both. Where a model differs from the real cores
+(unaligned accesses, stores of PC, base-in-list block transfers, user-bank
+writeback, cache operations), GBATEK decides: knowledge/hints/
+cpu_reference_exceptions.tsv lists each case with its evidence, the check
+applies the documented difference to the reference's result, and the check
+fails when the file and the code disagree. SWI and CP15 forms are checked
+against their documented effect. Headless runs can also capture function
+cases (registers plus touched memory) and replay them through both. The
+geometry engine's arithmetic is checked against GBATEK's definitions the
+same way.
 
 Cover the whole game: every breed and the most dogs a home holds; training,
 every trick and voice commands; walks (route drawing, presents, other dogs);
@@ -447,9 +457,10 @@ structured JSON results and failure exit codes:
   inspect          address to CPU, image (ARM9, ITCM, DTCM, overlay, ARM7),
                    function, bytes and disassembly; NitroFS files, models,
                    textures, palettes and sound-archive entries
-  recompile        --stage analysis|generate|all: exploration, function
-                   bodies and C++ generation, with coverage, transfer,
-                   polling-loop and overlay reports; CPU test generation
+  recompile        --stage analysis|generate|all|tests: exploration,
+                   function bodies and C++ generation, with coverage,
+                   transfer, polling-loop and overlay reports; tests writes
+                   the CPU test functions
   cpu              --smoke: translated routines against the host;
                    --unicorn, --unicorn-functions: instruction and function
                    cases against Unicorn

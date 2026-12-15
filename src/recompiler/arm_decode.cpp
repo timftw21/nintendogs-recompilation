@@ -156,7 +156,8 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
                     i.literal_address = pc + static_cast<u32>(m.offset);
                     i.literal_width = m.width;
                 }
-                if ((i.writes & reg(15)) && m.load) i.flow = Flow::indirect_branch;
+                // Only a word load (LDR) or a block transfer is a branch: a halfword, signed or doubleword load into PC is UNPREDICTABLE.
+                if ((i.writes & reg(15)) && m.load) return undefined(i, "a halfword, signed or doubleword load into PC");
                 return i;
             }
             [[fallthrough]];
@@ -186,6 +187,8 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
             v.rn = (opcode == 13 || opcode == 15) ? kNoReg : static_cast<u8>(rn);
             i.value = v;
             if (rd == 15) {
+                // A write to PC is a return or a branch only through MOV, ADD (a jump table) and SUB (SUBS PC, LR, #4): compilers emit no other.
+                if (opcode != 13 && opcode != 4 && opcode != 2) i.unusual = true;
                 if (s) i.flow = Flow::exception_return;
                 else if (opcode == 13 && v.rm == 14 && v.shift_amount == 0 && !reg_shift) i.flow = Flow::ret;
                 else {
@@ -223,6 +226,7 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
                 i.literal_address = pc + static_cast<u32>(m.offset);
                 i.literal_width = m.width;
             }
+            if (m.load && rd == 15 && (m.width == 1 || (!m.pre && bit(w, 21)))) return undefined(i, "a byte or user-mode load into PC");
             if (m.load && rd == 15) {
                 if (rn == 13 && !m.pre && m.offset == 4) i.flow = Flow::ret;
                 else if (i.literal && m.width == 4) i.flow = Flow::indirect_branch;  // resolved through the literal
@@ -250,9 +254,11 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
             if (m.load) i.writes = m.reglist;
             if (m.writeback) i.writes |= reg(rn);
             if (m.load && (m.reglist & reg(15))) {
+                // A return pops from the stack (or a frame pointer); a load of PC from any other base is not what compilers emit.
                 if (bit(w, 22)) i.flow = Flow::exception_return;
                 else if (rn == 13 || rn == 11) i.flow = Flow::ret;
                 else i.flow = Flow::indirect_branch;
+                if (rn != 13 && !(rn == 11 && !bit(w, 22))) i.unusual = true;
             }
             return i;
         }

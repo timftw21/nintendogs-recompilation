@@ -4,10 +4,10 @@ Facts about the supported build, Nintendogs: Best Friends (USA, game code
 AD5E, ROM version 0), read from the verified ROM. `nintendogs-tool extract`
 and `nintendogs-tool census` regenerate every data file here except `hints/`
 and `platform-bindings.tsv`; do not edit them by hand. The output is
-deterministic, so a diff shows exactly what changed. Three files are written by
+deterministic, so a diff shows exactly what changed. Four files are written by
 hand, each row with its evidence: `hints/recompiler_hints.tsv` (facts the
 recompiler cannot derive), `hints/sdk_functions.tsv` (SDK routines step 3 binds
-by address) and `platform-bindings.tsv` (hardware registers or SWIs that are
+by address), `hints/cpu_reference_exceptions.tsv` (where Unicorn's model is not the core) and `platform-bindings.tsv` (hardware registers or SWIs that are
 ignored on purpose).
 
 | File | Contents |
@@ -35,6 +35,7 @@ ignored on purpose).
 | `sound_archive.tsv` | the SDAT sound archive: records, wave formats and sample rates, archived sequences |
 | `messages.tsv` | the BMG message files: encoding and message counts |
 | `hints/recompiler_hints.tsv` | hand-written: facts the recompiler cannot derive, with evidence |
+| `hints/cpu_reference_exceptions.tsv` | hand-written: every case where the cores, per GBATEK, differ from Unicorn's model, with its evidence; `cpu --unicorn` reads it and fails when it and the code disagree |
 | `hints/sdk_functions.tsv` | hand-written: SDK routines (interrupt dispatch, thread contexts, overlay loader, VBlank wait, PXI, microphone, backup chip, copy and fill) by address, with how each was proven |
 | `platform-bindings.tsv` | hand-written: registers or SWIs ignored on purpose, with evidence |
 
@@ -208,9 +209,59 @@ straight-line instructions after it (the unrolled loops of the ARM9 and ARM7 div
   first frame runs (step 3 or the Unicorn checks read it). The microphone requests 0x105D (4,189) timer clocks per sample,
   8.0 kHz. The save chip identified by the game is type 0x1202: 256 KB.
 
+## Findings from step 2, phase 3 (2026-12-15)
+
+- **The reference.** Unicorn 2.1.4 (ARM only; GPL-2.0, used by the tool only, never linked and never shipped) is built by
+  `third_party/unicorn/build.cmd` from the tarball TTYD pins (SHA-256 `ea8863f0...5601f4`, checked) into
+  `data/local/unicorn/unicorn.dll` and loaded at run time by full path (`src/cpu/unicorn_oracle.cpp`, `unicorn_api.h`).
+  Its ARM models are UC_CPU_ARM_926, 946, 1026, 1136, 1176, 11MPCORE, the Cortex-M, -R and -A cores, TI925T, SA1100, SA1110 and
+  the PXA family. The ARM9 runs as UC_CPU_ARM_946 (ARM946E-S, ARMv5TE); there is no ARM7TDMI, so the ARM7 runs as
+  UC_CPU_ARM_TI925T, Unicorn's ARMv4T core.
+- **The tests.** `recompile --stage tests` writes `data/local/generated_tests/` (own `sources.cmake`; the tool builds without
+  it): one test function per chosen reached instruction, emitted by the game's own emitter in a mode where every way out
+  of the instruction is a returned address (3,044 functions in total). Each of the 993 operand forms of
+  reached code, per CPU and state (ARM7 arm 327, ARM7 thumb 4, ARM9 arm 653, ARM9 thumb 9), has up to 8 real encodings (12 for a conditional form) that differ in
+  condition, shift, immediate rotation, addressing mode, register aliasing and register list, and 301 probe encodings of
+  semantics the game may not reach (multiply flags, halfword multiplies and Q, saturating arithmetic, LDRD and STRD, blocks with
+  the base or PC in the list, user-bank transfers, stores of PC, PC as an operand, PSR transfers).
+- **`cpu --unicorn`** runs each test on 1,000 random states: the registers of every mode, N Z C V Q, I, F,
+  T, the mode and a 4 KiB scratch window plus the code around the instruction, on the translated function and on Unicorn
+  at the same address. It compares every register of every bank where the instruction can touch them, the flags, the pc
+  with its Thumb bit and all of memory. 3,024,000 cases (2,723,000 of reached
+  forms, 301,000 of probes): 0 mismatches. 973 forms run against Unicorn;
+  the other 20 (SWI and the CP15 operations that call the runtime) are checked against the documented effect
+  (4,000 cases, 0 mismatches).
+- **Where the model is not the core** (`hints/cpu_reference_exceptions.tsv`, 16 rules and 4 notes, GBATEK's page for each): the
+  model does not rotate an unaligned load, does not force an unaligned store or the low bits of an LDM/STM base to the aligned
+  address, keeps the loaded value of an ARM9 LDM that has its base in the list, stores the old base in an ARM7 STM, stores PC + 8 where the cores store PC + 12 (also
+  for a PC read in a register-specified shift), refuses LDM/STM with ^ and writeback and has no cache-maintenance registers. Such a case
+  runs Unicorn on an equivalent input and applies the documented difference to its result, so the translated code is checked
+  against GBATEK, not tuned to Unicorn. The checks read the file and fail when its rules and the code's differ, or when a
+  full run never applies one.
+- **`cpu --unicorn-functions`** runs whole functions whose bodies need no I/O, SWI, CP15 or indirect transfer and whose calls
+  lead only to such functions (4,958 of 9,686), on random arguments with pointers into a 64 KiB window,
+  against Unicorn executing the original code from the same images: every comparable function (4,950;
+  8 hold an instruction in the exception list), 4,684 of them with at least one case the model could run
+  (the others read memory nothing maps): 114,551 cases compared, 0 mismatches. A case where the model is not the core
+  (an unaligned access) or cannot run is skipped, and counted.
+- **`cpu --smoke`** runs the SDK copy and fill routines of `hints/sdk_functions.tsv` against the host: 18,000 cases, 0 mismatches.
+- **What the checks found in the translation** (all fixed, and the game code regenerated): the shifter's carry-out was read after
+  the result overwrote the register (`LSLS R2, R2, #1`, `LSRS`, `ASRS`, `RRXS`, logical operations with a shift by register);
+  an ARM9 LDM with the base in the list wrote the base back even without the `!`; MSR in User mode could change the mode and
+  the interrupt masks; the ARM7 kept a Q flag. And in the analysis, four non-code words had been entered as functions (ARM9
+  0x02000598 and 0x0200065C in the first 2 KiB of the image, which is data; overlay 6 0x02163DEC and 0x02163DF0): a halfword or signed
+  load into PC, data processing into PC other than MOV, ADD or SUB and a load of PC from a base that is no stack are no
+  longer taken for returns, so 9686 functions and 457,319 instructions are reached (508 run-time dispatches); `code_anomalies.tsv`
+  is empty again.
+- **The generated folders** are cleaned of every earlier output at any depth (the old cleanup looked at the top level only),
+  files that are not ours are listed and left alone, and `recompile.json` and `recompile_summary.json` carry a fingerprint of
+  the output (name and SHA-256 of every file): clean regenerations, in-place reruns and the tests agree.
+
 ## Open items
 
 - Read the VBlank wait count `n` (halfword at `*0x0214CDB8`) at the first frame (above).
 - Decode how the ARM7 microphone handler (0x03805FC8) turns the requested rate into the timer 3 reload value.
-- The 510 run-time dispatches have no proven target set. A trace of a real run (step 3 or phase 3's CPU checks) will
-  show which are used; they stay in `transfer_classes.tsv`.
+- The 508 run-time dispatches have no proven target set. A trace of a real run (step 3) will show which are used; they stay
+  in `transfer_classes.tsv`.
+- Unicorn is QEMU: it cannot say what the real cores do where its model differs (the exception file lists those cases and
+  GBATEK decides), and it has no ARM7TDMI. The ARM7's unpredictable multiply flags stay unpredictable.

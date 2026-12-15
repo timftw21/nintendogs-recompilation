@@ -9,6 +9,7 @@
 
 #include "common/cpu.h"
 #include "cpu/arena.h"
+#include "cpu/cpu_command.h"
 #include "cpu/dispatch.h"
 #include "cpu/runtime.h"
 #include "common/crc.h"
@@ -42,7 +43,12 @@ commands:
              the image holding an address, its region or register, and LLVM's disassembly (needs extract)
   recompile  [--stage analysis|generate|all] [--shard-window bytes]
              translate every instruction the exploration reaches into C++ in data/local/generated, and write the
-             reports data/local/reports/recompile.json and knowledge/recompile_summary.json (needs extract)
+             reports data/local/reports/recompile.json and knowledge/recompile_summary.json (needs extract). --stage
+             tests writes the CPU test functions to data/local/generated_tests instead.
+  cpu        [--smoke] [--unicorn] [--unicorn-functions] [--only text] [--cases n] [--functions n]
+             check the translated CPU code: the SDK copy and fill routines against the host's memcpy and memset,
+             every reached instruction form and whole functions against Unicorn (built by third_party/unicorn/build.cmd;
+             needs recompile --stage tests for --unicorn)
 
 options:
   --rom <file>        use this ROM instead of searching "Nintendogs - Best Friends/"
@@ -224,6 +230,7 @@ struct InspectOptions {
 struct RecompileArgs {
     RecompileOptions options;
 };
+CpuOptions g_cpu_options;
 
 int command_inspect(const InstallPaths& paths, const InspectOptions& o, JsonWriter& result) {
     const Cpu cpu = o.cpu == "arm7" ? Cpu::arm7 : Cpu::arm9;
@@ -297,6 +304,18 @@ int main(int argc, char** argv) {
             positional.emplace_back(arg);
             continue;
         }
+        if (arg == "--smoke") {
+            g_cpu_options.smoke = true;
+            continue;
+        }
+        if (arg == "--unicorn") {
+            g_cpu_options.unicorn = true;
+            continue;
+        }
+        if (arg == "--unicorn-functions") {
+            g_cpu_options.unicorn_functions = true;
+            continue;
+        }
         if (i + 1 >= argc) {
             std::print(stderr, "{} needs a value\n{}", arg, kUsage);
             return 2;
@@ -309,6 +328,9 @@ int main(int argc, char** argv) {
         else if (arg == "--overlay") inspect.overlay = std::atoi(value.c_str());
         else if (arg == "--stage") recompile.options.stage = value;
         else if (arg == "--shard-window") recompile.options.shard_window = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
+        else if (arg == "--only") g_cpu_options.only = value;
+        else if (arg == "--cases") g_cpu_options.cases = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
+        else if (arg == "--functions") g_cpu_options.functions = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
         else {
             std::print(stderr, "unknown option {}\n{}", arg, kUsage);
             return 2;
@@ -336,6 +358,15 @@ int main(int argc, char** argv) {
         else if (command == "census") code = command_census(paths, result);
         else if (command == "inspect") code = command_inspect(paths, inspect, result);
         else if (command == "recompile") code = command_recompile(paths, recompile.options, result);
+        else if (command == "cpu") {
+#ifdef NDOGS_HAVE_GUEST_TESTS
+            g_cpu_options.tests = &guest_test_tables();
+#endif
+#ifdef NDOGS_HAVE_GUEST
+            g_cpu_options.game = &guest_tables();
+#endif
+            code = command_cpu(paths, g_cpu_options, result);
+        }
         else {
             std::print(stderr, "unknown command {}\n{}", command, kUsage);
             return 2;

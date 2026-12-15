@@ -162,8 +162,13 @@ void bank_switch(Context& c, u32 new_mode) {
     c.cpsr = (c.cpsr & ~kModeMask) | new_mode;
 }
 
+// The flag bits a core has: the ARM9 has Q (bit 27), the ARM7TDMI does not.
+static u32 flags_of(const Context& c, u32 value) { return value & (c.cpu == 7 ? kFlagsMask & ~kFlagQ : kFlagsMask); }
+
 void msr_cpsr(Context& c, u32 mask, u32 value, u32 pc) {
-    if (mask & 8) c.flags = value & kFlagsMask;
+    // User mode writes the flags only: the control fields (interrupt masks and mode) are privileged and the write leaves them alone.
+    if ((c.cpsr & kModeMask) == kModeUsr) mask &= 8;
+    if (mask & 8) c.flags = flags_of(c, value);
     if (mask & 1) {
         const u32 mode = value & kModeMask;
         if (bank_index(mode) == 0 && mode != kModeUsr && mode != kModeSys) {
@@ -187,7 +192,7 @@ u32 exception_return(Context& c, u32 target, u32 pc) {
     (void)pc;
     const u32 saved = c.spsr;
     bank_switch(c, saved & kModeMask);
-    c.flags = saved & kFlagsMask;
+    c.flags = flags_of(c, saved);
     c.cpsr = (c.cpsr & ~(kCpsrI | kCpsrF)) | (saved & (kCpsrI | kCpsrF));
     return (saved & kCpsrT) ? (target | 1u) : (target & ~3u);
 }

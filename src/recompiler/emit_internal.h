@@ -23,7 +23,7 @@ std::string kind_name(const Op& op);
 
 class FunctionEmitter {
 public:
-    FunctionEmitter(const Program& program, const FnBody& function, Stats& stats);
+    FunctionEmitter(const Program& program, const FnBody& function, Stats& stats, const std::string* test_name = nullptr, const Insn* synthetic = nullptr);
     FunctionOut run();
 
 private:
@@ -167,6 +167,15 @@ private:
     bool running_fdirty_ = false;
     bool synced_ = false;  // a sync point already happened in the current instruction
     bool harvesting_ = false;
+    const Insn* synthetic_ = nullptr;  // a test of an instruction the image does not hold
+    bool test_ = false;         // a CPU test: the one instruction alone, every transfer out of it a return of the address
+    std::string test_name_;
+    // Whether `target` is an instruction of this body that a branch can reach with a goto (never in a test: control leaves it).
+    bool inside(u32 target, Mode mode) const {
+        if (test_) return false;
+        const int k = index_at(target);
+        return k >= 0 && insts_[k].op.mode == mode;
+    }
 };
 
 }  // namespace ndogs::emit

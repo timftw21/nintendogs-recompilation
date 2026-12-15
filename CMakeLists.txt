@@ -32,10 +32,19 @@ add_library(ndogs_core STATIC
     src/common/json.cpp
     src/common/sha256.cpp
     src/cpu/arena.cpp
+    src/cpu/cpu_cases.cpp
+    src/cpu/cpu_command.cpp
+    src/cpu/cpu_exceptions.cpp
+    src/cpu/cpu_function_checks.cpp
+    src/cpu/cpu_guard.cpp
+    src/cpu/cpu_insn_checks.cpp
+    src/cpu/cpu_smoke.cpp
+    src/cpu/cpu_state.cpp
     src/cpu/dispatch.cpp
     src/cpu/runtime.cpp
     src/cpu/selftest.cpp
     src/cpu/stop.cpp
+    src/cpu/unicorn_oracle.cpp
     src/install/assets.cpp
     src/install/decompress.cpp
     src/install/install.cpp
@@ -48,6 +57,7 @@ add_library(ndogs_core STATIC
     src/recompiler/emit_function.cpp
     src/recompiler/emit_insn.cpp
     src/recompiler/emit_program.cpp
+    src/recompiler/emit_tests.cpp
     src/recompiler/explore.cpp
     src/recompiler/gaps.cpp
     src/recompiler/images.cpp
@@ -104,4 +114,19 @@ if(EXISTS "${NDOGS_GUEST_SOURCES_FILE}")
     target_link_libraries(ndogs_guest PUBLIC ndogs_core)
     target_link_libraries(nintendogs-tool PRIVATE ndogs_guest)
     target_compile_definitions(nintendogs-tool PRIVATE NDOGS_HAVE_GUEST=1)
+endif()
+
+# The CPU test functions (nintendogs-tool recompile --stage tests writes them to data/local/generated_tests/): one function per
+# chosen reached instruction, built like the guest code and linked into nintendogs-tool only. Without the sources.cmake
+# nintendogs-tool still builds (without them), so generation can bootstrap.
+set(NDOGS_TESTS_SOURCES_FILE "${CMAKE_SOURCE_DIR}/data/local/generated_tests/sources.cmake")
+if(EXISTS "${NDOGS_TESTS_SOURCES_FILE}")
+    include("${NDOGS_TESTS_SOURCES_FILE}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NDOGS_TESTS_SOURCES_FILE}")
+    add_library(ndogs_guest_tests STATIC ${NDOGS_TEST_SOURCES})
+    target_precompile_headers(ndogs_guest_tests PRIVATE src/cpu/guest.h)
+    ndogs_generated_code_options(ndogs_guest_tests)
+    target_link_libraries(ndogs_guest_tests PUBLIC ndogs_core)
+    target_link_libraries(nintendogs-tool PRIVATE ndogs_guest_tests)
+    target_compile_definitions(nintendogs-tool PRIVATE NDOGS_HAVE_GUEST_TESTS=1)
 endif()

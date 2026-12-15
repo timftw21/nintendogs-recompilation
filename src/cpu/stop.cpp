@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <csetjmp>
 #include <cstdlib>
 
 #include "common/file.h"
@@ -16,6 +17,7 @@ namespace {
 
 std::string g_report_file;
 StopHook g_hook = nullptr;
+void* g_escape = nullptr;  // a std::jmp_buf*: see stop_set_escape
 StopInfo g_info;
 std::atomic<bool> g_stopping{false};
 
@@ -25,6 +27,7 @@ std::string hex32(u32 v) { return std::format("0x{:08x}", v); }
 
 void stop_set_report_file(const std::string& path) { g_report_file = path; }
 void stop_set_hook(StopHook hook) { g_hook = hook; }
+void stop_set_escape(void* jump_buffer) { g_escape = jump_buffer; }
 const StopInfo& stop_info() { return g_info; }
 
 const char* stop_reason_name(StopReason reason) {
@@ -97,6 +100,11 @@ std::string stop_report_json(const Context& c, StopReason reason, const StopDeta
 }
 
 void guest_stop(Context& c, StopReason reason, const StopDetail& detail) {
+    if (g_escape) {  // a check is running the code under a guard: report through stop_info() and jump back
+        g_info = {reason, detail, detail.text ? detail.text : "", c.cpu};
+        g_info.detail.text = nullptr;
+        std::longjmp(*static_cast<std::jmp_buf*>(g_escape), 1);
+    }
     // One stop wins; a second one (another thread, or a fault inside this report) ends the process at once.
     if (g_stopping.exchange(true)) std::_Exit(kStopExitCode);
     g_info = {reason, detail, detail.text ? detail.text : "", c.cpu};

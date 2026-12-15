@@ -24,10 +24,14 @@ std::string io_stub_name(const IoStub& s) {
     return std::format("io{}_{}{}_{:08x}", cpu, store ? 'w' : 'r', width * 8, address);
 }
 
-FunctionEmitter::FunctionEmitter(const Program& program, const FnBody& function, Stats& stats)
-    : prog_(program), fn_(function), stats_(stats), image_(program.set->images[function.image]), image_index_(function.image) {
+FunctionEmitter::FunctionEmitter(const Program& program, const FnBody& function, Stats& stats, const std::string* test_name, const Insn* synthetic)
+    : prog_(program), fn_(function), stats_(stats), image_(program.set->images[function.image]), image_index_(function.image), synthetic_(synthetic) {
     arm7_ = image_.cpu == Cpu::arm7;
     mem_ = arm7_ ? "M7" : "M9";
+    if (test_name) {
+        test_ = true;
+        test_name_ = *test_name;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -128,7 +132,7 @@ void FunctionEmitter::build() {
     for (const u32 address : fn_.addresses) {
         Inst in;
         in.addr = address;
-        in.insn = &code.at(address);
+        in.insn = synthetic_ ? synthetic_ : &code.at(address);
         in.op = decode_op(*in.insn, image_.isa());
         if (const std::string d = check_agreement(*in.insn, in.op); !d.empty()) {
             ++stats_.decoder_disagreements;
@@ -472,6 +476,7 @@ void FunctionEmitter::liveness() {
                 Inst& in = insts_[k];
                 u8 out = 0;
                 for (const int s : in.succ) out |= live_in[s];
+                if (test_ && !truth) out |= exit_mask;  // a test leaves after its instruction: the caller reads the flags it defines
                 u8& slot = truth ? in.need_true : in.need;
                 slot = out;
                 u8 use = in.fuse;
@@ -611,6 +616,13 @@ std::string FunctionEmitter::fallthrough_text(Inst& in) {
         running_fdirty_ = in.syncs_flags ? in.fdef_post != 0 : running_fdirty_;
     }
     const Mode mode = in.insn->mode;
+    if (test_) {  // a test returns where control goes on
+        begin_exit();
+        line(std::format("{}return {};", spill(true, true), lit(next | (mode == Mode::thumb ? 1u : 0u))));
+        std::string out;
+        for (const std::string& l : lines_) out += "    " + l + "\n";
+        return out;
+    }
     const Resolved r = prog_.resolve(image_index_, next, mode);
     std::string text;
     if (r.kind == Resolved::Kind::function) {
@@ -635,7 +647,7 @@ void FunctionEmitter::emit_all() {
 std::string FunctionEmitter::assemble() {
     std::string out;
     out += std::format("// {} 0x{:08x} {}{}\n", image_.label(), fn_.entry, mode_name(fn_.mode), fn_.source == Source::irq_handler ? " irq handler" : "");
-    out += std::format("u32 {}(Context& c) {{\n", prog_.function_name(image_index_, fn_.entry));
+    out += std::format("u32 {}(Context& c) {{\n", test_ ? test_name_ : prog_.function_name(image_index_, fn_.entry));
     out += std::format("    if (G_UNLIKELY(c.pending)) irq_service(c, {});\n", lit(fn_.entry));
     std::vector<std::string> items;
     for (int r = 0; r < 15; ++r)
@@ -655,7 +667,7 @@ std::string FunctionEmitter::assemble() {
 FunctionOut FunctionEmitter::run() {
     build();
     constant_flow();
-    find_polling_loops();
+    if (!test_) find_polling_loops();
     harvest();
     liveness();
     dirtiness();
@@ -677,5 +689,14 @@ FunctionOut FunctionEmitter::run() {
 }
 
 FunctionOut emit_function(const Program& program, const FnBody& function, Stats& stats) { return FunctionEmitter(program, function, stats).run(); }
+
+FunctionOut emit_instruction_test(const Program& program, int image, u32 address, const Insn* synthetic, const std::string& name, Stats& stats) {
+    FnBody body;
+    body.image = image;
+    body.entry = address;
+    body.addresses = {address};
+    body.mode = synthetic ? synthetic->mode : program.x->code[image].at(address).mode;
+    return FunctionEmitter(program, body, stats, &name, synthetic).run();
+}
 
 }  // namespace ndogs::emit

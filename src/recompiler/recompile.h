@@ -3,6 +3,8 @@
 //
 //   --stage analysis   build the function map and report what the generator would emit
 //   --stage generate   also write the C++ to data/local/generated/ (alias: all)
+//   --stage tests      write the CPU test functions and their tables to data/local/generated_tests/ (emit_tests.h), for
+//                      nintendogs-tool cpu --unicorn and --unicorn-functions
 //
 // Writes data/local/reports/recompile.json (through the tool) and the deterministic summary
 // knowledge/recompile_summary.json. The `unsupported` list of both must end empty.

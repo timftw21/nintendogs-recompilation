@@ -457,8 +457,6 @@ arm7	main	0x027f1754	arm	indirect call	object_field	[r7, #16]	bx r2
 arm9	overlay_00	0x0215a1bc	arm	indirect call	object_field	[r4, #20]	blx r1
 arm9	overlay_00	0x0215a29c	arm	indirect call	static_pointer	the word at 0x0214d78c (writable memory)	blx r1
 arm9	overlay_06	0x02162754	arm	indirect call	argument_field	[r0, #40] of the argument in r0 (a callback or virtual call)	blx r1
-arm9	overlay_06	0x02163dec	arm	indirect branch	load_into_pc	LDR PC, [r8, r...]	
-arm9	overlay_06	0x02163df0	arm	indirect branch	load_into_pc	LDR PC, [r9, #3321]	ldrbt pc, [r9], #3321
 arm9	overlay_07	0x0215a390	arm	indirect call	object_field	[r2, #20]	blx r3
 arm9	overlay_07	0x0215a3c0	arm	indirect call	object_field	[r2, #20]	blx r3
 arm9	overlay_07	0x0215a418	arm	indirect call	object_field	[r2, #20]	blx r3

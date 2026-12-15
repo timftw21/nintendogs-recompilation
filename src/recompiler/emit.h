@@ -125,6 +125,13 @@ struct FunctionOut {
 
 FunctionOut emit_function(const Program& program, const FnBody& function, Stats& stats);
 
+// The CPU test of one reached instruction (recompile --stage tests, DESIGN.txt section 8): the instruction alone, emitted by the
+// same emitter as the game code, as a function called `name` that runs it on the context and returns the guest address
+// control continues at (bit 0 set: Thumb): the next instruction, a branch or call target, a return, a loaded or computed PC.
+// A call also leaves its return address in R14. Nothing in the text calls another function.
+// `synthetic` replaces the instruction the image holds at `address` (a probe of semantics the game may not reach).
+FunctionOut emit_instruction_test(const Program& program, int image, u32 address, const Insn* synthetic, const std::string& name, Stats& stats);
+
 // The name of the generated stub that dispatches a call into the overlay region on the resident overlay.
 std::string overlay_stub_name(u32 address, Mode mode);
 std::string io_stub_name(const IoStub& stub);

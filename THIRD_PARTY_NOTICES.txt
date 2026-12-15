@@ -7,5 +7,13 @@ LLVM-C (from the Clang/LLVM installation the build requires; not redistributed)
   Licence:  Apache License 2.0 with LLVM Exceptions
   Used by:  nintendogs-tool, loaded at run time for disassembly in censuses and inspection
 
+Unicorn 2.1.4 (ARM only; built locally, not in the repository and not redistributed)
+  Pin:      third_party/unicorn/VERSION.txt (source URL, size, SHA-256, tag commit)
+  Build:    third_party/unicorn/build.cmd, into data/local/unicorn/
+  Licence:  GPL-2.0
+  Used by:  nintendogs-tool only, loaded at run time as the reference for the cpu --unicorn checks (ARM946 model for the
+            ARM9, TI925T for the ARM7). Never linked into or shipped with nintendogs or nintendogs-tool: each developer
+            builds and loads their own copy, so it is never combined with or distributed alongside the project's GPL-3.0 code.
+
 No other third-party code is part of the project yet. Dependencies join this file, with
 their exact versions, sources and checksums, when they are added (DESIGN.txt section 9).

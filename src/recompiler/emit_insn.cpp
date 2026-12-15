@@ -206,14 +206,18 @@ void FunctionEmitter::emit_dp() {
         return;
     }
     u8 defined = 0;
-    std::string flags;
+    std::string flags, shifter_carry;
     if (logical) {
         if (want(kN)) flags += "nf = (s32)t < 0; ";
         if (want(kZ)) flags += "zf = t == 0; ";
         defined = kN | kZ;
         if (!b.carry.empty()) {
             defined |= kC;
-            if (want(kC)) flags += std::format("cf = {}; ", b.carry);
+            // The shifter's carry-out reads the operand registers, which the result may overwrite (LSLS R2, R2, #1): it is taken before the write.
+            if (want(kC)) {
+                shifter_carry = b.carry;
+                flags += "cf = sc; ";
+            }
         }
     } else {
         // Sum: C is a carry out of the 32-bit add, V an overflow. Difference: C is "no borrow".
@@ -236,6 +240,7 @@ void FunctionEmitter::emit_dp() {
     }
     line("{");
     line(std::format("u32 a = {}, b = {}, t = {};", a, b.value, expression(ea, eb)));
+    if (!shifter_carry.empty()) line(std::format("bool sc = {};", shifter_carry));
     if (!test) W(op.rd, "t");
     if (!flags.empty()) line(flags);
     line("}");
@@ -607,7 +612,7 @@ void FunctionEmitter::emit_ldm() {
     // Writeback rules by core when the base is in the list.
     const bool base_in_list = (op.reglist >> op.rn) & 1;
     bool load_wb = wb, store_new_base_slot = false;
-    if (op.load && base_in_list) {
+    if (op.load && base_in_list && wb) {
         if (arm7_) load_wb = false;                                              // ARMv4: no writeback, the loaded value wins
         else load_wb = (n == 1) || regs.back() != op.rn;                         // ARMv5: writeback if the base is the only or not the last register
     }
@@ -774,6 +779,10 @@ std::string FunctionEmitter::capture_tail(const Resolved& r, u32 target, Mode mo
 
 void FunctionEmitter::emit_tail(const Resolved& r, u32 target, Mode mode) {
     begin_exit();
+    if (test_) {
+        line(std::format("{}return {};", spill(true, true), lit(target | (mode == Mode::thumb ? 1u : 0u))));
+        return;
+    }
     switch (r.kind) {
         case Resolved::Kind::function: {
             const std::string name = prog_.function_name(r.image, target);
@@ -804,6 +813,11 @@ void FunctionEmitter::emit_tail(const Resolved& r, u32 target, Mode mode) {
 // Where a call returns to and what the caller does when the callee says otherwise.
 void FunctionEmitter::emit_call_resolved(const Resolved& r, u32 target, u32 ret, bool) {
     W(14, lit(ret));
+    if (test_) {
+        begin_exit();
+        line(std::format("{}return {};", spill(true, true), lit(target | (r.mode == Mode::thumb ? 1u : 0u))));
+        return;
+    }
     std::string callee;
     switch (r.kind) {
         case Resolved::Kind::function:
@@ -949,12 +963,26 @@ void FunctionEmitter::note_dynamic_transfer(const std::string& kind, bool consta
 
 void FunctionEmitter::emit_jump_dynamic(const std::string& value) {
     begin_exit();
+    if (test_) {
+        line(std::format("u32 tg = {};", value));
+        line(std::format("{}return tg;", spill(true, true)));
+        return;
+    }
     if (!harvesting_) ++stats_.indirect_tail_calls;
     line(std::format("c.jump_target = {}; c.jump_site = {}; {}[[clang::musttail]] return dispatch_jump(c);", value, site(), spill(true, true)));
 }
 
 // A transfer to a computed address. `call`: the CPU returns to `ret` (the return address with the Thumb bit).
 void FunctionEmitter::emit_transfer(const std::string& value, const std::optional<u32>& constant, bool call, u32 ret) {
+    if (test_) {  // the target and, for a call, the return address in R14: what the instruction does
+        line("{");
+        line(std::format("u32 tg = {};", value));
+        if (call) W(14, lit(ret));
+        begin_exit();
+        line(std::format("{}return tg;", spill(true, true)));
+        line("}");
+        return;
+    }
     const auto rp = prog_.return_points[image_index_].find(cur_->addr);
     const bool explicit_return = !call && rp != prog_.return_points[image_index_].end();
     if (call || explicit_return) {
@@ -1046,7 +1074,7 @@ void FunctionEmitter::emit_pc_write(const std::string& value, bool interwork, co
 
 void FunctionEmitter::emit_table(const std::string& index) {
     const auto it = prog_.tables[image_index_].find(cur_->addr);
-    if (it == prog_.tables[image_index_].end()) {
+    if (test_ || it == prog_.tables[image_index_].end()) {
         // A table the exploration could not bound: the computed address goes through the dispatch table (and misses
         // unless it is a function entry), which names it.
         const Op& op = cur_->op;
@@ -1087,17 +1115,17 @@ void FunctionEmitter::emit_table(const std::string& index) {
 
 void FunctionEmitter::emit_b() {
     const Op& op = cur_->op;
-    const int idx = index_at(op.target);
-    if (idx >= 0 && insts_[idx].op.mode == op.target_mode) {
+    if (inside(op.target, op.target_mode)) {
         emit_goto(op.target);
         return;
     }
-    emit_tail(prog_.resolve(image_index_, op.target, op.target_mode), op.target, op.target_mode);
+    emit_tail(test_ ? Resolved{} : prog_.resolve(image_index_, op.target, op.target_mode), op.target, op.target_mode);
 }
 
 void FunctionEmitter::emit_bl() {
     const Op& op = cur_->op;
-    const Resolved r = prog_.resolve(image_index_, op.target, op.target_mode);
+    Resolved r = prog_.resolve(image_index_, op.target, op.target_mode);
+    if (test_) r.mode = op.target_mode;
     emit_call_resolved(r, op.target, return_address(), false);
 }
 
@@ -1106,9 +1134,8 @@ void FunctionEmitter::emit_bx() {
     const Insn& insn = *cur_->insn;
     if (insn.flow == Flow::branch) {  // BX PC: a jump to the aligned PC in ARM state
         const u32 target = op.pc & ~3u;
-        const int idx = index_at(target);
-        if (idx >= 0 && insts_[idx].op.mode == Mode::arm) emit_goto(target);
-        else emit_tail(prog_.resolve(image_index_, target, Mode::arm), target, Mode::arm);
+        if (inside(target, Mode::arm)) emit_goto(target);
+        else emit_tail(test_ ? Resolved{} : prog_.resolve(image_index_, target, Mode::arm), target, Mode::arm);
         return;
     }
     if (op.rm == 14 && insn.flow == Flow::ret) {
@@ -1157,7 +1184,8 @@ void FunctionEmitter::emit_psr() {
             flag_def(kAllFlags);
             line("{");
             line(std::format("u32 v = {};", value));
-            line("nf = (v >> 31) & 1; zf = (v >> 30) & 1; cf = (v >> 29) & 1; vf = (v >> 28) & 1; qf = (v >> 27) & 1;");
+            line(arm7_ ? "nf = (v >> 31) & 1; zf = (v >> 30) & 1; cf = (v >> 29) & 1; vf = (v >> 28) & 1;"  // the ARM7TDMI has no Q flag: bit 27 is reserved
+                       : "nf = (v >> 31) & 1; zf = (v >> 30) & 1; cf = (v >> 29) & 1; vf = (v >> 28) & 1; qf = (v >> 27) & 1;");
             line("}");
         }
         return;

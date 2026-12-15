@@ -1,9 +1,7 @@
 cpu	image	start	size	kind	detail
 arm9	static	0x02000000	204	data	
 arm9	static	0x020000d0	102	data	
-arm9	static	0x0200013a	1118	data	
-arm9	static	0x0200059c	192	data	
-arm9	static	0x02000660	416	data	
+arm9	static	0x0200013a	1734	data	
 arm9	static	0x02000b00	36	pointer table	7 of 9 words point into memory
 arm9	static	0x0205bf68	48	data	
 arm9	static	0x0205bfac	44	data	
@@ -90,8 +88,7 @@ arm9	overlay_04	0x0216dddc	232	data
 arm9	overlay_04	0x0216dec8	1304	data	
 arm9	overlay_05	0x02165d08	384	small words	
 arm9	overlay_05	0x02165e8c	308	data	
-arm9	overlay_06	0x02163d7c	112	data	
-arm9	overlay_06	0x02163df4	80	data	
+arm9	overlay_06	0x02163d7c	200	data	
 arm9	overlay_06	0x02163e48	664	string	
 arm9	overlay_07	0x0215e390	80	data	
 arm9	overlay_07	0x0215e3e4	1052	string	

@@ -26,10 +26,16 @@ struct GenerateOptions {
 struct GenerateSummary {
     u64 shards = 0, dispatch_tables = 0, overlay_stubs = 0, io_stubs = 0;
     u64 files = 0, files_written = 0, files_unchanged = 0, stale_removed = 0, bytes = 0;
+    std::vector<std::string> foreign_files;  // files in the output folder this generator did not write and does not own (they stay; the build ignores them)
+    std::string sha256;                      // a fingerprint of the output: every file's name and SHA-256, in name order
     u64 dispatch_entries = 0;
     u64 stub_candidates_dropped = 0;
     std::map<std::string, u64> functions_by_group;  // arm9, overlays, arm7
 };
+
+// Deletes the files in `dir` (at any depth) that this generator wrote in an earlier run and this run did not produce (they start with
+// its marker line); returns how many, and lists in `foreign` what else is there, which it leaves alone.
+u64 remove_stale_generated(const fs::path& dir, const std::set<std::string>& produced, std::vector<std::string>& foreign);
 
 GenerateSummary generate_program(const Program& program, const GenerateOptions& options, emit::Stats& stats);
 

@@ -64,6 +64,9 @@ const StopInfo& stop_info();
 // The report as JSON, for tests and tools that want to see it without ending the process.
 std::string stop_report_json(const Context& c, StopReason reason, const StopDetail& detail);
 
+// For the CPU checks: while an escape is set, a stop records its report in stop_info() and jumps back to the jmp_buf (std::longjmp)
+// instead of printing and ending the process. Generated code and the runtime hold no destructors, so the jump skips nothing.
+void stop_set_escape(void* jump_buffer);  // a std::jmp_buf*, or null to clear
 // Where the report is also written (empty: stderr only).
 void stop_set_report_file(const std::string& path);
 // Called with the report text just before the process ends, so a harness can flush what it has.
