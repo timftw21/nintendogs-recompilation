@@ -68,6 +68,8 @@ add_library(ndogs_core STATIC
     src/recompiler/program.cpp
     src/recompiler/recompile.cpp
     src/system/arm7.cpp
+    src/system/audio_command.cpp
+    src/system/audio_wav.cpp
     src/graphics/png.cpp
     src/graphics/ppu_gpu.cpp
     src/graphics/present_ring.cpp
@@ -103,6 +105,7 @@ add_library(ndogs_core STATIC
     src/system/pacer.cpp
     src/system/save_file.cpp
     src/ui/layout.cpp
+    src/ui/mic_capture.cpp
     src/ui/pen_track.cpp
     src/ui/pointer.cpp
     src/ui/settings.cpp
@@ -111,10 +114,15 @@ add_library(ndogs_core STATIC
     src/system/ipc.cpp
     src/system/observe.cpp
     src/system/machine.cpp
+    src/system/mic.cpp
     src/system/math.cpp
     src/system/memory_map.cpp
     src/system/run.cpp
     src/system/sound.cpp
+    src/system/sound_command.cpp
+    src/system/sound_log.cpp
+    src/audio/spu.cpp
+    src/audio/spu_selftest.cpp
     src/system/system_selftest.cpp
     src/system/threads.cpp
     src/system/video_commands.cpp
@@ -248,7 +256,7 @@ if(WIN32)
     target_compile_definitions(imgui PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK)
     target_compile_options(imgui PRIVATE ${NDOGS_THIRD_PARTY_WARNINGS})
 
-    add_executable(nintendogs src/play.cpp src/ui/play_app.cpp src/ui/input_devices.cpp)
+    add_executable(nintendogs src/play.cpp src/ui/play_app.cpp src/ui/input_devices.cpp src/ui/audio_output.cpp src/ui/mic_sdl.cpp)
     target_link_libraries(nintendogs PRIVATE ndogs_core imgui "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl3/lib/SDL3.lib")
     target_include_directories(nintendogs SYSTEM PRIVATE third_party/sdl3/include)
     target_compile_options(nintendogs PRIVATE ${NDOGS_WARNINGS})

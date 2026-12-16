@@ -111,6 +111,7 @@ struct Ipc {
 class Machine;
 struct Arm7State;
 struct SoundState;
+class Mic;
 struct CardState;
 struct GeometryState;
 struct Observer;
@@ -264,6 +265,7 @@ public:
     // ---- the ARM7's devices (system/arm7.cpp, sound.cpp) and the card bus (card.cpp)
     std::unique_ptr<Arm7State> a7;
     std::unique_ptr<SoundState> snd;
+    std::unique_ptr<Mic> mic;   // the microphone: the AUX channel's signal (system/mic.h)
     std::unique_ptr<CardState> card;
     std::unique_ptr<GeometryState> gx;
     std::shared_ptr<void> wifi_state;  // system/wifi.cpp
@@ -292,7 +294,7 @@ public:
         touch_trace.push_back({now, io_pc[1], value, kind, channel});
     }
     u8 live_ext = 0x03;
-    size_t script_next = 0, script_applied = 0;
+    size_t script_next = 0, script_applied = 0, script_mic_next = 0;
     u32 dma_fill[4] = {};
     // The display engines' registers (system/video.cpp): engine A at 0x04000000-0x0400006F, engine B at 0x04001000-0x0400106F. Stored for the renderer (step 4).
     u8 display_io[0x1070] = {};
@@ -321,7 +323,7 @@ public:
     u64 events_by_kind[16] = {};
     u64 remap_calls = 0;      // memory-view rebuilds (every CP15, WRAMCNT and VRAMCNT write that asks for one)
     struct Profile {
-        u64 guest_ticks = 0, event_ticks = 0, io_ticks = 0, loop_ticks = 0, io_calls = 0;
+        u64 guest_ticks = 0, event_ticks = 0, io_ticks = 0, loop_ticks = 0, io_calls = 0, sound_ticks = 0;
     } prof;
 
     // ---- the stall check: a hash of the guest's RAM every 16 frames; a run whose frames advance while it never changes is a livelock

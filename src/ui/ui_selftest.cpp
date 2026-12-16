@@ -16,6 +16,7 @@
 #include "system/save_file.h"
 #include "system/devices.h"
 #include "ui/layout.h"
+#include "ui/mic_capture.h"
 #include "ui/pen_track.h"
 #include "ui/pointer.h"
 #include "ui/settings.h"
@@ -454,6 +455,181 @@ void ui_selftests(const CheckFn& check) {
         }   // the writer's destructor writes what is pending
         check("saves: the writer thread wrote the handed-over image to the save file", std::filesystem::exists(dir / "b.sav") && read_file(dir / "b.sav") == m.card->save);
         std::filesystem::remove_all(dir);
+        // A write that cannot happen reaches the player and is retried: a directory sits where the file should be.
+        {
+            const std::filesystem::path blocked = std::filesystem::temp_directory_path() / "ndogs_save_fail_selftest";
+            std::filesystem::remove_all(blocked);
+            std::filesystem::create_directories(blocked / "c.sav");
+            std::vector<u8> img(kSaveBytes, 0xFF);
+            img[5] = 0x77;
+            SaveWriter w(blocked / "c.sav", 20, 80);
+            w.request(img);
+            auto wait_for = [&](auto done) {
+                for (int i = 0; i < 300 && !done(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                return done();
+            };
+            const bool failed = wait_for([&] { return w.stats().failing && w.stats().failures >= 2 && w.stats().retries >= 1; });
+            const std::string text = w.failure_text();
+            check("saves: a write that cannot happen is reported (the text names the file and the error) and retried with a backoff", failed && text.find("c.sav") != std::string::npos && text.find("NOT WRITTEN") != std::string::npos && w.stats().failures >= 2);
+            std::filesystem::remove_all(blocked / "c.sav");
+            const bool recovered = wait_for([&] { return !w.stats().failing && w.stats().writes >= 1; });
+            check("saves: the next good write clears the message and puts the image on disk", recovered && w.failure_text().empty() && read_file(blocked / "c.sav") == img);
+            // A newer image replaces one that failed.
+            std::filesystem::remove(blocked / "c.sav");
+            std::filesystem::create_directories(blocked / "c.sav");
+            SaveWriter w2(blocked / "c.sav", 20, 80);
+            std::vector<u8> old_img(kSaveBytes, 0x11), new_img(kSaveBytes, 0x22);
+            w2.request(old_img);
+            wait_for([&] { return w2.stats().failing; });
+            w2.request(new_img);
+            std::filesystem::remove_all(blocked / "c.sav");
+            const bool both = wait_for([&] { return !w2.stats().failing && w2.stats().writes >= 1; });
+            check("saves: while a write is failing a newer image replaces the older one (the file ends with the newer)", both && read_file(blocked / "c.sav") == new_img);
+            w2.finish();
+            std::filesystem::remove_all(blocked);
+        }
+        std::filesystem::remove_all(dir);
+    }
+    // ---- the microphone's live input (ui/mic_capture.h) with a backend that delivers what the test says: when the device is open, the signal path, the gate, and the report
+    {
+        struct FakeBackend final : MicBackend {
+            bool is_open = false, fail = false;
+            int opens = 0, closes = 0, attempts = 0;
+            Deliver sink;
+            bool open(u32, const std::string&, Deliver deliver, std::string& why) override {
+                ++attempts;
+                if (fail) {
+                    why = "no device";
+                    return false;
+                }
+                sink = std::move(deliver), is_open = true, ++opens;
+                return true;
+            }
+            void close() override {
+                if (is_open) ++closes;
+                is_open = false;
+            }
+            std::string device_name() const override { return "fake microphone"; }
+        };
+        auto make = [](FakeBackend*& raw) {
+            auto b = std::make_unique<FakeBackend>();
+            raw = b.get();
+            return std::make_unique<MicCapture>(std::move(b));
+        };
+        {
+            FakeBackend* fb = nullptr;
+            auto cap = make(fb);
+            MicCapture::Config cfg;
+            cap->configure(cfg);
+            u64 conversions = 0;
+            double t = 0;
+            for (int i = 0; i < 20; ++i) cap->update(t += 0.1, conversions, false);   // the game does not sample
+            check("microphone device: it stays closed while the game does not sample", !fb->is_open && fb->attempts == 0 && cap->indicator() == 0);
+            conversions = 100;
+            cap->update(t += 0.016, conversions, false);
+            check("microphone device: it opens when the game starts sampling and the indicator shows capture", fb->is_open && fb->opens == 1 && cap->open() && cap->indicator() == 1);
+            for (int i = 0; i < 60; ++i) cap->update(t += 0.016, conversions += 133, false);
+            check("microphone device: it stays open, once, while the conversions go on", fb->is_open && fb->opens == 1 && fb->closes == 0);
+            const double last = t;
+            cap->update(last + 0.4, conversions, false);
+            const bool within_grace = fb->is_open;
+            cap->update(last + 0.6, conversions, false);
+            check("microphone device: it closes half a second after the game stops sampling, not before", within_grace && !fb->is_open && fb->closes == 1 && cap->indicator() == 0);
+            cap->update(last + 5.0, conversions += 133, false);
+            check("microphone device: it opens again when the game samples again", fb->is_open && fb->opens == 2);
+            cap->finish(last + 6.0);
+            std::string text;
+            {
+                JsonWriter j;
+                cap->report(j);
+                text = j.text();
+            }
+            check("microphone diagnostic: the report names the device, both opens and why the first closed", text.find("fake microphone") != std::string::npos && text.find("the game stopped sampling") != std::string::npos && text.find("the run ended") != std::string::npos);
+        }
+        {
+            FakeBackend* fb = nullptr;
+            auto cap = make(fb);
+            MicCapture::Config cfg;
+            cfg.push_to_talk = true;
+            cap->configure(cfg);
+            u64 conversions = 0;
+            double t = 1.0;
+            cap->update(t, conversions += 100, false);
+            check("microphone device: in push-to-talk mode a sampling game alone does not open it (the indicator waits)", !fb->is_open && cap->indicator() == 2);
+            cap->update(t += 0.016, conversions += 100, true);
+            check("microphone device: the held key opens it", fb->is_open && cap->indicator() == 1);
+            cap->update(t += 0.016, conversions += 100, false);
+            check("microphone device: releasing the key closes it at once", !fb->is_open && fb->closes == 1);
+        }
+        {
+            FakeBackend* fb = nullptr;
+            auto cap = make(fb);
+            MicCapture::Config cfg;
+            cfg.enabled = false;
+            cap->configure(cfg);
+            u64 conversions = 0;
+            for (int i = 1; i <= 30; ++i) cap->update(i * 0.016, conversions += 133, true);
+            check("microphone device: turned off in the settings it never opens, whatever the game does", fb->attempts == 0 && cap->indicator() == 0);
+        }
+        {
+            FakeBackend* fb = nullptr;
+            auto cap = make(fb);
+            cap->configure(MicCapture::Config{});
+            fb->fail = true;
+            u64 conversions = 0;
+            double t = 0;
+            for (int i = 0; i < 100; ++i) cap->update(t += 0.016, conversions += 133, false);   // 1.6 s of frames
+            const int tries = fb->attempts;
+            fb->fail = false;
+            for (int i = 0; i < 400; ++i) cap->update(t += 0.016, conversions += 133, false);
+            check("microphone device: a device that fails to open is tried again every few seconds, not every frame, and opens when it works", tries == 1 && fb->is_open && cap->open());
+            JsonWriter j;
+            cap->report(j);
+            check("microphone diagnostic: the failed open and its error are in the report", j.text().find("no device") != std::string::npos && j.text().find("\"open_failures\": 1") != std::string::npos);
+        }
+        {
+            FakeBackend* fb = nullptr;
+            auto cap = make(fb);
+            MicCapture::Config cfg;
+            cfg.gain = 2.0f;
+            cap->configure(cfg);
+            cap->update(1.0, 10, false);
+            // A ramp: sample i is i / 32000, delivered in chunks of 100 as a driver would.
+            std::vector<float> ramp(16000);
+            for (size_t i = 0; i < ramp.size(); ++i) ramp[i] = static_cast<float>(i) / 32000.0f;
+            for (size_t at = 0; at < ramp.size(); at += 100) fb->sink(ramp.data() + at, 100);
+            const u64 c0 = 5000000;
+            const float first = cap->read(c0);
+            // Anchored 20 ms (320 samples) behind the newest sample (16,000 delivered): position 15,680, doubled by the gain.
+            check(std::format("microphone signal: the first read is the sample 20 ms behind the newest, with the input gain ({:.5f})", first), near(first, 15680.0f / 32000.0f * 2.0f, 1e-3f));
+            const float later = cap->read(c0 + 33513982 / 100);   // 10 ms of virtual time: 160 samples further
+            check(std::format("microphone signal: it advances with the virtual clock (160 samples in 10 ms: {:.5f})", later), near(later, 15840.0f / 32000.0f * 2.0f, 2e-3f));
+            const float dry = cap->read(c0 + 33513982);   // a second ahead of what was delivered: the ring has run dry
+            JsonWriter j;
+            cap->report(j);
+            check("microphone signal: reading beyond the delivered samples is silence and is counted", dry == 0.0f && j.text().find("\"conversions_read_while_dry\": 1") != std::string::npos);
+        }
+        {
+            FakeBackend* fb = nullptr;
+            auto cap = make(fb);
+            MicCapture::Config cfg;
+            cfg.gate = 0.05f;
+            cap->configure(cfg);
+            cap->update(1.0, 10, false);
+            std::vector<float> quiet(3200, 0.01f), loud(3200, 0.3f);   // 200 ms each, constant (RMS = the value)
+            fb->sink(quiet.data(), quiet.size());
+            const float gated = cap->read(1000);
+            fb->sink(loud.data(), loud.size());
+            fb->sink(loud.data(), loud.size());
+            fb->sink(loud.data(), loud.size());
+            const float open_ = cap->read(2000000);
+            JsonWriter j;
+            cap->report(j);
+            check(std::format("microphone gate: blocks below the gate read as silence ({:.3f}) and a loud one passes ({:.3f}); the gated blocks are counted", gated, open_), gated == 0.0f && near(open_, 0.3f, 1e-4f) && j.text().find("\"blocks_gated_to_silence\": 20") != std::string::npos);
+            const float meter = cap->meter();
+            check("microphone meter: it reports the largest sample since the last look, then resets", near(meter, 0.3f, 1e-4f) && cap->meter() == 0.0f);
+            check("microphone diagnostic: the report writes counts and levels only (no samples)", j.text().find("input_samples_clipped") != std::string::npos && j.text().size() < 4000);
+        }
     }
 }
 

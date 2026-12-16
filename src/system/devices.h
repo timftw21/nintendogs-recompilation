@@ -5,7 +5,9 @@
 #include <chrono>
 #include <memory>
 
+#include "system/audio_sink.h"
 #include "system/machine.h"
+#include "audio/spu.h"
 #include "video/gx.h"
 
 namespace ndogs {
@@ -26,6 +28,10 @@ void math_counts(u64& divisions, u64& roots);  // the divider and square-root un
 // SPI (ARM7) transfers, the sound mixer and the card bus finish their steps here.
 void spi_event(Machine& m, u64 time);
 void sound_event(Machine& m, u64 time);
+void sound_set_log(Machine& m, std::vector<struct SoundLogRecord>* log);   // starts recording: every step is stepped
+void sound_set_sink(Machine& m, AudioSink* sink);   // attaches (or detaches) the output; a real-time sink starts the mixer at once
+void sound_log_access(Machine& m, u32 address, u32 width, u32 value);   // the ARM7's store as the program made it (the sequencer comparison)
+void sound_flush(Machine& m);   // accounts the idle steps up to `now` to the sink
 void card_event(Machine& m, u32 arg, u64 time);
 void wifi_event(Machine& m, u32 arg, u64 time);
 // The geometry engine (system/geometry.cpp): advances to `time`, then raises the FIFO interrupt and the DMA request its state calls for.
@@ -67,7 +73,6 @@ struct Arm7State {
     u32 tsc_stream = 0;
     bool touch_down = false;
     u16 touch_x = 0, touch_y = 0;   // 12-bit readings when down
-    u16 aux = 0x800;                // the microphone's reading (silence)
     // RTC (GBATEK, DS Real-Time Clock)
     u16 rtc_io = 0;                 // the register as last written
     bool rtc_cs = false, rtc_sck = true;
@@ -80,27 +85,20 @@ struct Arm7State {
     u16 rcnt = 0x8000;
 };
 
-// The sound hardware (system/sound.cpp, GBATEK "DS Sound"): 16 channels and two capture units, stepped by a mixer on the virtual clock at 32,728.5 Hz
-// (33,513,982 / 1024). The mixer produces no output (muted), but every channel's state the ARM7's driver can read (start/busy, position, loop) is exact.
-struct SoundChannel {
-    u32 control = 0, source = 0, length = 0;
-    u16 timer = 0, loop_start = 0;
-    u64 position = 0;       // in samples from the start of the data
-    u64 accumulated = 0;    // master cycles toward the next sample
-    bool playing = false;
-    u32 adpcm_header = 0;
-};
+// The sound hardware (system/sound.cpp and audio/spu.cpp, GBATEK "DS Sound"): 16 channels, the mixer and two capture units, stepped on the virtual clock at 32,728.5 Hz
+// (33,513,982 / 1024). The mixer's output goes to the audio sink when there is one; either way every state the ARM7's driver can read (busy bits, capture RAM) is exact.
 struct SoundState {
-    SoundChannel channel[16];
-    u16 control = 0, bias = 0x200;
-    u8 capture_control[2] = {};
-    u32 capture_destination[2] = {};
-    u16 capture_length[2] = {};
-    u64 capture_position[2] = {};
+    Spu spu;
+    AudioSink* sink = nullptr;
     bool mixer_scheduled = false;
-    u64 mixer_time = 0;     // the cycle the next mixer step falls at
-    u64 steps = 0;          // mixer steps taken
-    u32 active_channels = 0;
+    u64 mixer_time = 0;      // the cycle the next scheduled mixer step falls at
+    u64 steps = 0;           // mixer steps taken (the idle ones are not stepped)
+    u64 next_index = 0;      // the index (time / 1024) of the first mixer step not yet accounted for
+    u64 reads = 0, writes = 0;   // sample memory words the mixer read and the capture units wrote
+    std::vector<struct SoundLogRecord>* log = nullptr;   // run --sound-log: what reaches the SPU and what it makes (system/sound_log.h)
+    u32 step_index = 0;          // the step being run (for the log)
+    bool last_power = true;
+    u16 last_left = 0x200, last_right = 0x200;
 };
 // Writes a SOUNDxCNT register (also for the selftests).
 void sound_channel_control_write(Machine& m, int channel, u32 value);

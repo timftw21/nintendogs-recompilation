@@ -382,8 +382,7 @@ Reproduced on the final build by the command named with each item (clean build 0
   at start-up) and so every frame's combined hash after it (`094804d1...`). Selftests show a changed RAM word changes only its region's hash.
 - **The VBlank wait count n** (`hints/watch.tsv`, sampled at every VBlank, `run.json` `watch`): n is 1 from frame 18 to 1,200, with the structure absent (unset) in frames 1-17 and 152-156 (it is
   reallocated while overlay 3 loads); the game runs at 60 Hz throughout those 1,200 frames (20 virtual seconds) and n never changes. The scenes beyond frame 1,200 are not reached.
-- **The ARM7 microphone timer reload** is not reached in 1,200 frames: ARM7 timer 3 is written once, with control 0, in frame 3 (`run.json` `timer_writes` lists every distinct reload and control value
-  each timer was given and when). The question stays open for step 5 (a run that asks for the microphone).
+- **The ARM7 microphone timer reload** is not reached in 1,200 frames (ARM7 timer 3 is written once, with control 0, in frame 3); a longer run reaches it at frame 1,137: answered in the step 5 phase 2 findings (reload 0xEFA3 = 0x10000 - 0x105D).
 - **Snapshots.** `run --snapshot first-display,first-swap,169` writes raw video state to `data/local/snapshots/frame_<N>_<tag>/` (format and limits: `snapshot_format.txt`, version 1): both engines'
   registers, the nine VRAM banks, palette, OAM, the 3D control registers, the geometry commands since the previous SWAP_BUFFERS and those of the stream that ended with it, a log of every 2D register
   write with its scanline and a log of every DMA transfer. Frames 19, 157 and 169 were written: in none of them does a register write happen on a visible scanline other than the single scanline the
@@ -694,15 +693,59 @@ stylus is clamped to it. The selftests cover the transforms: every layout, rotat
 **Open and honest limits.** Gamepad support was exercised with one PS4 controller present (enumerated; no button script); the controller pointer, touch-screen and pen paths are covered by selftests of the pointer and the stylus track but were not
 driven by a real device here. The monitor here is 144 Hz; on a 60 Hz one VSync repeats a frame about every 7 s (59.83 vs 60 Hz): that is the monitor-matched pacing enhancement's job (step 5, phase 3 / enhancements). The cursor is drawn by `present.frag` as
 signed distance shapes (stylus, crosshair, arrow); the overlay will not draw into the game's images. The presenter does not read back the screens unless F12 or a test asks (the readback waits for the GPU on the presenter's thread, never the emulation thread's).
-One VBlank in 9,200 of the live reference run was 92 ms late (the maximum lateness of that run; p99 343 us): not diagnosed (the display capture's GPU readback, step 6, is the first suspect).
+One VBlank in 9,200 of the live reference run was 92 ms late (p99 343 us); see the phase 2 findings: the queue lock is not the cause and later clean runs stay under 9 ms.
+
+## Findings from step 5, phase 2: sound and the microphone (2026-12-16; stopped early, see the open items)
+
+**Review fixes.** A failed save write is shown in the title bar ("THE SAVE IS NOT WRITTEN: ... (trying again)"), logged from the writer thread, retried with a doubling backoff (500 ms to 10 s) and cleared by the next good write; a message box
+appears at exit if it still fails (selftests and `tests\saves.cmd` step 5). The presenter's hold of `vk_queue_mutex` was measured (`nintendogs.json` `queue_lock`): over the 9,200-frame live reference run the emulation thread's composer took the lock 9,202
+times, 12 contended, longest wait 407 us (3 ms in total), and the presenter held it at most 557 us per present: no second queue is needed. The 61 ms and 92 ms late VBlanks of earlier runs coincided with other load on the host
+(a clean rerun: worst lateness 8.3 ms, in the loading frames 4 and 79-83); not reproduced.
+
+**The mixer** (`src/audio/spu.*`, GBATEK "DS Sound"; the machine side is `sound.cpp`). The 16 channels, the mixer and both capture units are real; capture RAM gets real samples. Every step (1,024 master cycles, 32,728.5 Hz) is exact;
+steps are skipped only while nothing is playing and nothing is listening (a real-time sink or a log asks for every step). Cost on the emulation thread: 0.072 ms a frame (rdtsc around `Spu::step`, 3,000 frames). Where GBATEK and melonDS 1.1 disagree we follow GBATEK
+(`SpuQuirks`): capture rounding, the busy bit of a one-shot clearing at the beginning of its last sample, Hold, and the capture addition and channel-source bits; each is a `hardware_confirmation` entry in `references.json`. The game uses none of
+the four in its first 9,200 frames (no capture unit is started; 1,940 channel starts; 177 one-shot ends in 2,400 frames, none with Hold). Frame hashes did not change (9,200 frames, identical to the run before the mixer); the state hashes did, from the first
+frame, because the hash now covers the SPU's registers and FIFOs; `tests\first-set.cmd` is 43/43 with the mixer.
+
+**`sound --check`** (`tests\sound-check.cmd`, about 20 s): `run --sound-log` records every register write, every word the mixer read and every output; the log is replayed through our mixer (0 differences from the recording, memory requests and
+capture words as recorded) and through melonDS's SPU driven directly by the writes (`tools/melonds-frames --spu-replay`, no CPU, no game): 1,969,270 steps of the first reference set (frames 1-3,600) are identical to the sample (10-bit left and right). Six randomised
+scenarios (every channel format, loops, one-shots, PSG, noise, holds, restarts, both capture units in every mode) recorded with melonDS's rules are identical in outputs and in the words melonDS's capture units write; recorded with GBATEK's rules the
+outputs differ only where a rule differs: the one scenario whose outputs differ (seed 1: 2,030 of 150,000 steps) differs entirely by Hold (setting only that rule to melonDS's leaves 0 differing steps; setting all four gives 0), and the report says how many steps each rule explains. A control (our outputs against themselves one step
+late) differs in 32,131 to 61,146 of 120,000 steps, so the comparison can fail.
+
+**The sequencer across emulators** (`sound --check --their-writes`, `run`'s log against `melonds-frames --spu-writes`; the stretch is the first 1,000 frames). The same game code writes the registers; melonDS runs its load phases about 3.1 s later than we do (a constant offset after
+the second note; 102,753 mixer steps), and melonDS spreads the register writes of one sequencer tick over up to 6 mixer steps (p99 2) where the translated code, which counts no cycles, writes them all at one instant. Of 100 channel starts in our first
+1,000 frames 61 have a counterpart (same SOUNDxCNT but for the channel, timer, loop start and length) within 4 steps of that offset in melonDS (57 at exactly the offset); 47 are on the same channel. The first two notes differ (pitch and
+length), and which channel the SDK gives a note depends on which notes are still sounding, so simultaneous notes swap channels. Not a defect found, but not proven equal either: the differences are from timing, not from the mixer.
+
+**Output.** `src/ui/audio_output.*`: an SDL3 stream on its own thread pulling from a lock-free ring the emulation thread fills (no lock, allocation, SDL call or log on the emulation thread; a full ring drops and counts), the stream's ratio steered by +-0.5 %
+to hold about 60 ms in the ring. Measured over a 2,600-frame live run: 0 underruns, ring 61.9 ms mean and 72 ms at most, 34 rate adjustments (ratio 0.995 to 1.0016), device buffer 10 ms. A 10-minute run was started and stopped (not finished). F2 mutes with the pause and
+refills from the target on resume. `run --audio-wav f.wav` writes the mixer's output (16-bit stereo, 32,728 Hz) and its analysis; `nintendogs-tool audio --make-clip|--analyse|--script ... [--mic]`.
+
+**The ARM7 microphone timer reload (closed).** The game asks for the microphone from frame 1,137 on (the kennel's first scene) and keeps sampling: ARM7 TM3CNT_L = 0xEFA3, TM3CNT_H = 0x00C0, which is 0x10000 - 0x105D (RATE 4,189), 8,000.9 samples a second; 168,660 AUX conversions in
+frames 1,137-2,400 (133.5 a frame). The game sets the power-management amplifier to register 2 = 1, register 3 = 3 (gain 160). The sample buffer is 0x021C39E0, 0x2000 bytes (the init code at 0x02096ee0 allocates it and keeps its pointer at 0x0215464C; its
+parameter block is at 0x02154A34, type 3, loop on): it holds 0 for silence, so the ARM7 stores the conversion minus 800h.
+
+**Microphone path** (`src/system/mic.*`, `src/ui/mic_capture.*`, `mic_sdl.*`): the signal is the sum of the live device (placed on the virtual clock 20 ms behind the newest sample, resampled by linear interpolation to the conversion's own time), scripted
+clips and blows, and the keys' clips and blow; the converter reads 800h + signal x gain / 160 x 2048 clipped to 000h-FFFh (full scale at gain 160, as melonDS maps its host input). The device opens only while the conversions go on (and, with push-to-talk,
+only while the key is held), closes half a second after they stop, and a red disc in the window's corner shows capture. Selftests prove, at the hardware boundary and without a device: a clip's samples reach the AUX conversions at the virtual times they are
+due, with the amplifier's gain steps and the converter's clipping, silence with the amplifier off, the script's `clip` and `blow` events at their scanline, the key's clip and held blow, the device policy (opens, stays, closes after 0.5 s, push-to-talk,
+disabled, a failing device retried every 5 s), the signal placement, the gate and the meter. A real run with the machine's headset microphone opened it at 19.14 s (the frame the game started sampling), delivered 389,120 samples, 0 dry reads.
+
+**What the game does with the voice (C3; from messages and one scripted look, not measured thresholds).** `Message/main.bmg` holds the flow: after the whistle tutorial and a few minutes of play "She seems to have calmed down quite a bit", "Surely you must have an idea of what you want to call this
+puppy", "... name your puppy by saying its new name out loud", a "Begin Audio Input" button, "Audio Input...", "She heard you!" or "didn't seem to understand you...", three successful rounds, "She learned her name!", then the software keyboard ("Choose a name", "Is rex correct?"
+Yes/No) and "This dog's name is now ...". A synthetic voice clip (formant synthesis, 0.9 s, peak 0.5 of full scale, `audio --make-clip --kind a`) played into the microphone after Begin Audio Input was heard ("She heard you!") on the first round, and three rounds gave "She learned her
+name!" (from the home save, whistle at frame 2,800 of `home_from_save.txt`, the prompt came by frame 7,400, Begin Audio Input at about 9,800). The speech-start and blow detection thresholds were not found: the voice module's globals sit at 0x02154600-0x021546C4 (the module's init is
+0x02096ee0) and its code was not read. The scene also found a write-only read: the SDK reads POLYGON_ATTR back after writing it (0x020839bc): the geometry command ports now read 0 (`platform-bindings.tsv`).
 
 ## Open items
 
+- Step 5 phase 2, not done (stopped early at the coordinator's request): the 10-minute paced run (`nintendogs --inject tests/scripts/first_set.txt --frames 36000 --exit --no-save-settings --save-file data/local/playtest/run10.sav --mic-diagnostic data/local/playtest/mic-diagnostic10.json --pacing-trace data/local/playtest/pacing10.tsv`, then read `data/local/reports/nintendogs.json` `audio`, `microphone` and `worst_vblanks`); the game's speech-start and blow thresholds (the voice module around 0x02096ee0 and its globals at 0x02154600-0x021546C4 were not read); the name-teaching scenario as a test and in the melonDS comparison (dropped from phase 2); the sequencer's first two notes differ between emulators (pitch and length: cause not found).
+- Step 5 phase 2 review: `tests\inject.cmd` fails. Both live runs (edges and marks) miss one tap on the first kennel dialog, the frame-1,890 screenshot is one dialog behind the scripted run, and everything after it differs. The scripted runs, the frame hashes (9,200 frames, window against headless), `tests\saves.cmd` and first-set 43/43 pass. The kennel is where the game starts sampling the microphone (frame 1,137), and AUX conversions now go through `Mic::convert`. A PS4 controller was connected to the host during the run. The cause is not found.
 - Display capture runs (427 captures in the first 9,150 frames);  `run --no-render` keeps the old stop at the first one.
-- Step 5 phase 1 left: the controller pointer, touch screen and pen are untested on real devices here; the 92 ms VBlank in the live reference run is undiagnosed; the first-tap failures of the earliest live runs have no proven cause (see the findings above). Review: a failed save write is counted in the exit report only (the player is never told, and nothing retries); the presenter holds `vk_queue_mutex` across `vkQueuePresentKHR`, so a blocking present stalls the emulation thread's next submit (measure the emulation thread's waits for that lock first: the first suspect for the 92 ms VBlank).
-- Step 5: the sound capture units write silence because the mixer is muted; their buffers are game-visible RAM, so compute the real mix even when muted ("muted" only means it is not sent to the host).
-  Step 5's audio comparison against hardware captures can also overturn the GetVolumeTable fitted step (`bios_tables.tsv`).
-- The ARM7 microphone handler's timer 3 reload (0x03805FC8, the requested 0x105D clocks per sample) is not reached in 1,200 frames; decode it when a run asks for the microphone.
+- Step 5 phase 1 left: the controller pointer, touch screen and pen are untested on real devices here; the first-tap failures of the earliest live runs have no proven cause (see the findings above). The review items (save failures shown and retried; the queue lock measured) are closed in phase 2.
+- Step 5's audio comparison against hardware captures can also overturn the GetVolumeTable fitted step (`bios_tables.tsv`).
 - The run-time dispatches have no proven target set; `run` lists the ones taken (`dispatch_targets_taken`).
 - The first resume of a new thread is not checked against the thread's entry.
 - Unicorn is QEMU: it cannot say what the real cores do where its model differs (the exception file lists those cases and GBATEK decides), and it has no ARM7TDMI.

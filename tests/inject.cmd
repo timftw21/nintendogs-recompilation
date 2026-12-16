@@ -46,7 +46,7 @@ for %%S in (%SHOTS%) do (
     if defined RANGES (set "RANGES=!RANGES!,%%S-!LAST!") else (set "RANGES=%%S-!LAST!")
 )
 echo [%NAME%] the live run: %SCRIPT% through the window as keyboard and mouse events, in real time
-"%GAME%" --inject %SCRIPT% --frames %FRAMES% --screenshot-at !LIST! --screenshot-singles --shot-dir "%RUN%\live" --size 512x768 --exit --no-save-settings --save-file "%RUN%\live.sav" >nul 2>"%RUN%\live.log" || (type "%RUN%\live.log" & exit /b 1)
+"%GAME%" --inject %SCRIPT% --frames %FRAMES% --screenshot-at !LIST! --screenshot-singles --shot-dir "%RUN%\live" --size 512x768 --exit --no-mic --no-save-settings --save-file "%RUN%\live.sav" >nul 2>"%RUN%\live.log" || (type "%RUN%\live.log" & exit /b 1)
 copy /y "%ROOT%\data\local\reports\nintendogs.json" "%RUN%\live-report.json" >nul
 echo [%NAME%] the scripted run: the same script, headless
 "%TOOL%" run --script %SCRIPT% --frames %FRAMES% --screenshots !RANGES! --screenshot-dir "%RUN%\scripted" >nul 2>"%RUN%\scripted.log" || (type "%RUN%\scripted.log" & exit /b 1)

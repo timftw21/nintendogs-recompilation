@@ -7,6 +7,7 @@
 
 #include "cpu/stop.h"
 #include "system/devices.h"
+#include "system/mic.h"
 #include "system/firmware.h"
 
 namespace ndogs {
@@ -99,7 +100,7 @@ u8 touch_transfer(Machine& m, u8 in) {
             case 3: value = a.touch_down ? 0x200 : 0; break;                // Z1
             case 4: value = a.touch_down ? 0x400 : 0xFFF; break;            // Z2
             case 5: value = a.touch_down ? a.touch_x : 0; break;            // X position: released reads 000h
-            case 6: value = a.aux; break;                                   // AUX: the microphone
+            case 6: value = m.mic->convert(m.now, (a.power_regs[2] & 1) != 0, a.power_regs[3] & 3); break;   // AUX: the microphone, through the power management chip's amplifier
             case 7: value = 0x6D0; break;                                   // temperature 1
         }
         if (m.touch_tracing) m.trace_touch(1, static_cast<u8>(channel), static_cast<u16>(value));

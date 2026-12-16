@@ -43,7 +43,7 @@ options for tests (they run the game without a player):
   --press-keys list   FRAME:KEY,.. hotkeys pressed when the paced run reaches those VBlanks (F3 layout, F5 swap, F6 rotate, F7 filter, F8 whole-number scaling, F12 screenshot)
   --screens list      frames whose two screens are saved as 256x192 PNGs, as the presenter received them (script mode; `nintendogs-tool compare` reads them)
   --cursor-at X,Y     draw the stylus at that screen pixel   --swap   the top screen is the large, shown or left one
-  --rtc YYYY-MM-DDTHH:MM:SS   the RTC at power on (script mode)   --hidden   do not show the window   --no-save-settings   --vk-validation
+  --rtc YYYY-MM-DDTHH:MM:SS   the RTC at power on (script mode)   --hidden   do not show the window   --no-save-settings   --no-audio   --no-mic   --mic-diagnostic [file]   --vk-validation
   --touch-trace file   a TSV of the touch controller's conversions and EXTKEYIN reads (with --touch-trace-frames A-B)
 )";
 
@@ -151,6 +151,7 @@ int main(int argc, char** argv) {
         else if (arg == "--cursor-at") args.cursor_at = value("--cursor-at");
         else if (arg == "--window-shots") args.window_shots = value("--window-shots");
         else if (arg == "--screens") args.screens = value("--screens");
+        else if (arg == "--pacing-trace") args.pacing_trace = value("--pacing-trace");
         else if (arg == "--press-keys") args.press_keys = value("--press-keys");
         else if (arg == "--screenshot-at") args.screenshot_at = value("--screenshot-at");
         else if (arg == "--screenshot-singles") args.screenshot_singles = true;
@@ -160,6 +161,9 @@ int main(int argc, char** argv) {
         else if (arg == "--settings") args.settings_file = value("--settings");
         else if (arg == "--no-save-settings") args.no_save_settings = true;
         else if (arg == "--hidden") args.hidden = true;
+        else if (arg == "--no-audio") args.no_audio = true;
+        else if (arg == "--no-mic") args.no_mic = true;
+        else if (arg == "--mic-diagnostic") args.mic_diagnostic = (i + 1 < argc && argv[i + 1][0] != '-') ? argv[++i] : "data/user/mic-diagnostic.json";
         else if (arg == "--vk-validation") args.vk_validation = true;
         else if (arg == "--touch-trace") args.touch_trace = value("--touch-trace");
         else if (arg == "--touch-trace-frames") args.touch_trace_frames = value("--touch-trace-frames");

@@ -57,10 +57,12 @@ void image_barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkIma
 
 constexpr u64 kWaitMs = 5000;
 
+s64 steady_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(); }
+
 // Waits for the GPU to finish what the queue holds. vkDeviceWaitIdle needs every queue externally synchronised, and the composer submits from the emulation thread while this runs on the presenter's
 // (the validation layer reports it): the queue's own mutex is held, so a submit waits the few milliseconds of a swap chain's (re)creation, never in the steady state.
 void wait_queue_idle() {
-    std::lock_guard lock(vk_queue_mutex());
+    QueueGuard lock(QueueUser::other);
     vk_check(vkQueueWaitIdle(vk().queue), "vkQueueWaitIdle (presenter)");
 }
 
@@ -447,6 +449,16 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
         vkCmdDraw(cmd, 4, 1, 0, 0);
     }
+    if (scene.mic_indicator) {
+        Push push{};
+        push.win[0] = static_cast<float>(t.extent.width), push.win[1] = static_cast<float>(t.extent.height);
+        push.origin[0] = static_cast<float>(t.extent.width) - 26.0f, push.origin[1] = 26.0f;
+        push.mode = 1;
+        push.extra[0] = 24.0f;
+        push.extra[1] = scene.mic_indicator == 1 ? 3.0f : 4.0f;
+        vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
+        vkCmdDraw(cmd, 4, 1, 0, 0);
+    }
     vkCmdEndRendering(cmd);
     if (read_window) {
         image_barrier(cmd, t.images[image], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -502,9 +514,13 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
     pi.pImageIndices = &image;
     VkResult pr;
     {
-        std::lock_guard lock(vk_queue_mutex());
+        QueueGuard lock(QueueUser::presenter);
         vk_check(vkQueueSubmit2(vk().queue, 1, &si, fl.fence), "vkQueueSubmit2 (presenter)");
+        const s64 present_start = steady_ns();
         pr = vkQueuePresentKHR(vk().queue, &pi);
+        const double present_ms = static_cast<double>(steady_ns() - present_start) / 1e6;
+        stats_.present_ms_sum += present_ms;
+        stats_.present_ms_max = std::max(stats_.present_ms_max, present_ms);
     }
     if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_SUBOPTIMAL_KHR) {
         t.stale = true;

@@ -102,7 +102,12 @@ void Pacer::wait_until(u64 cycles, bool strict) {
 void Pacer::note_vblank(u64 cycles) {
     vblanks_.fetch_add(1, std::memory_order_relaxed);
     if (!paced_ || lateness_us_.size() >= lateness_us_.capacity()) return;
-    lateness_us_.push_back(static_cast<float>(static_cast<double>(now_ns() - ns_from_virtual(cycles)) / 1e3));
+    const float late = static_cast<float>(static_cast<double>(now_ns() - ns_from_virtual(cycles)) / 1e3);
+    lateness_us_.push_back(late);
+    if (late > worst_[4].us) {
+        worst_[4] = {vblanks_.load(std::memory_order_relaxed), late};
+        for (int i = 4; i > 0 && worst_[i].us > worst_[i - 1].us; --i) std::swap(worst_[i], worst_[i - 1]);
+    }
 }
 
 void Pacer::pause() {
@@ -119,6 +124,7 @@ Pacer::Stats Pacer::stats() const {
     Stats s;
     s.vblanks = lateness_us_.size();
     s.resyncs = resyncs_;
+    for (int i = 0; i < 5; ++i) s.worst[i] = {worst_[i].vblank, static_cast<double>(worst_[i].us)};
     s.waits = waits_;
     if (lateness_us_.empty()) return s;
     std::vector<float> v = lateness_us_;

@@ -32,11 +32,17 @@
 #include "graphics/present_ring.h"
 #include "graphics/presenter.h"
 #include "system/live_input.h"
+#include "system/devices.h"
 #include "system/machine.h"
 #include "system/pacer.h"
 #include "system/run.h"
 #include "system/save_file.h"
+#include "ui/audio_output.h"
 #include "ui/input_devices.h"
+#include "ui/mic_capture.h"
+#include "ui/mic_sdl.h"
+#include "system/audio_wav.h"
+#include "system/mic.h"
 #include "ui/layout.h"
 #include "ui/pointer.h"
 #include "ui/settings.h"
@@ -219,6 +225,20 @@ private:
     } jitter_;
     void note_injected(const LiveEvent& e);
     PlayHooks hooks_;
+    AudioOutput audio_;
+    // The microphone (DESIGN.txt section 15): the capture (main thread opens and closes the device), the keys, and the machine's Mic once it exists.
+    std::unique_ptr<MicCapture> mic_;
+    std::atomic<Mic*> mic_machine_{nullptr};
+    std::vector<std::shared_ptr<const MicClip>> clip_bank_;
+    std::vector<std::pair<SDL_Scancode, int>> clip_keys_;
+    SDL_Scancode ptt_key_ = SDL_SCANCODE_UNKNOWN, blow_key_ = SDL_SCANCODE_UNKNOWN;
+    bool ptt_down_ = false;
+    int last_indicator_ = 0;
+    std::string mic_diagnostic_file_;
+    void init_mic();
+    void write_mic_diagnostic();
+    u64 game_aux_conversions_ = 0, game_aux_clipped_ = 0, game_aux_amp_off_ = 0;   // taken when the machine finishes
+    void mic_key(const SDL_KeyboardEvent& k);
 };
 
 int App::slot_of(SDL_WindowID id) const {
@@ -347,6 +367,7 @@ void App::publish_scene() {
         PresentScene scene;
         scene.layout = w.layout;
         scene.filter = settings_.layout.filter;
+        scene.mic_indicator = mic_ ? mic_->indicator() : 0;
         // The drawn cursor: the stylus where it is while it is down (clamped to the screen), else the mouse over the touch screen, else the controller's pointer; hidden when idle.
         CursorDraw& c = scene.cursor;
         const bool idle = settings_.cursor_idle_hide_seconds > 0 && static_cast<double>(now - last_pointer_ns_) / 1e9 > settings_.cursor_idle_hide_seconds;
@@ -469,7 +490,76 @@ void App::key_event(const SDL_KeyboardEvent& k) {
         }
         push_buttons(static_cast<s64>(k.timestamp) + sdl_offset_);
     }
+    mic_key(k);
     if (k.down && !k.repeat) hotkey(k.scancode, k.mod);
+}
+
+void App::init_mic() {
+    if (script_mode_ || args_.no_mic) return;   // a scripted run is deterministic and has no devices; a live (inject) run has them
+    MicCapture::Config c;
+    c.enabled = settings_.mic_enabled;
+    c.device = settings_.mic_device;
+    c.gain = settings_.mic_gain;
+    c.gate = settings_.mic_gate;
+    c.push_to_talk = settings_.mic_push_to_talk;
+    mic_diagnostic_file_ = !args_.mic_diagnostic.empty() ? args_.mic_diagnostic : settings_.mic_diagnostic ? "data/user/mic-diagnostic.json" : "";
+    c.diagnostic = !mic_diagnostic_file_.empty();
+    mic_ = std::make_unique<MicCapture>(make_sdl_mic_backend());
+    mic_->configure(c);
+    auto scancode = [](const std::string& name, const char* what) {
+        if (name.empty()) return SDL_SCANCODE_UNKNOWN;
+        const SDL_Scancode s = SDL_GetScancodeFromName(name.c_str());
+        if (s == SDL_SCANCODE_UNKNOWN) std::println(stderr, "nintendogs: microphone: {} '{}' is not a key name (settings.json): ignored", what, name);
+        return s;
+    };
+    ptt_key_ = scancode(settings_.mic_push_to_talk_key, "push_to_talk_key");
+    blow_key_ = scancode(settings_.mic_blow_key, "blow_key");
+    for (const auto& [key, file] : settings_.mic_clips) {
+        const SDL_Scancode s = scancode(key, "clips key");
+        if (s == SDL_SCANCODE_UNKNOWN) continue;
+        auto clip = std::make_shared<MicClip>();
+        const fs::path path = fs::path("data/user/mic") / utf8_path(file);
+        try {
+            if (!read_wav_mono(path, clip->samples, clip->rate)) {
+                std::println(stderr, "nintendogs: microphone: {} is not a 16-bit PCM WAV: the key {} is not bound", display(path), key);
+                continue;
+            }
+        } catch (const std::exception& ex) {
+            std::println(stderr, "nintendogs: microphone: {}: the key {} is not bound", ex.what(), key);
+            continue;
+        }
+        clip_keys_.emplace_back(s, static_cast<int>(clip_bank_.size()));
+        clip_bank_.push_back(std::move(clip));
+    }
+    std::println(stderr, "nintendogs: microphone: opens only while the game samples it{}; push-to-talk {} ({}), blow {}, {} clip key(s)", settings_.mic_push_to_talk ? " and the push-to-talk key is held" : "", settings_.mic_push_to_talk ? "on" : "off", settings_.mic_push_to_talk_key, settings_.mic_blow_key, clip_keys_.size());
+}
+
+void App::mic_key(const SDL_KeyboardEvent& k) {
+    if (!mic_) return;
+    if (k.scancode == ptt_key_) ptt_down_ = k.down;
+    Mic* mm = mic_machine_.load(std::memory_order_acquire);
+    if (!mm) return;
+    if (k.scancode == blow_key_) mm->set_blow_held(k.down);
+    if (k.down && !k.repeat)
+        for (const auto& [code, index] : clip_keys_)
+            if (code == k.scancode) mm->request_clip(index);
+}
+
+void App::write_mic_diagnostic() {
+    if (mic_diagnostic_file_.empty()) return;
+    JsonWriter j;
+    j.begin_object().field("note", "no audio is written: levels, counts and times only");
+    j.key("capture");
+    JsonWriter m;
+    mic_->report(m);
+    j.json(m.text());
+    j.key("game").begin_object().field("aux_conversions", game_aux_conversions_).field("conversions_clipped_by_the_converter", game_aux_clipped_).field("conversions_with_the_amplifier_off", game_aux_amp_off_).end_object();
+    j.end_object();
+    try {
+        write_text(utf8_path(mic_diagnostic_file_), j.text());
+    } catch (const std::exception& ex) {
+        std::println(stderr, "nintendogs: microphone diagnostic: {}", ex.what());
+    }
 }
 
 void App::hotkey(SDL_Scancode code, SDL_Keymod mod) {
@@ -480,6 +570,7 @@ void App::hotkey(SDL_Scancode code, SDL_Keymod mod) {
         case SDL_SCANCODE_F2:
             if (pacer_.paused()) pacer_.resume();
             else pacer_.pause();
+            audio_.set_paused(pacer_.paused());
             update_title();
             break;
         case SDL_SCANCODE_F3: l.kind = next_layout(l.kind), changed = windows = true; break;
@@ -561,7 +652,8 @@ void App::update_title() {
     double hz = 0;
     if (last_title_ns_ && now > last_title_ns_) hz = static_cast<double>(v - last_title_vblanks_) * 1e9 / static_cast<double>(now - last_title_ns_);
     last_title_ns_ = now, last_title_vblanks_ = v;
-    const std::string text = std::format("Nintendogs: Best Friends  [{}{}]  {:.2f} Hz{}", layout_name(settings_.layout.kind), pads_.any() ? ", gamepad" : "", hz, pacer_.paused() ? "  PAUSED" : "");
+    const std::string save_problem = saver_ ? saver_->failure_text() : std::string();
+    const std::string text = std::format("Nintendogs: Best Friends  [{}{}]  {:.2f} Hz{}{}{}", layout_name(settings_.layout.kind), pads_.any() ? ", gamepad" : "", hz, pacer_.paused() ? "  PAUSED" : "", save_problem.empty() ? "" : "  ", save_problem);
     SDL_SetWindowTitle(wins_[0].window, text.c_str());
 }
 
@@ -675,6 +767,14 @@ void App::handle(const SDL_Event& e) {
 
 void App::tick() {
     const s64 now = Pacer::now_ns();
+    if (mic_) {
+        Mic* mm = mic_machine_.load(std::memory_order_acquire);
+        mic_->update(static_cast<double>(now - run_start_ns_) / 1e9, mm ? mm->conversions() : 0, ptt_down_);
+        if (const int indicator = mic_->indicator(); indicator != last_indicator_) {
+            last_indicator_ = indicator;
+            publish_scene();
+        }
+    }
     const float dt = last_tick_ns_ ? static_cast<float>(static_cast<double>(now - last_tick_ns_) / 1e9) : 0.0f;
     last_tick_ns_ = now;
     sdl_offset_ = now - static_cast<s64>(SDL_GetTicksNS());
@@ -904,9 +1004,20 @@ void App::start_threads() {
             std::lock_guard lock(machine_lock_);
             machine_ = &m;
         }
+        if (audio_.is_open()) sound_set_sink(m, &audio_);
+        if (mic_) {
+            m.mic->set_source(mic_.get());
+            m.mic->set_clip_bank(clip_bank_);
+            m.mic->set_blow_level(settings_.mic_blow_level);
+            mic_machine_.store(m.mic.get(), std::memory_order_release);
+        }
         pacer_.start(!script_mode_);
     };
     hooks_.finished = [this] {
+        if (Mic* mm = mic_machine_.load(std::memory_order_acquire)) {
+            game_aux_conversions_ = mm->conversions(), game_aux_clipped_ = mm->clipped_conversions(), game_aux_amp_off_ = mm->amplifier_off_conversions();
+        }
+        mic_machine_.store(nullptr, std::memory_order_release);
         std::lock_guard lock(machine_lock_);
         machine_ = nullptr;
     };
@@ -978,12 +1089,17 @@ void App::write_report(int code) {
     if (!emu_error_.empty()) j.field("error", emu_error_);
     const Pacer::Stats ps = pacer_.stats();
     j.key("pacing").begin_object().field("paced", !script_mode_).field("vblanks_measured", ps.vblanks).field("lateness_mean_us", ps.lateness_mean_us).field("lateness_p99_us", ps.lateness_p99_us).field("lateness_max_us", ps.lateness_max_us);
-    j.field("earliness_max_us", ps.earliness_max_us).field("resyncs", ps.resyncs).field("waits", ps.waits).end_object();
+    j.field("earliness_max_us", ps.earliness_max_us).field("resyncs", ps.resyncs).field("waits", ps.waits);
+    j.key("worst_vblanks").begin_array();
+    for (const auto& w : ps.worst)
+        if (w.vblank) j.begin_object().field("vblank", w.vblank).field("late_us", w.us).end_object();
+    j.end_array().end_object();
     if (presenter_) {
         const Presenter::Stats s = presenter_->stats();
         j.key("presenter").begin_object().field("passes", s.passes).field("frames_taken", s.new_frames).field("presented", s.presented).field("redraws", s.redraws).field("swapchains", s.swapchains).field("out_of_date", s.out_of_date);
         j.field("present_mode", s.present_mode).field("width", s.width).field("height", s.height);
-        j.field("pass_ms_mean", s.passes ? s.pass_ms_sum / static_cast<double>(s.passes) : 0.0).field("pass_ms_max", s.pass_ms_max).end_object();
+        j.field("pass_ms_mean", s.passes ? s.pass_ms_sum / static_cast<double>(s.passes) : 0.0).field("pass_ms_max", s.pass_ms_max);
+        j.field("present_ms_mean", s.presented ? s.present_ms_sum / static_cast<double>(s.presented) : 0.0).field("present_ms_max", s.present_ms_max).end_object();
     }
     if (ring_) {
         const PresentRing::Stats s = ring_->stats();
@@ -991,7 +1107,9 @@ void App::write_report(int code) {
     }
     {
         const SaveWriter::Stats s = save_stats_;
-        j.key("save").begin_object().field("file", display(save_file_)).field("requests", s.requests).field("writes", s.writes).field("failures", s.failures).end_object();
+        j.key("save").begin_object().field("file", display(save_file_)).field("requests", s.requests).field("writes", s.writes).field("failures", s.failures).field("retries", s.retries).field("failing_at_exit", s.failing);
+        if (!s.last_error.empty()) j.field("last_error", s.last_error);
+        j.end_object();
     }
     j.key("threads_cpu_seconds").begin_object().field("wall", wall_s_).field("emulation", emu_cpu_s_).field("presenter", presenter_cpu_s_).field("main", main_cpu_s_).end_object();
     j.field("vblanks", pacer_.vblank_count());
@@ -1000,7 +1118,17 @@ void App::write_report(int code) {
         j.key("inject_stamping_jitter").begin_object().field("events", jitter_.count).field("mean_us", jitter_.count ? jitter_.sum / static_cast<double>(jitter_.count) * us : 0.0).field("min_us", jitter_.min * us).field("max_us", jitter_.max * us);
         j.field("note", "virtual time the live event was stamped with minus the scripted time of the event it was made from").end_object();
     }
-    if (vk_ready()) vk_report(j);
+    if (vk_ready()) {
+        vk_report(j);
+        vk_queue_lock_report(j);
+    }
+    audio_.report(j);
+    if (mic_) {
+        j.key("microphone");
+        JsonWriter m;
+        mic_->report(m);
+        j.json(m.text());
+    }
     j.field("input_events_dropped", live_.dropped());
     j.field("gamepads", pads_.describe());
     j.end_object();
@@ -1059,6 +1187,16 @@ int App::run() {
                                            });
     }
     saver_ = std::make_unique<SaveWriter>(save_file_);
+    if (!script_mode_ && !args_.no_audio) {
+        AudioOutput::Settings as;
+        as.enabled = settings_.audio_enabled;
+        as.volume = settings_.audio_volume;
+        as.target_latency_ms = settings_.audio_latency_ms;
+        std::string why;
+        if (!audio_.open(as, why)) std::println(stderr, "nintendogs: no sound: {}", why);
+        else std::println(stderr, "nintendogs: sound on {}", audio_.device_name());
+    }
+    init_mic();
     run_start_ns_ = Pacer::now_ns();
     start_threads();
     std::println(stderr, "nintendogs: {} layout, {}, gamepads: {}; save {}", layout_name(settings_.layout.kind), vsync_ ? "vsync" : "no vsync", pads_.describe(), display(save_file_));
@@ -1082,8 +1220,12 @@ int App::run() {
     main_cpu_s_ = thread_cpu_seconds();
     wall_s_ = static_cast<double>(Pacer::now_ns() - run_start_ns_) / 1e9;
     stop_threads();
-    save_stats_ = saver_->stats();
-    saver_.reset();   // writes what is pending
+    audio_.close();
+    if (mic_) {
+        mic_->finish(static_cast<double>(Pacer::now_ns() - run_start_ns_) / 1e9);
+        write_mic_diagnostic();
+    }
+    save_stats_ = saver_->finish();   // writes what is pending (a failed image gets one last try)
     write_screenshots();
     finish_frame_hashes();
     for (const ScreenCapture& c : screen_shots_) {
@@ -1112,7 +1254,15 @@ int App::run() {
             }
         save_settings();
     }
+    if (save_stats_.failing && !script_mode_ && !inject_mode_)
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "The save was not written", ("The game's save could not be written to " + display(save_file_) + ".\n\n" + save_stats_.last_error + "\n\nThe save of this session is lost unless the problem is fixed and the game is played on.").c_str(), nullptr);
     const int code = emu_code_;
+    if (!args_.pacing_trace.empty()) {
+        std::string text = "vblank\tlate_us\n";
+        const std::vector<float>& series = pacer_.series();
+        for (size_t i = 0; i < series.size(); ++i) text += std::format("{}\t{:.1f}\n", i + 1, series[i]);
+        write_text(utf8_path(args_.pacing_trace), text);
+    }
     write_report(code);
     presenter_.reset();
     ring_.reset();

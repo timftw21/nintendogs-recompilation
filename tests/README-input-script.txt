@@ -28,7 +28,14 @@ Stylus (the bottom screen, 256x192, origin top left)
 Other
     lid open | lid close
     mark NAME        records the frame the cursor is at under NAME (reported by `run`, used by `compare` to name scenes)
-    mic, blow, voice rejected: the microphone is step 5; a scene that needs it stops the script there
+
+Microphone (the AUX channel of the touch controller; DESIGN.txt section 15)
+    clip FILE [G]    plays a WAV (16-bit PCM, mono or stereo, any rate; stereo is averaged) into the microphone from the cursor on, its samples scaled by G (default 1, above 0 and up to 8)
+    blow N [L]       shaped noise (low-pass, breath on a microphone) for N frames at level L (a fraction of full scale, default 1, above 0 and up to 1), 25 ms attack and 40 ms decay
+    The file name keeps its case and is read when the event is applied, relative to where the tool runs. Synthetic clips are made by `nintendogs-tool audio --make-clip FILE --kind a|b|c|tone|noise|blow`
+    (deterministic; written under data/local, never committed). The game's conversions read the clip at their own virtual times, scaled by the amplifier's gain (power-management register 3: 20,
+    40, 80, 160; full scale at 160) and clipped to 000h-FFFh; silence is 800h. `nintendogs-tool run --mic-wav FILE` writes what the game read as a WAV (8 kHz timeline).
+    The melonDS harness ignores these events (it has no microphone input).
 
 Edits are applied in time order (stably: those at the same time in the order written), so the file may list a stylus stroke or a release out of time order, as `press` and `tap` do themselves.
 The state after each time is the whole input state: buttons, stylus, lid. Events at the same frame and line merge. `touch move` before any `touch down` is a `touch down`.

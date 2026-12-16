@@ -1,0 +1,171 @@
+#include "ui/mic_capture.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace ndogs {
+
+MicCapture::MicCapture(std::unique_ptr<MicBackend> backend) : backend_(std::move(backend)) { sessions_.reserve(256); }
+
+MicCapture::~MicCapture() { finish(last_sampling_seen_ > 0 ? last_sampling_seen_ : 0); }
+
+void MicCapture::configure(const Config& config) {
+    config_ = config;
+    gain_.store(std::max(0.0f, config.gain), std::memory_order_relaxed);
+    gate_.store(std::clamp(config.gate, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
+int MicCapture::indicator() const {
+    if (open()) return 1;
+    return config_.enabled && config_.push_to_talk && game_sampling_ ? 2 : 0;
+}
+
+void MicCapture::open_device(double host_seconds) {
+    if (!backend_ || host_seconds < next_retry_) return;
+    std::string why;
+    if (backend_->open(kRate, config_.device, [this](const float* s, size_t n) { deliver(s, n); }, why)) {
+        generation_.fetch_add(1, std::memory_order_release);
+        device_name_ = backend_->device_name();
+        Session s;
+        s.opened_at = host_seconds;
+        s.samples_at_open = delivered_.load(std::memory_order_relaxed);
+        sessions_.push_back(s);
+        open_.store(true, std::memory_order_release);
+    } else {
+        last_error_ = why;
+        ++open_failures_;
+        next_retry_ = host_seconds + 5.0;   // a missing device is tried again in a few seconds, not every frame
+    }
+}
+
+void MicCapture::close_device(double host_seconds, const char* why) {
+    if (!open_.load(std::memory_order_acquire)) return;
+    open_.store(false, std::memory_order_release);
+    if (backend_) backend_->close();   // returns after the backend's thread has stopped delivering
+    if (!sessions_.empty()) {
+        Session& s = sessions_.back();
+        s.closed_at = host_seconds;
+        s.samples_at_close = delivered_.load(std::memory_order_relaxed);
+        s.reason_closed = why;
+    }
+    block_fill_ = 0;
+    gate_hold_ = 0;
+    sec_sq_ = 0, sec_peak_ = 0, sec_n_ = 0, sec_gated_ = 0;
+}
+
+void MicCapture::update(double host_seconds, u64 game_conversions, bool ptt_held) {
+    if (game_conversions != last_conversions_) {
+        last_conversions_ = game_conversions;
+        last_sampling_seen_ = host_seconds;
+    }
+    game_sampling_ = host_seconds - last_sampling_seen_ <= kCloseGraceSeconds;
+    ptt_held_ = ptt_held;
+    const bool want = config_.enabled && game_sampling_ && (!config_.push_to_talk || ptt_held);
+    if (want && !open()) open_device(host_seconds);
+    else if (!want && open()) close_device(host_seconds, !config_.enabled ? "the microphone was turned off in the settings" : !game_sampling_ ? "the game stopped sampling" : "the push-to-talk key was released");
+}
+
+void MicCapture::finish(double host_seconds) { close_device(host_seconds, "the run ended"); }
+
+// The recording thread: gain, a per-block noise gate with a short hold, the meter and the per-second record, then the ring.
+void MicCapture::deliver(const float* samples, size_t count) {
+    const float gain = gain_.load(std::memory_order_relaxed), gate = gate_.load(std::memory_order_relaxed);
+    for (size_t i = 0; i < count; ++i) {
+        const float raw = samples[i];
+        if (std::fabs(raw) >= 0.999f) input_clipped_.fetch_add(1, std::memory_order_relaxed);
+        block_[block_fill_++] = raw * gain;
+        if (block_fill_ < kBlockSamples) continue;
+        block_fill_ = 0;
+        double sq = 0;
+        float peak = 0;
+        for (u32 k = 0; k < kBlockSamples; ++k) sq += static_cast<double>(block_[k]) * block_[k], peak = std::max(peak, std::fabs(block_[k]));
+        const float rms = static_cast<float>(std::sqrt(sq / kBlockSamples));
+        blocks_.fetch_add(1, std::memory_order_relaxed);
+        bool pass = true;
+        if (gate > 0.0f) {
+            if (rms >= gate) gate_hold_ = 10;   // 100 ms of hold keeps word endings
+            else if (gate_hold_) --gate_hold_;
+            else pass = false;
+        }
+        if (!pass) {
+            gated_blocks_.fetch_add(1, std::memory_order_relaxed);
+            ++sec_gated_;
+            for (u32 k = 0; k < kBlockSamples; ++k) block_[k] = 0.0f;
+            peak = 0, sq = 0;
+        }
+        const u64 w = written_.load(std::memory_order_relaxed);
+        for (u32 k = 0; k < kBlockSamples; ++k) ring_[(w + k) & (kRing - 1)] = block_[k];
+        written_.store(w + kBlockSamples, std::memory_order_release);
+        delivered_.fetch_add(kBlockSamples, std::memory_order_relaxed);
+        if (peak > meter_.load(std::memory_order_relaxed)) meter_.store(peak, std::memory_order_relaxed);
+        sec_sq_ += sq, sec_peak_ = std::max(sec_peak_, peak), sec_n_ += kBlockSamples;
+        if (sec_n_ >= kRate) {
+            const u32 n = seconds_written_.load(std::memory_order_relaxed);
+            if (n < kMaxSeconds) {
+                seconds_[n] = {sec_peak_, static_cast<float>(std::sqrt(sec_sq_ / sec_n_)), sec_gated_};
+                second_session_[n] = generation_.load(std::memory_order_relaxed);   // a second recorded by this thread, tagged with the open it belongs to (read after finish)
+                seconds_written_.store(n + 1, std::memory_order_release);
+            }
+            sec_sq_ = 0, sec_peak_ = 0, sec_n_ = 0, sec_gated_ = 0;
+        }
+    }
+}
+
+// The emulation thread: the signal at a virtual time, kept 20 ms behind the newest sample. The position advances with the virtual clock; slow drift against the device's clock is followed gently,
+// and a ring that has run dry (or got too far ahead) is re-anchored and counted.
+float MicCapture::read(u64 cycle) {
+    reads_.fetch_add(1, std::memory_order_relaxed);
+    if (!open_.load(std::memory_order_acquire)) {
+        anchored_ = false;
+        return 0.0f;
+    }
+    const u64 w = written_.load(std::memory_order_acquire);
+    const u32 generation = generation_.load(std::memory_order_acquire);
+    if (w < kDelaySamples) return 0.0f;
+    if (!anchored_ || anchored_generation_ != generation) {
+        anchored_ = true, anchored_generation_ = generation;
+        anchor_cycle_ = cycle;
+        anchor_pos_ = static_cast<double>(w) - kDelaySamples;
+    }
+    double pos = anchor_pos_ + static_cast<double>(cycle - anchor_cycle_) * kRate / static_cast<double>(Mic::kCyclesPerSecond);
+    double lead = static_cast<double>(w) - pos;
+    if (lead < 1.0 || lead > 6.0 * kDelaySamples || lead > kRing - 4) {
+        if (lead < 1.0) underruns_.fetch_add(1, std::memory_order_relaxed);
+        else resyncs_.fetch_add(1, std::memory_order_relaxed);
+        anchor_cycle_ = cycle;
+        anchor_pos_ = static_cast<double>(w) - kDelaySamples;
+        return lead < 1.0 ? 0.0f : read(cycle);
+    }
+    anchor_pos_ += (lead - kDelaySamples) * 0.0004;   // the drift against the device's clock, taken up slowly
+    pos = anchor_pos_ + static_cast<double>(cycle - anchor_cycle_) * kRate / static_cast<double>(Mic::kCyclesPerSecond);
+    const u64 i = static_cast<u64>(pos);
+    const float frac = static_cast<float>(pos - static_cast<double>(i));
+    if (i + 1 >= w) return ring_[i & (kRing - 1)];
+    return ring_[i & (kRing - 1)] * (1.0f - frac) + ring_[(i + 1) & (kRing - 1)] * frac;
+}
+
+void MicCapture::report(JsonWriter& j) const {
+    j.begin_object();
+    j.field("device", device_name_.empty() ? "none" : device_name_).field("enabled", config_.enabled).field("push_to_talk", config_.push_to_talk).field("gain", static_cast<double>(config_.gain)).field("gate", static_cast<double>(config_.gate));
+    j.field("sample_rate", kRate).field("placement_delay_ms", static_cast<double>(kDelaySamples) * 1000.0 / kRate);
+    j.key("opens").begin_array();
+    for (const Session& s : sessions_) {
+        j.begin_object().field("opened_at_s", s.opened_at);
+        if (s.closed_at >= 0) j.field("closed_at_s", s.closed_at).field("closed_because", s.reason_closed);
+        else j.field("still_open", true);
+        j.field("samples_delivered", (s.closed_at >= 0 ? s.samples_at_close : delivered_.load()) - s.samples_at_open).end_object();
+    }
+    j.end_array();
+    j.field("open_failures", open_failures_);
+    if (open_failures_) j.field("last_open_error", last_error_);
+    j.field("samples_delivered", delivered_.load()).field("input_samples_clipped", input_clipped_.load());
+    j.field("blocks", blocks_.load()).field("blocks_gated_to_silence", gated_blocks_.load());
+    j.field("conversions_read_while_dry", underruns_.load()).field("resynchronisations", resyncs_.load()).field("conversions_read_by_the_game_through_the_input", reads_.load());
+    j.key("per_second").begin_array();
+    const u32 n = config_.diagnostic ? seconds_written_.load(std::memory_order_acquire) : 0;
+    for (u32 i = 0; i < n; ++i) j.begin_object().field("open", second_session_[i]).field("peak_dbfs", static_cast<double>(db(seconds_[i].peak))).field("rms_dbfs", static_cast<double>(db(seconds_[i].rms))).field("gated_blocks", seconds_[i].gated_blocks).end_object();
+    j.end_array();
+    j.end_object();
+}
+
+}  // namespace ndogs

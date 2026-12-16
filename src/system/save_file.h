@@ -24,7 +24,8 @@ void save_write_atomic(const std::filesystem::path& file, const std::vector<u8>&
 
 class SaveWriter {
 public:
-    explicit SaveWriter(std::filesystem::path file);
+    // `first_backoff_ms`: after a failed write the next attempt comes this long after, then twice as long each time up to `max_backoff_ms` (retried until it works or the writer ends).
+    explicit SaveWriter(std::filesystem::path file, u32 first_backoff_ms = 500, u32 max_backoff_ms = 10000);
     ~SaveWriter();   // writes what is pending, then ends the thread
     SaveWriter(const SaveWriter&) = delete;
     SaveWriter& operator=(const SaveWriter&) = delete;
@@ -33,10 +34,15 @@ public:
     // The emulation thread's check, at each VBlank: when the game has finished a write or erase sequence since the last handover, hands the image over.
     void poll(Machine& m);
     struct Stats {
-        u64 requests = 0, writes = 0, failures = 0;
+        u64 requests = 0, writes = 0, failures = 0, retries = 0;
+        bool failing = false;   // the newest image is not on disk: the last attempt failed and a retry is waiting
         std::string last_error;
     };
     Stats stats() const;
+    // For the player: empty while the save is fine, else a sentence naming the file and the error (shown in the window until a write succeeds).
+    std::string failure_text() const;
+    // Ends the writer: what is pending (or a failed image) gets one last attempt, then the thread is joined. Returns the final stats. The destructor does the same.
+    Stats finish();
 
 private:
     void run();
@@ -44,7 +50,8 @@ private:
     mutable std::mutex lock_;
     std::condition_variable cv_;
     std::vector<u8> pending_, spare_;   // both reserved up front: a handover on the emulation thread allocates nothing
-    bool have_pending_ = false, stop_ = false;
+    bool have_pending_ = false, stop_ = false, have_retry_ = false;   // have_retry_: spare_ holds an image whose write failed
+    u32 first_backoff_ms_ = 500, max_backoff_ms_ = 10000;
     Stats stats_;
     std::thread thread_;
 };

@@ -173,6 +173,7 @@ void Machine::io_write(Context& c, u32 address, u32 width, u32 value, u32 pc) {
             return;
         }
     }
+    if (cpu == 1 && address >= 0x04000400 && address < 0x04000520 && snd->log) sound_log_access(*this, address, width, value);
     u32 done = 0;
     note_change();
     while (done < width) {

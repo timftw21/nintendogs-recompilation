@@ -2,7 +2,9 @@
 
 
 #include "common/file.h"
+#include "system/audio_wav.h"
 #include "system/devices.h"
+#include "system/mic.h"
 #include "system/machine.h"
 
 namespace ndogs {
@@ -21,6 +23,19 @@ void input_script_line(Machine& m, u32 line) {
     InputScript* s = m.script.get();
     if (!s) return;
     const u64 frame = line >= 192 ? m.frames : m.frames + 1;
+    while (m.script_mic_next < s->mic_events.size()) {
+        const input_script::MicEvent& e = s->mic_events[m.script_mic_next];
+        if (e.frame > frame || (e.frame == frame && e.line > line)) break;
+        ++m.script_mic_next;
+        if (e.blow) {
+            m.mic->play_blow(m.now, e.frames * kCyclesPerFrame, e.gain);
+        } else {
+            auto clip = std::make_shared<MicClip>();
+            if (!read_wav_mono(utf8_path(e.file), clip->samples, clip->rate)) throw Failure(std::format("{}: the clip '{}' is not a 16-bit PCM WAV (mono or stereo)", s->file, e.file));
+            m.mic->play_clip(m.now, std::move(clip), e.gain);
+        }
+        m.note_change();
+    }
     while (m.script_next < s->events.size()) {
         const input_script::Event& e = s->events[m.script_next];
         if (e.frame > frame || (e.frame == frame && e.line > line)) break;

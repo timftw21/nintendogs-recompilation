@@ -174,6 +174,7 @@ struct TestMachine {
 void system_selftests(const CheckFn& check) {
     device_selftests(check);
     ui_selftests(check);
+    spu_selftests(check);
     // ---- the CRC-16 the firmware, the header and GetCRC16 share
     {
         const std::string text = "123456789";

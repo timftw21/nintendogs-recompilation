@@ -27,7 +27,7 @@ if(MSVC)
 endif()
 set_target_properties(core teakra PROPERTIES COMPILE_WARNING_AS_ERROR OFF)
 
-add_executable(melonds-frames main.cpp platform.cpp)
+add_executable(melonds-frames main.cpp platform.cpp spu_replay.cpp)
 target_compile_features(melonds-frames PRIVATE cxx_std_20)
 target_compile_definitions(melonds-frames PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 target_include_directories(melonds-frames PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../src/common" "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/stb")

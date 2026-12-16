@@ -36,6 +36,8 @@ void set_verbose(bool verbose);
 bool stop_requested(StopReason& reason);
 }  // namespace melonDS::Platform
 
+int spu_replay(const std::string& log_file, const std::string& out_file, bool verbose);   // spu_replay.cpp
+
 namespace fs = std::filesystem;
 namespace input_script = ndogs::input_script;
 using namespace melonDS;
@@ -45,9 +47,38 @@ namespace {
 constexpr const char* kHarnessVersion = "melonds-frames 1";
 
 struct Options {
+    std::string spu_replay, spu_out, spu_writes;
     std::string rom, script, out = "melonds-frames-out", frames, rtc = "2000-01-01T00:00:00", dump_ram, ram_dump, poke;
     std::uint64_t until = 0;
     bool hashes = false, verbose = false;
+};
+
+// Every ARM7 write to the sound registers with the time it happened (in master clock cycles / 1024 + 1: the mixer step it precedes), for the sequencer comparison (nintendogs-tool sound --check --their-writes).
+struct SpuWrite {
+    std::uint32_t kind_width, step, a, b;
+};
+std::vector<SpuWrite> g_spu_writes;
+
+class LoggingNDS final : public NDS {
+public:
+    using NDS::NDS;
+    void ARM7Write8(u32 addr, u8 val) override {
+        log(addr, 1, val);
+        NDS::ARM7Write8(addr, val);
+    }
+    void ARM7Write16(u32 addr, u16 val) override {
+        log(addr, 2, val);
+        NDS::ARM7Write16(addr, val);
+    }
+    void ARM7Write32(u32 addr, u32 val) override {
+        log(addr, 4, val);
+        NDS::ARM7Write32(addr, val);
+    }
+
+private:
+    void log(u32 addr, int width, u32 val) {
+        if (addr >= 0x04000400 && addr < 0x04000520) g_spu_writes.push_back({static_cast<std::uint32_t>(width) << 8, static_cast<std::uint32_t>(ARM7Timestamp / 1024 + 1), addr, val});
+    }
 };
 
 [[noreturn]] void die(const std::string& message, int code = 2) {
@@ -189,6 +220,9 @@ int main(int argc, char** argv) {
         else if (arg == "--dump-ram") o.dump_ram = value();   // ADDRESS,LENGTH: the guest memory at frame 1's end, to out/ram_<address>.bin
         else if (arg == "--ram-dump") o.ram_dump = value();   // FRAME[,FRAME..]: main RAM (4 MiB) after those frames, to out/ram_frame_<N>.bin
         else if (arg == "--poke") o.poke = value();   // FRAME:HEXADDRESS=HEXVALUE,..: main RAM words written after that frame runs. A diagnostic to separate the causes of a difference, never part of a result
+        else if (arg == "--spu-replay") o.spu_replay = value();   // a sound log (src/system/sound_log.h): melonDS's SPU driven by its register writes, no game
+        else if (arg == "--spu-out") o.spu_out = value();
+        else if (arg == "--spu-writes") o.spu_writes = value();   // FILE: every ARM7 write to the sound registers (0x04000400-0x0400051F) with its time, in src/system/sound_log.h's format (the sequencer comparison)
         else if (arg == "--hashes") o.hashes = true;
         else if (arg == "--verbose") o.verbose = true;
         else if (arg == "--help" || arg == "-h") {
@@ -198,6 +232,10 @@ int main(int argc, char** argv) {
                       "  --hashes  write frames.tsv: a hash of both screens for every frame run");
             return 0;
         } else die("unknown option " + arg);
+    }
+    if (!o.spu_replay.empty()) {
+        if (o.spu_out.empty()) die("--spu-replay needs --spu-out FILE");
+        return spu_replay(o.spu_replay, o.spu_out, o.verbose);
     }
     if (o.rom.empty()) die("--rom is required");
     Platform::set_verbose(o.verbose);
@@ -242,7 +280,7 @@ int main(int argc, char** argv) {
     // emulators must give it the same one: the tool's synthesised firmware has 00:16:56:00:00:01 (src/system/firmware.cpp).
     args.Firmware.GetHeader().MacAddr = {0x00, 0x16, 0x56, 0x00, 0x00, 0x01};
     args.Firmware.UpdateChecksums();
-    auto nds_owner = std::make_unique<NDS>(std::move(args), nullptr);   // on the heap: the machine's RAM and framebuffers are tens of MiB, more than the stack
+    auto nds_owner = std::make_unique<LoggingNDS>(std::move(args), nullptr);   // on the heap: the machine's RAM and framebuffers are tens of MiB, more than the stack
     NDS& nds = *nds_owner;
     nds.SetNDSCart(std::move(cart));
     nds.Reset();
@@ -314,6 +352,12 @@ int main(int argc, char** argv) {
         }
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    if (!o.spu_writes.empty()) {
+        std::ofstream w(fs::path(o.spu_writes), std::ios::binary);
+        const std::uint32_t version = 1, count = static_cast<std::uint32_t>(g_spu_writes.size()), flags = 2;
+        w.write("NSLG", 4), w.write(reinterpret_cast<const char*>(&version), 4), w.write(reinterpret_cast<const char*>(&count), 4), w.write(reinterpret_cast<const char*>(&flags), 4);
+        w.write(reinterpret_cast<const char*>(g_spu_writes.data()), static_cast<std::streamsize>(g_spu_writes.size() * sizeof(SpuWrite)));
+    }
 
     if (o.hashes) std::ofstream(fs::path(o.out) / "frames.tsv", std::ios::binary) << hashes_text;
     std::string marks;

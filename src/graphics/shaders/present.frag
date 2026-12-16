@@ -68,6 +68,20 @@ void main() {
     float style = pc.extra.y;
     float d = 1e9;
     float body = 1e9;
+    if (style > 2.5) {
+        // The microphone indicator (style 3: capturing, red; 4: waiting for the push-to-talk key, grey): a disc with a microphone, white on the colour.
+        float disc = length(uv) - 14.0;
+        float capsule = segment(uv, vec2(0.0, -5.0), vec2(0.0, 1.0)) - 3.6;
+        float cradle = abs(length(uv - vec2(0.0, -1.0)) - 6.6) - 0.9;
+        float arc = uv.y > -1.0 ? cradle : 1e9;
+        float stand = segment(uv, vec2(0.0, 5.6), vec2(0.0, 8.5)) - 0.9;
+        float glyph = min(min(capsule, arc), stand);
+        vec3 base = style < 3.5 ? vec3(0.86, 0.10, 0.10) : vec3(0.42, 0.42, 0.45);
+        float disc_a = 1.0 - smoothstep(-0.5, 0.5, disc);
+        float g = 1.0 - smoothstep(-0.5, 0.5, glyph);
+        outColor = vec4(mix(base, vec3(1.0), g), disc_a * 0.92);
+        return;
+    }
     if (style < 0.5) {
         // A pen leaning up and to the right from the tip at the hotspot.
         vec2 dir = normalize(vec2(0.38, -1.0));

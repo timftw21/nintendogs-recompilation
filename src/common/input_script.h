@@ -29,8 +29,19 @@ struct Event {
     bool lid_closed = false;
 };
 
+// A microphone event (`clip`, `blow`): applied at the start of its frame, or at scanline `line`.
+struct MicEvent {
+    std::uint64_t frame = 1;
+    std::uint32_t line = 0;
+    bool blow = false;
+    std::string file;              // clip: the WAV (16-bit PCM, mono or stereo, any rate) played into the microphone from that moment
+    float gain = 1.0f;             // clip: a factor on the samples; blow: the level (a fraction of the host's full scale)
+    std::uint64_t frames = 0;      // blow: how long
+};
+
 struct Script {
     std::string file;
+    std::vector<MicEvent> mic_events;                        // sorted by (frame, line)
     std::vector<Event> events;                               // sorted by (frame, line); each holds the whole input state after it
     std::vector<std::pair<std::uint64_t, std::string>> marks;   // `mark NAME`: the frame the cursor was at
     std::uint64_t last_frame = 0;                            // the frame of the last event
@@ -100,8 +111,9 @@ inline Script parse(const std::string& text, const std::string& name) {
         where = std::format("{}:{}", name, number);
         if (const std::size_t hash = raw.find('#'); hash != std::string::npos) raw.resize(hash);
         std::istringstream words(raw);
-        std::vector<std::string> w;
+        std::vector<std::string> w, raw_words;   // lower-cased words, and the words as written (file names keep their case)
         for (std::string t; words >> t;) {
+            raw_words.push_back(t);
             for (char& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             w.push_back(t);
         }
@@ -168,8 +180,23 @@ inline Script parse(const std::string& text, const std::string& name) {
         } else if (c == "mark") {
             need(2);
             script.marks.emplace_back(cursor, w[1]);
-        } else if (c == "mic" || c == "blow" || c == "voice") {
-            bad("the microphone is step 5: a scene that needs it stops here (record it in the report)");
+        } else if (c == "clip") {
+            if (w.size() != 2 && w.size() != 3) bad("'clip FILE.wav [gain]'");
+            MicEvent e;
+            e.frame = cursor, e.line = line_cursor, e.file = raw_words.size() > 1 ? raw_words[1] : w[1];
+            if (w.size() == 3) e.gain = static_cast<float>(std::strtod(w[2].c_str(), nullptr));
+            if (!(e.gain > 0.0f && e.gain <= 8.0f)) bad("the gain of a clip is a number above 0 and up to 8");
+            script.mic_events.push_back(e);
+        } else if (c == "blow") {
+            if (w.size() != 2 && w.size() != 3) bad("'blow FRAMES [level]'");
+            MicEvent e;
+            e.frame = cursor, e.line = line_cursor, e.blow = true;
+            e.frames = static_cast<std::uint64_t>(num(w[1], 1, 100000, "the frame count"));
+            if (w.size() == 3) e.gain = static_cast<float>(std::strtod(w[2].c_str(), nullptr));
+            if (!(e.gain > 0.0f && e.gain <= 1.0f)) bad("the level of a blow is a number above 0 and up to 1");
+            script.mic_events.push_back(e);
+        } else if (c == "mic" || c == "voice") {
+            bad("use 'clip FILE.wav [gain]' to play a recording into the microphone, or 'blow FRAMES [level]'");
         } else {
             bad(std::format("unknown command '{}'", c));
         }
@@ -199,7 +226,9 @@ inline Script parse(const std::string& text, const std::string& name) {
         state.frame = frame, state.line = line;
         script.events.push_back(state);
     }
+    std::stable_sort(script.mic_events.begin(), script.mic_events.end(), [](const MicEvent& a, const MicEvent& b) { return a.frame != b.frame ? a.frame < b.frame : a.line < b.line; });
     script.last_frame = script.events.empty() ? 0 : script.events.back().frame;
+    if (!script.mic_events.empty()) script.last_frame = std::max(script.last_frame, script.mic_events.back().frame);
     return script;
 }
 

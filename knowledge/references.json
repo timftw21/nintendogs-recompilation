@@ -1592,6 +1592,31 @@
         "saving-bank-h-write"
       ],
       "where": "video_system.cpp mid-frame VRAM writes"
+    },
+    {
+      "what": "SPU capture rounding (sound capture units, 16.8 mixer value to 16 bits): GBATEK says a value whose fraction's MSB is set rounds toward zero (a negative value rounds up); melonDS 1.1 takes the floor. We follow GBATEK (SpuQuirks::floor_capture off). The game starts no capture unit in the first 9,200 frames (sound_capture_starts 0), so no scene tells them apart; `tests/sound-check.cmd` runs randomised scenarios and counts the samples where the rules differ (capture_samples_rounded_differently) and the output samples that differ from melonDS's SPU because of it.",
+      "scenes": [],
+      "where": "src/audio/spu.cpp drop_fraction; tests/sound-check.cmd step 3"
+    },
+    {
+      "what": "SPU one-shot end: GBATEK clears a one-shot channel's busy bit at the beginning of its last sample; melonDS one sample period later. We follow GBATEK (the channel still outputs its last sample; SpuQuirks::late_busy_clear off). The game's one-shot sounds (177 ends in the first 2,400 frames) end identically in both for the output: the busy bit is read by the ARM7's sound driver, and the replay of the game's register writes through melonDS's SPU matches sample for sample (1,969,270 steps).",
+      "scenes": [],
+      "where": "src/audio/spu.cpp next_sample"
+    },
+    {
+      "what": "SPU Hold (SOUNDxCNT bit 15) and the capture units' addition and channel-source bits (SNDCAPxCNT bits 0-1): implemented from GBATEK (the last sample is kept after a one-shot; capture addition wraps the integer part; the source bit captures channel 0 / 2 alone, with the both-negative error). melonDS 1.1 has neither (its source says TODO). No scene of the game uses them (one-shot ends with Hold: 0; capture starts: 0); the randomised scenarios do, and the check attributes every output difference to a rule.",
+      "scenes": [],
+      "where": "src/audio/spu.cpp end_channel, step"
+    },
+    {
+      "what": "Reads of the write-only geometry command ports (0x04000400-0x040005CC) return 0: GBATEK marks the ports write-only; melonDS's GPU3D::Read32 returns 0 for them. The SDK reads POLYGON_ATTR back right after writing it (0x020839bc) in the dog-naming scene, which is how the run found it.",
+      "scenes": [],
+      "where": "src/system/geometry.cpp register_geometry; knowledge/platform-bindings.tsv"
+    },
+    {
+      "what": "Microphone scale: silence is 800h on the touch controller's AUX channel and the power-management amplifier's gain (register 3: 20, 40, 80, 160) scales the host's samples by gain / 160, full scale at 160, the converter clipping at 000h and FFFh. GBATEK gives the gain steps and the 12-bit range but no sensitivity; melonDS maps its host input straight to 12 bits (800h + sample >> 4), which equals the 160 setting here. The game sets the register to 3 (160) when it starts sampling.",
+      "scenes": [],
+      "where": "src/system/mic.cpp convert"
     }
   ]
 }

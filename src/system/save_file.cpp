@@ -1,6 +1,9 @@
 #include "system/save_file.h"
 
+#include <algorithm>
+#include <chrono>
 #include <format>
+#include <print>
 
 #include "common/file.h"
 #include "system/devices.h"
@@ -52,19 +55,22 @@ void save_write_atomic(const fs::path& file, const std::vector<u8>& image) {
 #endif
 }
 
-SaveWriter::SaveWriter(fs::path file) : file_(std::move(file)) {
+SaveWriter::SaveWriter(fs::path file, u32 first_backoff_ms, u32 max_backoff_ms) : file_(std::move(file)), first_backoff_ms_(first_backoff_ms), max_backoff_ms_(max_backoff_ms) {
     pending_.reserve(kSaveBytes);
     spare_.reserve(kSaveBytes);
     thread_ = std::thread([this] { run(); });
 }
 
-SaveWriter::~SaveWriter() {
+SaveWriter::~SaveWriter() { finish(); }
+
+SaveWriter::Stats SaveWriter::finish() {
     {
         std::lock_guard lock(lock_);
         stop_ = true;
     }
     cv_.notify_all();
     if (thread_.joinable()) thread_.join();
+    return stats();
 }
 
 void SaveWriter::request(const std::vector<u8>& image) {
@@ -86,25 +92,57 @@ void SaveWriter::poll(Machine& m) {
     }
 }
 
+// The writer's thread: writes each image handed over; a failed write is kept and tried again after a backoff (500 ms, 1 s, 2 s ... 10 s) until it works, and a newer image replaces it. The message
+// goes to stderr from this thread (never the emulation thread's), and failure_text() lets the window show it until a write succeeds.
 void SaveWriter::run() {
+    u32 backoff = first_backoff_ms_;
     for (;;) {
+        bool final_attempt = false;
         {
             std::unique_lock lock(lock_);
-            cv_.wait(lock, [&] { return have_pending_ || stop_; });
-            if (!have_pending_) return;   // stopping, nothing left to write
-            std::swap(pending_, spare_);
-            have_pending_ = false;
+            if (have_retry_ && !have_pending_ && !stop_) {
+                cv_.wait_for(lock, std::chrono::milliseconds(backoff), [&] { return have_pending_ || stop_; });
+            } else {
+                cv_.wait(lock, [&] { return have_pending_ || stop_ || have_retry_; });
+            }
+            if (have_pending_) {
+                std::swap(pending_, spare_);   // a newer image replaces one that failed
+                have_pending_ = false;
+                have_retry_ = false;
+            } else if (!have_retry_) {
+                return;   // stopping, nothing left to write
+            } else if (stop_) {
+                final_attempt = true;   // stopping with an unwritten image: one last try
+            } else {
+                ++stats_.retries;
+            }
         }
         const std::vector<u8>& image = spare_;   // only this thread touches the spare buffer
-
         try {
             save_write_atomic(file_, image);
             std::lock_guard lock(lock_);
             ++stats_.writes;
+            const bool recovered = stats_.failing;
+            stats_.failing = false;
+            stats_.last_error.clear();
+            have_retry_ = false;
+            backoff = first_backoff_ms_;
+            if (recovered) std::println(stderr, "save: written to {} after the earlier failures", display(file_));
         } catch (const std::exception& e) {
-            std::lock_guard lock(lock_);
-            ++stats_.failures;
-            stats_.last_error = e.what();
+            std::string text;
+            {
+                std::lock_guard lock(lock_);
+                ++stats_.failures;
+                stats_.failing = true;
+                stats_.last_error = e.what();
+                have_retry_ = !final_attempt && !stop_;
+                text = e.what();
+            }
+            std::println(stderr, "save: NOT written: {} (trying again in {} ms)", text, backoff);
+            std::error_code ec;
+            fs::remove(fs::path(file_).concat(".tmp"), ec);
+            backoff = std::min(backoff * 2, max_backoff_ms_);
+            if (final_attempt) return;
         }
     }
 }
@@ -112,6 +150,12 @@ void SaveWriter::run() {
 SaveWriter::Stats SaveWriter::stats() const {
     std::lock_guard lock(lock_);
     return stats_;
+}
+
+std::string SaveWriter::failure_text() const {
+    std::lock_guard lock(lock_);
+    if (!stats_.failing) return {};
+    return std::format("THE SAVE IS NOT WRITTEN: {} (trying again)", stats_.last_error);
 }
 
 }  // namespace ndogs

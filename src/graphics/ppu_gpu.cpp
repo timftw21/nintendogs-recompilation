@@ -177,7 +177,7 @@ GpuComposer::Impl::~Impl() {
     if (!vk_ready()) return;
     VkDevice d = vk().device;
     {
-        std::lock_guard lock(vk_queue_mutex());   // the presenter's thread may still be submitting and presenting (graphics/presenter.cpp): the one queue is externally synchronised
+        QueueGuard lock(QueueUser::composer);   // the presenter's thread may still be submitting and presenting (graphics/presenter.cpp): the one queue is externally synchronised
         vkDeviceWaitIdle(d);
     }
     for (Slot& s : slots) {
@@ -350,7 +350,7 @@ GpuComposer::GpuComposer(const GpuOptions& options) : impl_(std::make_unique<Imp
         si.commandBufferCount = 1;
         si.pCommandBuffers = &cmd;
         {
-            std::lock_guard lock(vk_queue_mutex());
+            QueueGuard lock(QueueUser::composer);
             vk_check(vkQueueSubmit(vk().queue, 1, &si, g.util_fence), "vkQueueSubmit");
         }
         vk_wait_fence(g.util_fence, kWaitMs, "clearing the composer's buffers");
@@ -375,7 +375,7 @@ void GpuComposer::Impl::submit(Slot& s) {
         si.pSignalSemaphoreInfos = &signal;
     }
     {
-        std::lock_guard lock(vk_queue_mutex());
+        QueueGuard lock(QueueUser::composer);
         vk_check(vkQueueSubmit2(vk().queue, 1, &si, s.fence), "vkQueueSubmit2");
     }
     s.in_flight = true;
@@ -642,7 +642,7 @@ void GpuComposer::read_vram(u32 offset, u32 size, u8* destination) {
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
     {
-        std::lock_guard lock(vk_queue_mutex());
+        QueueGuard lock(QueueUser::composer);
         vk_check(vkQueueSubmit(vk().queue, 1, &si, g.util_fence), "vkQueueSubmit");
     }
     vk_wait_fence(g.util_fence, kWaitMs, "reading back VRAM");
@@ -670,7 +670,7 @@ void GpuComposer::write_vram(u32 offset, u32 size, const u8* source) {
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
     {
-        std::lock_guard lock(vk_queue_mutex());
+        QueueGuard lock(QueueUser::composer);
         vk_check(vkQueueSubmit(vk().queue, 1, &si, g.util_fence), "vkQueueSubmit");
     }
     vk_wait_fence(g.util_fence, kWaitMs, "writing VRAM");

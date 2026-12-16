@@ -39,8 +39,14 @@ public:
     struct Stats {
         u64 vblanks = 0, resyncs = 0, waits = 0;
         double lateness_mean_us = 0, lateness_p99_us = 0, lateness_max_us = 0, earliness_max_us = 0;
+        struct Late {
+            u64 vblank = 0;
+            double us = 0;
+        } worst[5];   // the five latest VBlanks, worst first
     };
     Stats stats() const;
+    // The lateness of every VBlank so far, microseconds (host time minus due time), for a trace file.
+    const std::vector<float>& series() const { return lateness_us_; }
 
 private:
     std::atomic<s64> origin_ns_{0};   // the host time of virtual cycle 0
@@ -50,7 +56,11 @@ private:
     std::atomic<u64> vblanks_{0}, beats_{0};
     s64 paused_at_ = 0;
     u64 resyncs_ = 0, waits_ = 0;
-    std::vector<float> lateness_us_;   // per VBlank (host - due), reserved up front; the first 1 << 20 are kept
+    std::vector<float> lateness_us_;
+    struct Late {
+        u64 vblank = 0;
+        float us = -1e9f;
+    } worst_[5];   // per VBlank (host - due), reserved up front; the first 1 << 20 are kept
 };
 
 }  // namespace ndogs

@@ -28,7 +28,10 @@
 #include "cpu/stop.h"
 #include "system/boot.h"
 #include "system/hardware_names.h"
+#include "system/audio_wav.h"
 #include "system/hints.h"
+#include "system/mic.h"
+#include "system/sound_log.h"
 #include "system/host.h"
 #include "system/io.h"
 #include "system/machine.h"
@@ -319,6 +322,9 @@ void write_report(JsonWriter& json, const RunState& rs, const char* outcome, con
             .field("wifi_baseband_transfers", d.wifi_bb).field("wifi_rf_transfers", d.wifi_rf)
             .field("mirror_canary_violations", m.mirror_canary_violations())
             .end_object();
+        json.key("microphone").begin_object().field("aux_conversions", m.mic->conversions()).field("first_conversion_cycle", m.mic->first_conversion_cycle()).field("last_conversion_cycle", m.mic->last_conversion_cycle())
+            .field("conversions_with_the_amplifier_off", m.mic->amplifier_off_conversions()).field("conversions_clipped", m.mic->clipped_conversions())
+            .field("amplifier_register_2", m.a7->power_regs[2]).field("amplifier_gain_register_3", m.a7->power_regs[3]).end_object();
     }
     json.key("hardware").begin_object();
     for (const auto& [device, d] : coverage_by_device(&m, *rs.paths))
@@ -360,7 +366,7 @@ void write_report(JsonWriter& json, const RunState& rs, const char* outcome, con
         json.key("profile").begin_object();
         json.key("timing").begin_object().field("note", "rdtsc around the guest slices, the event processing and the I/O handlers (which run inside the slices)")
             .field("loop_seconds", seconds).field("guest_slices_seconds", static_cast<double>(p.guest_ticks) / ticks_per_second)
-            .field("events_seconds", static_cast<double>(p.event_ticks) / ticks_per_second)
+            .field("events_seconds", static_cast<double>(p.event_ticks) / ticks_per_second).field("sound_mixer_seconds_inside_events", static_cast<double>(p.sound_ticks) / ticks_per_second)
             .field("scheduler_other_seconds", static_cast<double>(p.loop_ticks - p.guest_ticks - p.event_ticks) / ticks_per_second)
             .field("io_handlers_seconds_inside_slices", static_cast<double>(p.io_ticks) / ticks_per_second).field("io_accesses", p.io_calls)
             .field("slices", m.cpu[0].slices + m.cpu[1].slices).field("scheduler_rounds", m.scheduler_rounds).end_object();
@@ -722,6 +728,17 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
     std::thread sampler;
     if (options.profile) sampler = std::thread(profile_main);
 
+    std::vector<SoundLogRecord> sound_records;
+    if (!options.sound_log.empty()) {
+        sound_records.reserve(1 << 22);
+        sound_set_log(*machine_ptr, &sound_records);
+    }
+    if (!options.mic_wav.empty()) machine_ptr->mic->keep_values(true);
+    std::unique_ptr<WavSink> wav;
+    if (!options.audio_wav.empty()) {
+        wav = std::make_unique<WavSink>(static_cast<u64>(options.frames ? options.frames : 1800) * 548);
+        sound_set_sink(*machine_ptr, wav.get());
+    }
     if (play && play->booted) play->booted(*machine_ptr);   // the host starts the pacer here: the boot's seconds are not the guest's
     const Machine::Exit why = machine_ptr->run();
     if (!mo.touch_trace_file.empty()) {
@@ -729,6 +746,30 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         for (const Machine::TouchTraceRow& r : machine_ptr->touch_trace)
             text += std::format("{}\t{:.3f}\t{}\t{}\t{}\t0x{:08x}\n", r.time, static_cast<double>(r.time) / 560190.0 + 0.0, r.kind == 1 ? "conversion" : "extkeyin", r.kind == 1 ? std::to_string(r.channel) : std::string("-"), r.kind == 1 ? std::format("{}", r.value) : std::format("0x{:04x}", r.value), r.pc);
         write_text(mo.touch_trace_file, text);
+    }
+    if (!options.sound_log.empty()) {
+        machine_ptr->snd->log = nullptr;
+        write_sound_log(utf8_path(options.sound_log), sound_records);
+    }
+    if (!options.mic_wav.empty()) {
+        const std::vector<Mic::Reading>& rd = machine_ptr->mic->readings();
+        std::vector<s16> out;
+        if (!rd.empty()) {
+            const u64 first = rd.front().cycle, last = rd.back().cycle;
+            const u64 n = static_cast<u64>(static_cast<double>(last - first) / static_cast<double>(Mic::kCyclesPerSecond) * 8000.0) + 1;
+            out.assign(n, 0);
+            size_t at = 0;
+            for (u64 i = 0; i < n; ++i) {
+                const u64 t = first + static_cast<u64>(static_cast<double>(i) * static_cast<double>(Mic::kCyclesPerSecond) / 8000.0);
+                while (at + 1 < rd.size() && rd[at + 1].cycle <= t) ++at;
+                if (t - rd[at].cycle < Mic::kCyclesPerSecond / 1000 * 2) out[i] = static_cast<s16>((static_cast<int>(rd[at].value) - 2048) * 16);   // within 2 ms of a conversion
+            }
+        }
+        write_wav(utf8_path(options.mic_wav), out, 1, 8000);
+    }
+    if (wav) {
+        sound_flush(*machine_ptr);
+        write_wav(utf8_path(options.audio_wav), wav->samples(), 2, kWavRate);
     }
     if (play && play->finished) play->finished();
     rs.finished = true;
@@ -744,6 +785,13 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
     u64 unchecked = 0;
     for (size_t i = 0; i < machine_ptr->overlay_loads.size(); ++i)
         if (i >= machine_ptr->overlay_checked.size() || !machine_ptr->overlay_checked[i]) ++unchecked;
+    if (wav) {
+        result.key("audio").begin_object().field("file", options.audio_wav).key("analysis").json([&] {
+            JsonWriter a;
+            audio_analyse(wav->samples(), a);
+            return a.text();
+        }()).end_object();
+    }
     const bool ok = done && machine_ptr->frontier.empty() && unchecked == 0;  // a run that loaded an overlay without a passing image check fails
     result.field("ok", ok);
     std::println(stderr, "run: {} frames, {:.3f} virtual s, {:.2f} host s", machine_ptr->frames, static_cast<double>(machine_ptr->now) / static_cast<double>(kMasterClockHz), machine_ptr->host_seconds);

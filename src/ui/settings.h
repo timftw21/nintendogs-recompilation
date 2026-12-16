@@ -36,6 +36,22 @@ struct Settings {
     float pointer_base_speed = 55.0f;        // screen pixels a second at the edge of the dead zone
     float pointer_max_speed = 520.0f;        // at full deflection
     float pointer_acceleration = 2.2f;       // the exponent of the ramp between the two
+    // Audio: off, the volume (0..1) and the latency the output steers to (milliseconds of mixer output kept in its ring).
+    bool audio_enabled = true;
+    float audio_volume = 1.0f;
+    u32 audio_latency_ms = 60;
+    // Microphone (DESIGN.txt section 15). The device opens only while the game samples it (and, with push_to_talk, only while that key is held). `gain` is the input gain, `gate` the noise gate
+    // (blocks of 10 ms below that fraction of full scale read as silence, 0 is off), `blow_level` the blow action's level. Keys are SDL key names. `clips` binds a key to a WAV file in data/user/mic/.
+    bool mic_enabled = true;
+    std::string mic_device;                  // empty: the default recording device; else a part of a device's name
+    float mic_gain = 1.0f;
+    float mic_gate = 0.0f;
+    bool mic_push_to_talk = false;
+    std::string mic_push_to_talk_key = "V";
+    std::string mic_blow_key = "B";
+    float mic_blow_level = 0.5f;
+    std::map<std::string, std::string> mic_clips;
+    bool mic_diagnostic = false;             // write data/user/mic-diagnostic.json at exit (no audio)
     // The RTC (clock offset in seconds added to the host clock).
     s64 clock_offset_seconds = 0;
     bool screenshot_singles = false;         // F12 also writes each screen alone

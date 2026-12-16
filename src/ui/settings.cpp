@@ -100,6 +100,12 @@ std::string settings_to_json(const Settings& s) {
     j.key("touch").begin_object().field("cursor", cursor_name(s.cursor)).field("cursor_idle_hide_seconds", static_cast<double>(s.cursor_idle_hide_seconds)).field("confine", confine_name(s.confine));
     j.field("pointer_deadzone", static_cast<double>(s.pointer_deadzone)).field("pointer_base_speed", static_cast<double>(s.pointer_base_speed)).field("pointer_max_speed", static_cast<double>(s.pointer_max_speed));
     j.field("pointer_acceleration", static_cast<double>(s.pointer_acceleration)).end_object();
+    j.key("audio").begin_object().field("enabled", s.audio_enabled).field("volume", static_cast<double>(s.audio_volume)).field("latency_ms", static_cast<u64>(s.audio_latency_ms)).end_object();
+    j.key("microphone").begin_object().field("enabled", s.mic_enabled).field("device", s.mic_device).field("gain", static_cast<double>(s.mic_gain)).field("gate", static_cast<double>(s.mic_gate));
+    j.field("push_to_talk", s.mic_push_to_talk).field("push_to_talk_key", s.mic_push_to_talk_key).field("blow_key", s.mic_blow_key).field("blow_level", static_cast<double>(s.mic_blow_level)).field("diagnostic", s.mic_diagnostic);
+    j.key("clips").begin_object();
+    for (const auto& [key, file] : s.mic_clips) j.field(key, file);
+    j.end_object().end_object();
     j.key("clock").begin_object().field("offset_seconds", s.clock_offset_seconds).end_object();
     j.key("screenshots").begin_object().field("singles", s.screenshot_singles).end_object();
     j.end_object();
@@ -159,6 +165,31 @@ Settings settings_from_json(std::string_view text) {
         s.pointer_base_speed = static_cast<float>(std::clamp(get_num(*t, "pointer_base_speed", 55, "touch.pointer_base_speed"), 1.0, 5000.0));
         s.pointer_max_speed = static_cast<float>(std::clamp(get_num(*t, "pointer_max_speed", 520, "touch.pointer_max_speed"), 1.0, 5000.0));
         s.pointer_acceleration = static_cast<float>(std::clamp(get_num(*t, "pointer_acceleration", 2.2, "touch.pointer_acceleration"), 0.2, 8.0));
+    }
+    if (const JsonValue* a = root.find("audio")) {
+        if (a->kind != JsonValue::Kind::object) fail("settings: audio must be an object");
+        s.audio_enabled = get_bool(*a, "enabled", true, "audio.enabled");
+        s.audio_volume = static_cast<float>(std::clamp(get_num(*a, "volume", 1.0, "audio.volume"), 0.0, 1.0));
+        s.audio_latency_ms = static_cast<u32>(std::clamp(get_num(*a, "latency_ms", 60, "audio.latency_ms"), 20.0, 250.0));
+    }
+    if (const JsonValue* m = root.find("microphone")) {
+        if (m->kind != JsonValue::Kind::object) fail("settings: microphone must be an object");
+        s.mic_enabled = get_bool(*m, "enabled", true, "microphone.enabled");
+        s.mic_device = get_str(*m, "device", "", "microphone.device");
+        s.mic_gain = static_cast<float>(std::clamp(get_num(*m, "gain", 1.0, "microphone.gain"), 0.0, 16.0));
+        s.mic_gate = static_cast<float>(std::clamp(get_num(*m, "gate", 0.0, "microphone.gate"), 0.0, 1.0));
+        s.mic_push_to_talk = get_bool(*m, "push_to_talk", false, "microphone.push_to_talk");
+        s.mic_push_to_talk_key = get_str(*m, "push_to_talk_key", "V", "microphone.push_to_talk_key");
+        s.mic_blow_key = get_str(*m, "blow_key", "B", "microphone.blow_key");
+        s.mic_blow_level = static_cast<float>(std::clamp(get_num(*m, "blow_level", 0.5, "microphone.blow_level"), 0.0, 1.0));
+        s.mic_diagnostic = get_bool(*m, "diagnostic", false, "microphone.diagnostic");
+        if (const JsonValue* c = m->find("clips")) {
+            if (c->kind != JsonValue::Kind::object) fail("settings: microphone.clips must be an object (key name: WAV file name)");
+            for (const auto& [key, v] : c->object) {
+                if (v.kind != JsonValue::Kind::string) fail("settings: microphone.clips.{} must be text (a WAV file in data/user/mic)", key);
+                s.mic_clips[key] = v.string;
+            }
+        }
     }
     if (const JsonValue* c = root.find("clock")) {
         if (c->kind != JsonValue::Kind::object) fail("settings: clock must be an object");

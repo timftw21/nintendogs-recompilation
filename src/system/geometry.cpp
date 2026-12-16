@@ -264,10 +264,13 @@ void register_geometry(std::vector<IoReg>& regs) {
         x.subword = subword;
         regs.push_back(x);
     };
-    for (u32 a = 0x04000400; a < 0x04000440; a += 4) add(a, 4, "GXFIFO", nullptr, [](Machine& m, int cpu, u32, u32 v) { geometry_write(m, cpu, 0, v); });
+    // The command ports are write-only (GBATEK, DS 3D Geometry Commands); a read gives 0 (melonDS's GPU3D::Read32 falls through to 0; the SDK reads POLYGON_ATTR back after writing it, at
+    // 0x020839bc, as a write fence: knowledge/platform-bindings.tsv).
+    auto zero = [](Machine&, int, u32) -> u32 { return 0; };
+    for (u32 a = 0x04000400; a < 0x04000440; a += 4) add(a, 4, "GXFIFO", zero, [](Machine& m, int cpu, u32, u32 v) { geometry_write(m, cpu, 0, v); });
     for (const Command& c : kCommands) {
         if (!c.port) continue;
-        add(c.port, 4, c.name, nullptr, [](Machine& m, int cpu, u32 a, u32 v) {
+        add(c.port, 4, c.name, zero, [](Machine& m, int cpu, u32 a, u32 v) {
             for (const Command& k : kCommands)
                 if (k.port == a) {
                     geometry_write(m, cpu, k.id, v);

@@ -11,7 +11,9 @@
 #include "system/firmware.h"
 #include "system/compare_command.h"
 #include "graphics/png.h"
+#include "system/audio_wav.h"
 #include "system/input_script.h"
+#include "system/mic.h"
 #include "system/machine.h"
 #include "system/observe.h"
 #include "cpu/stop.h"
@@ -163,6 +165,103 @@ void device_selftests(const CheckFn& check) {
         spi(0x8A00, 0xD1);
         const u32 phi = spi(0x8A00, 0x00), plo = spi(0x8200, 0x00);
         check("SPI touch screen: a pen at X = 800h reads 800h", (((phi << 8) | plo) >> 3) == 0x800);
+    }
+    // ---- the microphone's path to the touch controller's AUX channel (GBATEK, DS Touch Screen Controller, channel 6; DS Power Management Device, registers 2 and 3): the samples of a synthetic clip
+    // reach the conversions at their virtual times, scaled by the amplifier's gain and clipped to 0..FFFh; an amplifier that is off reads silence (800h)
+    {
+        Rig t;
+        Mic& mic = *t.m.mic;
+        auto aux = [&](u64 cycle) {
+            t.m.now = cycle;
+            return static_cast<u32>(touch_convert_channel(t.m, 6));
+        };
+        auto at_ms = [](u64 start, double ms) { return start + static_cast<u64>(ms * (static_cast<double>(Mic::kCyclesPerSecond) / 1000.0) + 0.5); };
+        // A ramp of 16 samples at 1,000 a second: sample k is k/16 of full scale, which at the highest gain (160) is 128 counts a sample.
+        auto ramp = std::make_shared<MicClip>();
+        ramp->rate = 1000;
+        for (int k = 0; k < 16; ++k) ramp->samples.push_back(static_cast<float>(k) / 16.0f);
+        const u64 start = 2000000;
+        t.m.a7->power_regs[2] = 1;   // the amplifier on
+        t.m.a7->power_regs[3] = 3;   // gain 160
+        check("microphone: silence is mid-scale 800h", aux(1000) == 0x800 && mic.conversions() == 1);
+        mic.play_clip(start, ramp, 1.0f);
+        check("microphone: a clip scheduled for a virtual time is silent before it", aux(start - 1) == 0x800);
+        check("microphone: the clip's samples reach the conversions at their virtual times (sample 0 at the start, then 800h + 128 a millisecond)", aux(start) == 0x800 && aux(at_ms(start, 1)) == 0x880 && aux(at_ms(start, 5)) == 0x800 + 640 && aux(at_ms(start, 15)) == 0x800 + 1920);
+        check("microphone: between two samples the input is interpolated to the conversion's own time (1.5 ms: 192 counts)", aux(at_ms(start, 1.5)) == 0x800 + 192);
+        check("microphone: after the clip it is silent again", aux(at_ms(start, 16.5)) == 0x800);
+        t.m.a7->power_regs[3] = 1;   // gain 40: a quarter of 160
+        mic.play_clip(start + 100000000, ramp, 1.0f);
+        check("microphone: the amplifier's gain scales it (40 against 160 is a quarter: 32 counts a millisecond)", aux(at_ms(start + 100000000, 8)) == 0x800 + 8 * 32);
+        t.m.a7->power_regs[3] = 0;   // gain 20: an eighth
+        mic.play_clip(start + 200000000, ramp, 1.0f);
+        check("microphone: gain 20 is an eighth: 16 counts a millisecond", aux(at_ms(start + 200000000, 8)) == 0x800 + 8 * 16);
+        t.m.a7->power_regs[3] = 3;
+        auto loud = std::make_shared<MicClip>(), quiet = std::make_shared<MicClip>();
+        loud->rate = quiet->rate = 1000;
+        loud->samples = {1.5f, 1.5f, 1.5f, 1.5f};
+        quiet->samples = {-1.5f, -1.5f, -1.5f, -1.5f};
+        const u64 clipped_before = mic.clipped_conversions();
+        mic.play_clip(start + 300000000, loud, 1.0f);
+        const u32 high = aux(at_ms(start + 300000000, 1));
+        mic.play_clip(start + 310000000, quiet, 1.0f);
+        const u32 low = aux(at_ms(start + 310000000, 1));
+        check("microphone: the converter clips at FFFh and 000h as the hardware does, and the clipping is counted", high == 0xFFF && low == 0x000 && mic.clipped_conversions() == clipped_before + 2);
+        mic.play_clip(start + 320000000, ramp, 0.5f);
+        check("microphone: a clip's own gain scales its samples (0.5: 64 counts a millisecond at gain 160)", aux(at_ms(start + 320000000, 8)) == 0x800 + 8 * 64);
+        t.m.a7->power_regs[2] = 0;   // the amplifier off
+        mic.play_clip(start + 330000000, ramp, 1.0f);
+        const u64 off_before = mic.amplifier_off_conversions();
+        check("microphone: with the amplifier off the conversion reads silence and it is counted", aux(at_ms(start + 330000000, 8)) == 0x800 && mic.amplifier_off_conversions() == off_before + 1);
+        t.m.a7->power_regs[2] = 1;
+        // The game samples while the conversions go on: the window watches this to open the device.
+        const u64 last = mic.last_conversion_cycle();
+        check("microphone: the game is sampling within a quarter of a second of its last conversion and not after", mic.sampling(last + 1000) && !mic.sampling(last + Mic::kCyclesPerSecond));
+        // The player's keys: a bound clip plays from the next conversion, a held blow is noise while held and over soon after.
+        auto step = std::make_shared<MicClip>();
+        step->rate = 1000;
+        step->samples = {0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f};
+        mic.set_clip_bank({step});
+        mic.request_clip(0);
+        const u64 key_at = start + 400000000;
+        check("microphone: a clip key plays the clip from the next conversion (0.25 of full scale at gain 160 is 512 counts)", aux(key_at) == 0x800 + 512 && aux(at_ms(key_at, 3)) == 0x800 + 512 && aux(at_ms(key_at, 7)) == 0x800);
+        mic.set_blow_level(0.5f);
+        mic.set_blow_held(true);
+        u32 lo = 4095, hi = 0;
+        const u64 blow_at = start + 500000000;
+        for (int i = 0; i < 400; ++i) {
+            const u32 v = aux(blow_at + static_cast<u64>(i) * 4189);
+            lo = std::min(lo, v), hi = std::max(hi, v);
+        }
+        check(std::format("microphone: a held blow is noise within half of full scale ({} to {})", lo, hi), lo < 0x800 - 200 && hi > 0x800 + 200 && lo >= 0x800 - 1025 && hi <= 0x800 + 1025);
+        mic.set_blow_held(false);
+        const u64 after = blow_at + 400 * 4189;
+        aux(after);
+        check("microphone: a released blow is gone after its decay (40 ms)", aux(at_ms(after, 60)) == 0x800 && aux(at_ms(after, 61)) == 0x800);
+    }
+    // ---- a script's clip and blow events reach the AUX channel at their virtual times
+    {
+        const std::filesystem::path wav = std::filesystem::temp_directory_path() / "ndogs_selftest_clip.wav";
+        std::vector<s16> pcm;
+        for (int k = 0; k < 16; ++k) pcm.push_back(static_cast<s16>(k * 2048));   // 1/16 of full scale a sample
+        write_wav(wav, pcm, 1, 1000);
+        const std::string text = "ndogs-input-script 1\nat 3\nline 100\nclip " + wav.generic_string() + " 0.5\nat 8\nblow 4 0.25\n";
+        const input_script::Script sc = input_script::parse(text, "t");
+        check("input script: clip and blow are events at their frame and scanline (a clip with its gain, a blow with its length and level)",
+              sc.mic_events.size() == 2 && !sc.mic_events[0].blow && sc.mic_events[0].frame == 3 && sc.mic_events[0].line == 100 && sc.mic_events[0].gain == 0.5f && sc.mic_events[1].blow && sc.mic_events[1].frames == 4 && sc.mic_events[1].gain == 0.25f && sc.last_frame == 8);
+        Rig t;
+        t.m.script = std::make_unique<input_script::Script>(sc);
+        t.m.a7->power_regs[2] = 1, t.m.a7->power_regs[3] = 3;
+        t.m.frames = 2;   // the frame being run is 3
+        t.m.now = 5 * kCyclesPerFrame + 99 * kCyclesPerLine;
+        input_script_line(t.m, 99);
+        check("input script: an event at scanline 100 is not applied at scanline 99", t.m.script_mic_next == 0);
+        t.m.now += kCyclesPerLine;
+        const u64 clip_start = t.m.now;
+        input_script_line(t.m, 100);
+        t.m.now = clip_start + static_cast<u64>(8.0 * Mic::kCyclesPerSecond / 1000.0 + 0.5);
+        const u32 v = static_cast<u32>(touch_convert_channel(t.m, 6));
+        check("input script: the clip event starts the clip at the virtual time of its scanline: sample 8 (half of full scale, times the event's 0.5, a quarter of it at gain 160) arrives 8 ms later", v == 0x800 + 512 && t.m.script_mic_next == 1);
+        std::filesystem::remove(wav);
     }
     // ---- scripted input (tests/README-input-script.txt): the format's reading, and its application at the start of the frame
     {
@@ -383,12 +482,12 @@ void device_selftests(const CheckFn& check) {
         t.w(1, 0x04000404, 4, 0x02000000);
         t.w(1, 0x04000408, 2, 0x10000 - 512);  // 512 timer ticks: 1024 master cycles a sample
         t.w(1, 0x0400040A, 2, 0);
-        t.w(1, 0x0400040C, 4, 2);  // two words: eight 8-bit samples
+        t.w(1, 0x0400040C, 4, 4);  // four words: sixteen 8-bit samples (under four words a channel never plays)
         t.w(1, 0x04000400, 4, 0x80000000u | (2u << 27) | (0u << 29) | 127u);  // start, one-shot, PCM8
-        for (int i = 0; i < 7; ++i) sound_event(t.m, t.m.now);
+        for (int i = 0; i < 17; ++i) sound_event(t.m, t.m.now);
         const bool playing = t.r(1, 0x04000400, 4) & 0x80000000u;
         sound_event(t.m, t.m.now);
-        check("a one-shot PCM8 channel of 8 samples at one sample a mixer step is busy for 7 steps and ends at the 8th", playing && !(t.r(1, 0x04000400, 4) & 0x80000000u));
+        check("a one-shot PCM8 channel of 16 samples at one sample a mixer step starts after 3 samples (GBATEK), is busy for 17 steps and its busy bit clears at the beginning of the last sample (the 18th)", playing && !(t.r(1, 0x04000400, 4) & 0x80000000u));
         check("SOUNDBIAS keeps its 10 bits and powers up at 200h", t.r(1, 0x04000504, 2) == 0x200);
     }
     // ---- the geometry command FIFO and GXSTAT (GBATEK, DS 3D Geometry Commands, DS 3D Status, DS 3D Matrix Stack)

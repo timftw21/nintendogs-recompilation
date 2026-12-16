@@ -53,6 +53,20 @@ struct VkContext {
 VkContext& vk();   // valid after vk_init
 // The one queue is used by the emulation thread (the composer) and the presenter's thread: every vkQueueSubmit and vkQueuePresentKHR holds this.
 std::mutex& vk_queue_mutex();
+// The same lock, measured: who waited for it and for how long, who held it and for how long (a histogram by powers of two of microseconds, and the maximum), reported in the play report as `queue_lock`.
+enum class QueueUser : u8 { composer, presenter, other, Count };
+class QueueGuard {
+public:
+    explicit QueueGuard(QueueUser who);
+    ~QueueGuard();
+    QueueGuard(const QueueGuard&) = delete;
+    QueueGuard& operator=(const QueueGuard&) = delete;
+
+private:
+    QueueUser who_;
+    s64 acquired_ns_ = 0;
+};
+void vk_queue_lock_report(JsonWriter& json);
 bool vk_ready();
 // Loads Vulkan and creates the device. Throws Failure naming what the machine lacks.
 void vk_init(const VkOptions& options);

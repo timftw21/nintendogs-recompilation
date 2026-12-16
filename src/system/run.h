@@ -53,6 +53,9 @@ struct RunOptions {
     std::string rtc = "2000-01-01T00:00:00";  // the RTC's time at power on (ISO 8601, no zone): fixed, so that headless runs repeat
     std::string touch_trace;        // --touch-trace file: a TSV of every touch controller conversion and EXTKEYIN read (time, kind, channel, value, ARM7 pc) in --touch-trace-frames A-B
     std::string touch_trace_frames; // A-B: the VBlanks to record (default 1-1000000, at most 2M rows)
+    std::string sound_log;          // --sound-log file: every sound register write, every word the mixer read and the capture units wrote, and every step's output (system/sound_log.h)
+    std::string mic_wav;            // --mic-wav file: what the game read from the microphone, as a WAV on a continuous 8 kHz timeline (silence where it was not sampling)
+    std::string audio_wav;          // --audio-wav file: the mixer's output as a WAV (16-bit stereo, 32,728 Hz), and an analysis of it in the report
     std::string save;               // --save: a backup image (raw 256 KiB .sav) the run starts from; it is copied, never modified
     PlayHooks* play = nullptr;      // nintendogs: the window build (this thread is the emulation thread)
 };

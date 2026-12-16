@@ -6,6 +6,7 @@ rem   1. nintendogs --script first_set.txt: buys the puppy; the game writes a ba
 rem   2. The file must be a raw 256 KiB image that is not blank.
 rem   3. nintendogs --script home_from_save.txt --save-file that .sav: the game starts from it, shows the title, the puppy at home and the Home menu.
 rem   4. The dog's portrait on the Home menu in the first run (frame 9150) and the second (frame 2800) must match pixel for pixel inside its frame.
+rem   5. A save that cannot be written: the writer thread logs it, retries, and the report (and the window's title bar) says so; the next good write clears it (a selftest checks that).
 rem Screenshots of both runs are in data\local\saves-test\run1 and run2 (256x192 PNGs per screen).
 setlocal
 set "ROOT=%~dp0.."
@@ -33,5 +34,12 @@ echo [4/4] the dog on the Home menu of both runs
 "%TOOL%" compare "%DIR%\run1\frame_009150_bottom.png" "%DIR%\run2\frame_002800_bottom.png" --rect 186,127,38,38 --out "%DIR%\portrait" >"%DIR%\portrait.json" || (type "%DIR%\portrait.json" & echo the dog's portrait differs & exit /b 1)
 rem The control: the same check against a frame that is not the Home menu (the title screen of the second run) must fail, so that the check can.
 "%TOOL%" compare "%DIR%\run1\frame_009150_bottom.png" "%DIR%\run2\frame_000300_bottom.png" --rect 186,127,38,38 --out "%DIR%\control" >"%DIR%\control.json" && (echo the control passed, so the portrait check proves nothing & exit /b 1)
+echo [5/5] a save that cannot be written reaches the player (a read-only blank .sav; the window build keeps trying and reports it)
+powershell -NoProfile -Command "[IO.File]::WriteAllBytes('%DIR%\blocked.sav', (,[byte]255 * 262144))"
+attrib +R "%DIR%\blocked.sav"
+"%GAME%" --script tests\scripts\first_set.txt --frames 5200 --save-file "%DIR%\blocked.sav" --exit --no-save-settings >nul 2>"%DIR%\blocked.log" || (type "%DIR%\blocked.log" & exit /b 1)
+powershell -NoProfile -Command "$j=Get-Content '%ROOT%\data\local\reports\nintendogs.json' -Raw | ConvertFrom-Json; if ($j.save.failures -ge 1 -and $j.save.failing_at_exit -and $j.save.last_error -like '*blocked.sav*') { Write-Host \"the failure was reported: $($j.save.failures) failed writes, '$($j.save.last_error)'\" } else { Write-Host 'the failed save was not reported'; exit 1 }" || exit /b 1
+findstr /c:"NOT written" "%DIR%\blocked.log" >nul || (echo the writer thread did not log the failure & exit /b 1)
+attrib -R "%DIR%\blocked.sav"
 echo OK: the second start shows the same dog at home (the portrait matches; the same check on the title screen fails, as it must).
 exit /b 0

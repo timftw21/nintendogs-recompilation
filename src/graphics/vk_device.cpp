@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <chrono>
 #include <set>
 
 
@@ -80,6 +81,69 @@ VkContext& vk() { return g_context; }
 std::mutex& vk_queue_mutex() {
     static std::mutex m;
     return m;
+}
+
+namespace {
+// Lock statistics: wait (time to acquire) and hold (acquire to release) per user, as histograms of log2 microseconds, plus the maximum in nanoseconds.
+struct LockSide {
+    std::atomic<u64> count{0}, contended{0}, bucket[24]{}, max_ns{0}, sum_ns{0};
+    void add(s64 ns) {
+        count.fetch_add(1, std::memory_order_relaxed);
+        sum_ns.fetch_add(static_cast<u64>(ns), std::memory_order_relaxed);
+        u64 us = static_cast<u64>(ns) / 1000;
+        u32 b = 0;
+        while (us > 0 && b < 23) us >>= 1, ++b;
+        bucket[b].fetch_add(1, std::memory_order_relaxed);
+        u64 prev = max_ns.load(std::memory_order_relaxed);
+        while (static_cast<u64>(ns) > prev && !max_ns.compare_exchange_weak(prev, static_cast<u64>(ns), std::memory_order_relaxed)) {
+        }
+    }
+    double quantile_us(double q) const {   // the upper edge of the bucket the quantile falls in
+        const u64 n = count.load();
+        if (!n) return 0;
+        u64 target = static_cast<u64>(static_cast<double>(n) * q), seen = 0;
+        for (u32 b = 0; b < 24; ++b) {
+            seen += bucket[b].load();
+            if (seen > target) return b == 0 ? 1.0 : static_cast<double>(1ull << b);
+        }
+        return static_cast<double>(1ull << 23);
+    }
+};
+LockSide g_wait[3], g_hold[3];
+s64 steady_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+}  // namespace
+
+QueueGuard::QueueGuard(QueueUser who) : who_(who) {
+    const s64 t0 = steady_ns();
+    std::mutex& m = vk_queue_mutex();
+    if (!m.try_lock()) {
+        m.lock();
+        g_wait[static_cast<u8>(who_)].contended.fetch_add(1, std::memory_order_relaxed);
+    }
+    acquired_ns_ = steady_ns();
+    g_wait[static_cast<u8>(who_)].add(acquired_ns_ - t0);
+}
+
+QueueGuard::~QueueGuard() {
+    g_hold[static_cast<u8>(who_)].add(steady_ns() - acquired_ns_);
+    vk_queue_mutex().unlock();
+}
+
+void vk_queue_lock_report(JsonWriter& json) {
+    static const char* const names[3] = {"composer (emulation thread)", "presenter", "other"};
+    json.key("queue_lock").begin_object();
+    for (int i = 0; i < 3; ++i) {
+        const LockSide& w = g_wait[i];
+        const LockSide& h = g_hold[i];
+        json.key(names[i]).begin_object();
+        json.key("acquisitions").value(w.count.load());
+        json.field("contended", w.contended.load());
+        json.field("wait_p99_us_upper_bound", w.quantile_us(0.99)).field("wait_max_us", static_cast<double>(w.max_ns.load()) / 1e3);
+        json.field("wait_total_ms", static_cast<double>(w.sum_ns.load()) / 1e6);
+        json.field("hold_p99_us_upper_bound", h.quantile_us(0.99)).field("hold_max_us", static_cast<double>(h.max_ns.load()) / 1e3);
+        json.end_object();
+    }
+    json.end_object();
 }
 void vk_set_stop_hook(void (*hook)(const std::string& text)) { g_stop_hook = hook; }
 bool vk_ready() { return g_ready.load(std::memory_order_acquire); }

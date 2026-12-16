@@ -29,6 +29,8 @@
 #include "system/run.h"
 #include "system/compare_command.h"
 #include "system/frame_command.h"
+#include "system/audio_command.h"
+#include "system/sound_command.h"
 #include "system/touch_command.h"
 #include "system/video_commands.h"
 #include "system/machine.h"
@@ -52,7 +54,7 @@ commands:
              reports data/local/reports/recompile.json and knowledge/recompile_summary.json (needs extract). --stage
              tests writes the CPU test functions to data/local/generated_tests instead.
   run        [--frames n] [--survey] [--watchdog-ms n] [--rtc 2000-01-01T00:00:00] [--state-hashes] [--snapshot list] [--profile]
-             [--render] [--reference] [--check-video] [--no-render] [--screenshots list] [--screenshot-dir dir] [--frame-hashes file] [--ram-dump frame:file,..] [--capture frames] [--vk-validation] [--eager-capture] [--vram-hashes list] [--script file] [--save file.sav] [--touch-trace file [--touch-trace-frames A-B]]
+             [--render] [--reference] [--check-video] [--no-render] [--screenshots list] [--screenshot-dir dir] [--frame-hashes file] [--ram-dump frame:file,..] [--capture frames] [--vk-validation] [--eager-capture] [--vram-hashes list] [--script file] [--save file.sav] [--audio-wav file.wav] [--mic-wav file.wav] [--sound-log file] [--touch-trace file [--touch-trace-frames A-B]]
              boot the translated game on the machine, headless and muted, and run it until it stops, the frames are done or it hangs: the report
              names the stop, the progress, the hardware coverage by device, the ranked queue of what nothing implements yet and the run-time
              dispatch targets. --survey records unimplemented registers and SWIs and goes on (a diagnostic run, never a result). Needs recompile.
@@ -74,6 +76,11 @@ commands:
   frame      <capture dir> [--polygons] [--lines] | <capture dir> --pixel top|bottom|a|b,x,y
              read a frame capture (run --capture, run --snapshot: knowledge/snapshot_format.txt): both engines' per-line register state, the polygons with their attributes and the problems the CPU
              reference finds; --pixel traces one pixel through the layers, the 3D polygons that reached it and the texels that coloured it
+  audio      --make-clip file.wav [--kind a|b|c|tone|noise|blow] [--seconds s] [--hz f] [--level x] [--seed n] | --analyse file.wav | --script file --frames n [--out file.wav] [--mic]
+             synthetic clips for the microphone scenarios (a, b, c are different made-up words; deterministic), an analysis of a WAV, or a headless run that writes the mixer's output (and, with --mic, what the game read from the microphone)
+  sound      --check [--log file] [--theirs file] | --scenario steps [--seed n] [--melonds-rules] [--log file]
+             replay a sound log (run --sound-log) through the mixer sample for sample: against the recorded run, with melonDS's rules against GBATEK's, and, with --theirs (tools/melonds-frames
+             --spu-replay's outputs), against melonDS's own SPU; every disagreement is attributed to a rule or fails
   touch      --sweep
              prove the stylus's pixel mapping through the game's own code: every pixel 0-255 x 0-191, at several positions inside it, is put on the touch controller, read through the SPI as the
              ARM7's SDK does and converted by the game's translated TP_GetCalibratedPoint with the synthesised calibration (needs recompile)
@@ -274,6 +281,8 @@ CompareOptions g_compare_options;
 FrameOptions g_frame_options;
 bool g_boot_plan = false;
 bool g_touch_sweep = false;
+SoundOptions g_sound_options;
+AudioOptions g_audio_options;
 
 int command_inspect(const InstallPaths& paths, const InspectOptions& o, JsonWriter& result) {
     const Cpu cpu = o.cpu == "arm7" ? Cpu::arm7 : Cpu::arm9;
@@ -367,6 +376,14 @@ int main(int argc, char** argv) {
             g_boot_plan = true;
             continue;
         }
+        if (arg == "--mic") {
+            g_audio_options.mic = true;
+            continue;
+        }
+        if (arg == "--melonds-rules") {
+            g_sound_options.melonds_rules = true;
+            continue;
+        }
         if (arg == "--sweep") {
             g_touch_sweep = true;
             continue;
@@ -430,7 +447,7 @@ int main(int argc, char** argv) {
             continue;
         }
         if (arg == "--check") {
-            g_gx_options.check = true;
+            g_gx_options.check = g_sound_options.check = true;
             continue;
         }
         if (arg == "--profile") {
@@ -452,6 +469,9 @@ int main(int argc, char** argv) {
         else if (arg == "--rtc") g_run_options.rtc = value;
         else if (arg == "--save") g_run_options.save = value;
         else if (arg == "--touch-trace") g_run_options.touch_trace = value;
+        else if (arg == "--audio-wav") g_run_options.audio_wav = value;
+        else if (arg == "--mic-wav") g_run_options.mic_wav = value;
+        else if (arg == "--sound-log") g_run_options.sound_log = value;
         else if (arg == "--touch-trace-frames") g_run_options.touch_trace_frames = value;
         else if (arg == "--snapshot") g_run_options.snapshot = value;
         else if (arg == "--screenshots") g_run_options.screenshots = value;
@@ -474,8 +494,20 @@ int main(int argc, char** argv) {
         else if (arg == "--renderer") g_replay_options.renderer = value;
         else if (arg == "--screen") g_replay_options.screen = value;
         else if (arg == "--layer") g_replay_options.layer = value;
-        else if (arg == "--frames") g_run_options.frames = g_gx_options.frames = std::strtoull(value.c_str(), nullptr, 0);
+        else if (arg == "--frames") g_run_options.frames = g_gx_options.frames = g_sound_options.frames = std::strtoull(value.c_str(), nullptr, 0);
         else if (arg == "--watchdog-ms") g_run_options.watchdog_ms = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
+        else if (arg == "--make-clip") g_audio_options.make_clip = value;
+        else if (arg == "--kind") g_audio_options.kind = value;
+        else if (arg == "--seconds") g_audio_options.seconds = std::strtod(value.c_str(), nullptr);
+        else if (arg == "--hz") g_audio_options.hz = std::strtod(value.c_str(), nullptr);
+        else if (arg == "--level") g_audio_options.level = std::strtod(value.c_str(), nullptr);
+        else if (arg == "--analyse") g_audio_options.analyse = value;
+        else if (arg == "--out") g_audio_options.out = value;
+        else if (arg == "--log") g_sound_options.log = value;
+        else if (arg == "--scenario") g_sound_options.scenario_steps = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
+        else if (arg == "--seed") g_sound_options.seed = std::strtoull(value.c_str(), nullptr, 0);
+        else if (arg == "--theirs") g_sound_options.theirs = value;
+        else if (arg == "--their-writes") g_sound_options.their_writes = value;
         else if (arg == "--only") g_cpu_options.only = value;
         else if (arg == "--cases") g_cpu_options.cases = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
         else if (arg == "--functions") g_cpu_options.functions = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
@@ -545,6 +577,14 @@ int main(int argc, char** argv) {
         else if (command == "replay") code = command_replay(paths, g_replay_options, result);
         else if (command == "compare") code = command_compare(paths, g_compare_options, result);
         else if (command == "frame") code = command_frame(paths, g_frame_options, result);
+        else if (command == "sound") code = command_sound(paths, g_sound_options, result);
+        else if (command == "audio") {
+#ifdef NDOGS_HAVE_GUEST
+            tables_install(&guest_tables());
+#endif
+            g_audio_options.seed = g_sound_options.seed;
+            code = command_audio(paths, g_audio_options, g_run_options, result);
+        }
         else if (command == "touch") {
 #ifdef NDOGS_HAVE_GUEST
             if (!g_touch_sweep) {

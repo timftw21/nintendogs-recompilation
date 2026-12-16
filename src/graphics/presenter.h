@@ -27,6 +27,7 @@ struct PresentScene {
     Layout layout;
     ScreenFilter filter = ScreenFilter::nearest;
     CursorDraw cursor;
+    int mic_indicator = 0;   // 0 none, 1 the microphone is being captured (a red disc in the top right corner), 2 waiting for the push-to-talk key (grey)
     float background[4] = {0.04f, 0.04f, 0.06f, 1.0f};
 };
 
@@ -80,6 +81,7 @@ public:
     struct Stats {
         u64 passes = 0, presented = 0, new_frames = 0, redraws = 0, swapchains = 0, out_of_date = 0;
         double pass_ms_sum = 0, pass_ms_max = 0;
+        double present_ms_sum = 0, present_ms_max = 0;   // time inside vkQueuePresentKHR (held under the queue lock)
         std::string present_mode;
         int width = 0, height = 0;
     };

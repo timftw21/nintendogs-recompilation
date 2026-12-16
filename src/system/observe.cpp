@@ -8,6 +8,7 @@
 #include "common/sha256.h"
 #include "cpu/arena.h"
 #include "system/devices.h"
+#include "system/mic.h"
 #include "system/hints.h"
 #include "system/video_system.h"
 
@@ -195,14 +196,21 @@ u64 io_state_hash(Machine& m) {
     // the ARM7's devices
     const Arm7State& a = *m.a7;
     h.word(a.spicnt), h.word(a.spi_in), h.word(a.spi_busy), h.word(static_cast<u64>(a.flash)), h.word(a.flash_command), h.word(a.flash_address), h.word(a.flash_write_enable);
-    h.bytes(a.power_regs, sizeof a.power_regs), h.word(a.power_phase), h.word(a.power_index), h.word(a.tsc_stream), h.word(a.touch_down), h.word(a.touch_x), h.word(a.touch_y), h.word(a.aux);
+    h.bytes(a.power_regs, sizeof a.power_regs), h.word(a.power_phase), h.word(a.power_index), h.word(a.tsc_stream), h.word(a.touch_down), h.word(a.touch_x), h.word(a.touch_y), h.word(m.mic->conversions());
     h.word(a.rtc_io), h.word(a.rtc_cs), h.word(a.rtc_sck), h.word(a.rtc_bits), h.word(a.rtc_phase), h.word(a.rtc_shift), h.word(a.rtc_command), h.word(a.rtc_out), h.word(a.rtc_bytes_left);
     h.bytes(a.rtc_buffer, sizeof a.rtc_buffer), h.word(a.rtc_status1), h.word(a.rtc_status2), h.word(a.rtc_free), h.word(a.rtc_adjust), h.word(static_cast<u64>(a.rtc_offset_seconds)), h.word(a.rcnt);
     // sound
     const SoundState& s = *m.snd;
-    h.word(s.control), h.word(s.bias), h.word(s.steps), h.word(s.mixer_scheduled);
-    for (const SoundChannel& c : s.channel) h.word(c.control), h.word(c.source), h.word(c.length), h.word(c.timer), h.word(c.loop_start), h.word(c.position), h.word(c.accumulated), h.word(c.playing);
-    for (int i = 0; i < 2; ++i) h.word(s.capture_control[i]), h.word(s.capture_destination[i]), h.word(s.capture_length[i]), h.word(s.capture_position[i]);
+    h.word(s.spu.control()), h.word(s.spu.bias()), h.word(s.steps), h.word(s.next_index), h.word(s.mixer_scheduled), h.word(s.spu.steps());
+    for (int i = 0; i < 16; ++i) {
+        const Spu::Channel& c = s.spu.channel(i);
+        h.word(c.cnt), h.word(c.sad), h.word(c.loop_pos), h.word(c.length), h.word(c.timer_reload), h.word(c.key_on), h.word(c.running), h.word(c.timer), h.word(static_cast<u32>(c.pos)), h.word(static_cast<u16>(c.sample));
+        h.word(c.noise), h.word(static_cast<u32>(c.adpcm_val)), h.word(static_cast<u32>(c.adpcm_index)), h.word(c.adpcm_byte), h.bytes(reinterpret_cast<const u8*>(c.fifo), sizeof c.fifo), h.word(c.fifo_read), h.word(c.fifo_write), h.word(c.fifo_off), h.word(c.fifo_level);
+    }
+    for (int i = 0; i < 2; ++i) {
+        const Spu::Capture& c = s.spu.capture(i);
+        h.word(c.cnt), h.word(c.dst), h.word(c.length), h.word(c.timer_reload), h.word(c.timer), h.word(static_cast<u32>(c.pos)), h.bytes(reinterpret_cast<const u8*>(c.fifo), sizeof c.fifo), h.word(c.fifo_read), h.word(c.fifo_write), h.word(c.fifo_off), h.word(c.fifo_level);
+    }
     // the card
     const CardState& c = *m.card;
     h.word(c.auxcnt), h.word(c.romctrl), h.bytes(c.command, sizeof c.command), h.word(c.busy), h.word(c.word_ready), h.word(c.word), h.word(c.block_bytes), h.word(c.delivered), h.word(c.kind), h.word(c.address);

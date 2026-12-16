@@ -372,6 +372,13 @@ keep output latency bounded, and underruns are detected. Automated runs render
 normally and mute the output. Compare against hardware recordings where
 available.
 
+Where GBATEK and melonDS disagree (capture rounding, when a one-shot's busy
+bit clears, Hold, the capture add and source modes), the mixer follows GBATEK
+and each rule is a hardware_confirmation entry in knowledge/references.json.
+sound --check replays a run's sound register log through the mixer and
+through melonDS's sound unit and compares their 10-bit output sample for
+sample.
+
 6. Accuracy
 
 Match the original game's models, textures, toon and edge effects, fog, 2D
@@ -513,8 +520,13 @@ structured JSON results and failure exit codes:
                    tolerances, per screen;
                    --refs checks the reference catalogue against a run,
                    aligning scenes by identical frames
-  audio            render and analyse audio offline; --mic writes the samples
-                   the game read from the microphone as WAV
+  sound            --check: a run's sound register log replayed through the
+                   mixer and through melonDS's, compared sample for sample;
+                   --their-writes compares the sequencer's register writes
+                   across the two emulators
+  audio            render and analyse audio offline, make synthetic test
+                   clips (--make-clip); --mic writes the samples the game
+                   read from the microphone as WAV
   run              headless game runs: offscreen Vulkan, muted audio, virtual
                    clock, input scripts (buttons, touch strokes, microphone
                    clips, the lid), save import, a set RTC (--rtc), frame
@@ -526,7 +538,9 @@ structured JSON results and failure exit codes:
                    Vulkan validation layer (--vk-validation), a starting
                    save (--save) and a touch trace (--touch-trace: every
                    touch-controller conversion and pen-bit read with its
-                   virtual time and ARM7 PC). --survey
+                   virtual time and ARM7 PC), a sound register log
+                   (--sound-log), the mixer's output (--audio-wav) and the
+                   microphone samples the game read (--mic-wav). --survey
                    records unimplemented registers and SWIs and goes on: a
                    diagnostic, never a result. Every GPU wait has a time
                    limit, and a lost device names the last dispatches that
@@ -838,7 +852,10 @@ use from the game's microphone calls.
 - Privacy: the recording device opens only while the game is sampling the
   microphone (or push-to-talk is held), and an indicator shows whenever host
   audio is captured. Nothing is written to disk except clips the player
-  saves, and audio never leaves the machine.
+  saves, and audio never leaves the machine. Nintendogs samples from its
+  first kennel scene on, so the device is open for most of a session;
+  push-to-talk (off by default) or turning the microphone off keeps it
+  closed.
 - Headless runs play WAV clips into the microphone at set virtual times. With
   the deterministic scheduler, recognition scenarios (the dog's name, each
   trick, blowing) are repeatable. audio --mic writes what the game read.

@@ -9,6 +9,7 @@
 #include "cpu/stop.h"
 #include "system/devices.h"
 #include "system/input_script.h"
+#include "system/mic.h"
 #include "system/live_input.h"
 #include "system/pacer.h"
 #include "system/save_file.h"
@@ -49,6 +50,7 @@ Machine::Machine(const MachineOptions& o) : options(o) {
     math_reset();
     a7 = std::make_unique<Arm7State>();
     snd = std::make_unique<SoundState>();
+    mic = std::make_unique<Mic>();
     card = std::make_unique<CardState>();
     gx = std::make_unique<GeometryState>();
     obs = std::make_unique<Observer>();
