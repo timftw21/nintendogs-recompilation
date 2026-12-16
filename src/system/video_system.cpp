@@ -114,6 +114,7 @@ void video_configure(Machine& m) {
             guest_stop(*g_machine->ctx[0], StopReason::GpuFault, d);
         });
         v.composer = std::make_unique<GpuComposer>(GpuOptions{o.vk_validation});
+        if (o.present_ring) v.composer->set_present_ring(o.present_ring);
         v.sync_buffer.assign(video::kVramBytes, 0);
     }
     // The first frame begins at time 0: nothing has run, the line event for line 0 does not exist.

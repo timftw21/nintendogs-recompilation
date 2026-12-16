@@ -9,6 +9,9 @@
 #include "cpu/stop.h"
 #include "system/devices.h"
 #include "system/input_script.h"
+#include "system/live_input.h"
+#include "system/pacer.h"
+#include "system/save_file.h"
 #include "system/observe.h"
 #include "system/video_system.h"
 #include "system/host.h"
@@ -185,6 +188,8 @@ void Machine::fire(const Event& e) {
             const u32 line = e.arg;
             if (line == kVisibleLines) {
                 ++frames;
+                if (pacer) pacer->note_vblank(e.time);
+                if (save_writer) save_writer->poll(*this);
                 for (int i = 0; i < 2; ++i)
                     if (dispstat_enable[i] & 8) ++vblank_irqs[i], raise(i, irq::VBlank);
                 if (options.max_frames && frames >= options.max_frames) request_stop();
@@ -198,6 +203,7 @@ void Machine::fire(const Event& e) {
             }
             if (options.max_cycles && now >= options.max_cycles) request_stop();
             input_script_line(*this, line);
+            if (live) live_input_line(*this, line);
             if (line == 0 && !options.ram_dumps.empty())
                 for (const auto& [frame, file] : options.ram_dumps)
                     if (frame == frames) write_file(file, std::span<const u8>(mem.physical(phys::kMainRam), phys::kMainRamSize));
@@ -298,6 +304,12 @@ void Machine::advance_time() {
         guest_stop(c, StopReason::Hang, d);
     }
     ++time_jumps;
+    if (pacer) {
+        // An event at the same time as a VBlank is waited for strictly too: the VBlank must not fire a batch early because another event shared its time.
+        auto vblank = [](const Event& x) { return x.kind == EventKind::Line && x.arg == kVisibleLines; };
+        const bool strict = vblank(e) || std::any_of(events_.begin(), events_.end(), [&](const Event& x) { return x.time == e.time && vblank(x); });
+        pacer->wait_until(e.time, strict);
+    }
     now = std::max(now, e.time);
     fire(e);
     while (!events_.empty() && events_.front().time <= now) {

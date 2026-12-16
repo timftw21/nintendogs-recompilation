@@ -24,11 +24,11 @@
         "autoload_hook": 1,
         "call": 741,
         "entry": 1,
-        "gap": 72,
+        "gap": 71,
         "irq_handler": 2,
         "pointer": 165,
         "register_target": 24,
-        "total": 1006
+        "total": 1005
       },
       "arm9": {
         "autoload_hook": 1,

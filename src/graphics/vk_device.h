@@ -22,6 +22,11 @@ namespace ndogs {
 
 struct VkOptions {
     bool validation = false;   // --vk-validation: the Khronos validation layer with its messages counted by id
+    // Presentation (nintendogs, not nintendogs-tool): the instance extensions the window system needs, and a function that makes the window's surface once the instance exists. The device
+    // is then one whose queue can present to that surface, and the swap chain extension is on.
+    std::vector<std::string> instance_extensions;
+    VkSurfaceKHR (*create_surface)(VkInstance instance, void* user) = nullptr;
+    void* surface_user = nullptr;
 };
 
 struct VkContext {
@@ -30,6 +35,8 @@ struct VkContext {
     VkDevice device = VK_NULL_HANDLE;
     VkQueue queue = VK_NULL_HANDLE;
     u32 queue_family = 0;
+    VkSurfaceKHR surface = VK_NULL_HANDLE;   // with VkOptions::create_surface
+    bool present = false;
     VmaAllocator vma = nullptr;
     VkPhysicalDeviceProperties properties{};
     VkPhysicalDeviceMemoryProperties memory{};
@@ -44,6 +51,8 @@ struct VkContext {
 };
 
 VkContext& vk();   // valid after vk_init
+// The one queue is used by the emulation thread (the composer) and the presenter's thread: every vkQueueSubmit and vkQueuePresentKHR holds this.
+std::mutex& vk_queue_mutex();
 bool vk_ready();
 // Loads Vulkan and creates the device. Throws Failure naming what the machine lacks.
 void vk_init(const VkOptions& options);

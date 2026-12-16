@@ -3,6 +3,7 @@
 // Management Device", "DS Touch Screen Controller (TSC)", "DS Real-Time Clock (RTC)").
 
 #include <algorithm>
+#include <cmath>
 
 #include "cpu/stop.h"
 #include "system/devices.h"
@@ -85,6 +86,12 @@ u8 touch_transfer(Machine& m, u8 in) {
     if (in & 0x80) {
         const u32 channel = (in >> 4) & 7;
         u32 value = 0;
+        if (m.live && channel != 6 && channel != 0 && channel != 2 && channel != 7) {
+            // Live input: this conversion reads the stylus at its own virtual time (ui/pen_track.h: interpolated between the host's events, with a short touch still seen once). The calibration is
+            // exact: 16 ADC counts a pixel.
+            const PenSample s = m.pen_track.sample(m.now);
+            touch_set_position(m, s.down, s.x, s.y);
+        }
         switch (channel) {
             case 0: value = 0x6AC; break;                                   // temperature 0 (needs calibration: a plausible constant)
             case 1: value = a.touch_down ? a.touch_y : 0xFFF; break;       // Y position: released reads FFFh
@@ -95,11 +102,36 @@ u8 touch_transfer(Machine& m, u8 in) {
             case 6: value = a.aux; break;                                   // AUX: the microphone
             case 7: value = 0x6D0; break;                                   // temperature 1
         }
+        if (m.touch_tracing) m.trace_touch(1, static_cast<u8>(channel), static_cast<u16>(value));
         if (in & 8) a.tsc_stream = (value & 0xFF) << 23;                    // 8-bit mode: a dummy bit, then 8 bits
         else a.tsc_stream = (value & 0xFFF) << 19;                          // 12-bit mode: a dummy bit, then 12 bits
     }
     return reply;
 }
+
+}  // namespace
+
+void touch_adc_from_position(float x, float y, u16& adc_x, u16& adc_y) {
+    adc_x = static_cast<u16>(std::clamp(static_cast<int>(std::floor(x * 16.0f)), 0, 255 * 16 + 15));
+    adc_y = static_cast<u16>(std::clamp(static_cast<int>(std::floor(y * 16.0f)), 0, 191 * 16 + 15));
+}
+
+void touch_set_position(Machine& m, bool down, float x, float y) {
+    Arm7State& a = A(m);
+    a.touch_down = down;
+    if (down) touch_adc_from_position(x, y, a.touch_x, a.touch_y);
+}
+
+u16 touch_convert_channel(Machine& m, u32 channel) {
+    Arm7State& a = A(m);
+    a.tsc_stream = 0;
+    touch_transfer(m, static_cast<u8>(0x80 | (channel << 4)));   // the control byte: start bit, channel, 12-bit mode, differential reference
+    const u8 hi = touch_transfer(m, 0);
+    const u8 lo = touch_transfer(m, 0);
+    return static_cast<u16>(((hi & 0x7F) << 5) | (lo >> 3));
+}
+
+namespace {
 
 void spi_complete(Machine& m, u64) {
     Arm7State& a = A(m);
@@ -186,7 +218,16 @@ u64 seconds_from_civil(u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s) {
 }
 
 // The current RTC time in seconds since 2000-01-01: the time at power on plus the virtual time, and what the game set.
-u64 rtc_now(Machine& m) { return static_cast<u64>(static_cast<s64>(m.options.rtc_start_seconds + m.now / kMasterClockHz) + A(m).rtc_offset_seconds); }
+// In play the RTC is the host clock (UTC, seconds since 2000-01-01) plus the setting's offset, and stays host time while the virtual clock is paused; a headless run counts from its
+// --rtc time by the virtual clock, so that runs repeat.
+u64 rtc_base(Machine& m) {
+    if (m.options.rtc_host_clock) {
+        const s64 host = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count() - 946684800ll;
+        return static_cast<u64>(host + m.options.rtc_host_offset_seconds);
+    }
+    return m.options.rtc_start_seconds + m.now / kMasterClockHz;
+}
+u64 rtc_now(Machine& m) { return static_cast<u64>(static_cast<s64>(rtc_base(m)) + A(m).rtc_offset_seconds); }
 
 void rtc_load_parameters(Machine& m, Arm7State& a, u8 index) {
     // Prepare the bytes a read of register `index` returns (a.rtc_buffer) and their count.
@@ -224,7 +265,7 @@ void rtc_store_parameter(Machine& m, Arm7State& a, u8 index, int at, u8 value) {
                 u32 h = unbcd(a.rtc_buffer[4] & 0x3F);
                 if (!((a.rtc_status1 >> 1) & 1) && (a.rtc_buffer[4] & 0x40)) h = h % 12 + 12;
                 const u32 mi = unbcd(a.rtc_buffer[5] & 0x7F), s = unbcd(a.rtc_buffer[6] & 0x7F);
-                a.rtc_offset_seconds = static_cast<s64>(seconds_from_civil(y, mo, d, h, mi, s)) - static_cast<s64>(m.options.rtc_start_seconds + m.now / kMasterClockHz);
+                a.rtc_offset_seconds = static_cast<s64>(seconds_from_civil(y, mo, d, h, mi, s)) - static_cast<s64>(rtc_base(m));
             }
             break;
         case 6:
@@ -235,7 +276,7 @@ void rtc_store_parameter(Machine& m, Arm7State& a, u8 index, int at, u8 value) {
                 u32 hh = unbcd(a.rtc_buffer[0] & 0x3F);
                 if (!((a.rtc_status1 >> 1) & 1) && (a.rtc_buffer[0] & 0x40)) hh = hh % 12 + 12;
                 const u64 base = seconds_from_civil(y, mo, d, 0, 0, 0);
-                a.rtc_offset_seconds = static_cast<s64>(base + hh * 3600 + unbcd(a.rtc_buffer[1] & 0x7F) * 60 + unbcd(a.rtc_buffer[2] & 0x7F)) - static_cast<s64>(m.options.rtc_start_seconds + m.now / kMasterClockHz);
+                a.rtc_offset_seconds = static_cast<s64>(base + hh * 3600 + unbcd(a.rtc_buffer[1] & 0x7F) * 60 + unbcd(a.rtc_buffer[2] & 0x7F)) - static_cast<s64>(rtc_base(m));
             }
             break;
         case 1: if ((a.rtc_status2 & 0xF) == 4) a.rtc_alarm1[at] = value; else a.rtc_int1_freq = value; break;
@@ -343,7 +384,10 @@ void register_arm7_devices(std::vector<IoReg>& regs) {
     add(0x04000130, 2, 3, "KEYINPUT", "input", [](Machine& m, int, u32) -> u32 { return m.keyinput; }, nullptr);
     // KEYCNT: the key interrupt's condition; stored. No key changes in a headless run (the input layer is step 5), so the interrupt never fires.
     add(0x04000132, 2, 3, "KEYCNT", "input", [](Machine& m, int c, u32) -> u32 { return m.keycnt[c]; }, [](Machine& m, int c, u32, u32 v) { m.keycnt[c] = static_cast<u16>(v); }, false, true);
-    add(0x04000136, 2, 2, "EXTKEYIN", "input", [](Machine& m, int, u32) -> u32 { return m.extkeyin; }, nullptr);
+    add(0x04000136, 2, 2, "EXTKEYIN", "input", [](Machine& m, int, u32) -> u32 {
+        if (m.touch_tracing) m.trace_touch(2, 0, m.extkeyin);
+        return m.extkeyin;
+    }, nullptr);
     // Power: POWCNT2 gates the sound and the wireless hardware, WIFIWAITCNT is the wireless bus timing (not modelled).
     add(0x04000304, 2, 2, "POWCNT2", "system", [](Machine& m, int, u32) -> u32 { return m.powcnt2; }, [](Machine& m, int, u32, u32 v) { m.powcnt2 = static_cast<u16>(v & 3); });
     // EXMEMSTAT (the ARM7's view of EXMEMCNT): bits 0-6 are the ARM7's to write (the GBA slot timing, not modelled), bits 7-15 read as the ARM9 set them.

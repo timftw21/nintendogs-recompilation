@@ -77,6 +77,10 @@ std::set<std::string> device_extensions(VkPhysicalDevice d) {
 }  // namespace
 
 VkContext& vk() { return g_context; }
+std::mutex& vk_queue_mutex() {
+    static std::mutex m;
+    return m;
+}
 void vk_set_stop_hook(void (*hook)(const std::string& text)) { g_stop_hook = hook; }
 bool vk_ready() { return g_ready.load(std::memory_order_acquire); }
 
@@ -152,6 +156,10 @@ void vk_init(const VkOptions& options) {
     std::vector<const char*> layers, extensions;
     const auto available_layers = instance_layers();
     const auto available_extensions = instance_extensions();
+    for (const std::string& e : options.instance_extensions) {
+        if (!available_extensions.contains(e)) fail("the window system needs the Vulkan instance extension {}, which this Vulkan loader does not offer", e);
+        extensions.push_back(e.c_str());
+    }
     if (options.validation) {
         if (!available_layers.contains(kValidationLayer)) fail("--vk-validation: the Khronos validation layer ({}) is not installed (it is part of the Vulkan SDK)", kValidationLayer);
         layers.push_back(kValidationLayer);
@@ -191,7 +199,12 @@ void vk_init(const VkOptions& options) {
         vk_check(vkCreateDebugUtilsMessengerEXT(v.instance, &mi, nullptr, &v.messenger), "vkCreateDebugUtilsMessengerEXT");
     }
 
-    // Physical device: Vulkan 1.3 with synchronization2, a discrete GPU first.
+    v.present = options.create_surface != nullptr;
+    if (v.present) {
+        v.surface = options.create_surface(v.instance, options.surface_user);
+        if (!v.surface) fail("the window's Vulkan surface could not be created");
+    }
+    // Physical device: Vulkan 1.3 with synchronization2 and timeline semaphores, a discrete GPU first (with a window: one that can present to it).
     u32 count = 0;
     vk_check(vkEnumeratePhysicalDevices(v.instance, &count, nullptr), "vkEnumeratePhysicalDevices");
     std::vector<VkPhysicalDevice> devices(count);
@@ -208,15 +221,29 @@ void vk_init(const VkOptions& options) {
         VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         f2.pNext = &f13;
         vkGetPhysicalDeviceFeatures2(d, &f2);
+        VkPhysicalDeviceVulkan12Features f12q{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+        f13.pNext = &f12q;
+        vkGetPhysicalDeviceFeatures2(d, &f2);
         if (!f13.synchronization2) { why_not += std::format("{}: no synchronization2; ", props.deviceName); continue; }
+        if (!f13.dynamicRendering) { why_not += std::format("{}: no dynamic rendering; ", props.deviceName); continue; }
+        if (!f12q.timelineSemaphore) { why_not += std::format("{}: no timeline semaphores; ", props.deviceName); continue; }
+        if (v.present && !device_extensions(d).contains(VK_KHR_SWAPCHAIN_EXTENSION_NAME)) { why_not += std::format("{}: no swap chain; ", props.deviceName); continue; }
         if (!f2.features.shaderInt64) { why_not += std::format("{}: no shaderInt64; ", props.deviceName); continue; }
         u32 families = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(d, &families, nullptr);
         std::vector<VkQueueFamilyProperties> fp(families);
         vkGetPhysicalDeviceQueueFamilyProperties(d, &families, fp.data());
         int family = -1;
-        for (u32 i = 0; i < families; ++i)
-            if (fp[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { family = static_cast<int>(i); break; }
+        for (u32 i = 0; i < families; ++i) {
+            if (!(fp[i].queueFlags & VK_QUEUE_COMPUTE_BIT)) continue;
+            if (v.present) {
+                VkBool32 can = VK_FALSE;
+                vkGetPhysicalDeviceSurfaceSupportKHR(d, i, v.surface, &can);
+                if (!can || !(fp[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
+            }
+            family = static_cast<int>(i);
+            break;
+        }
         if (family < 0) { why_not += std::format("{}: no compute queue; ", props.deviceName); continue; }
         const int score = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
         if (score > best) {
@@ -255,6 +282,7 @@ void vk_init(const VkOptions& options) {
         device_exts.push_back(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
         v.checkpoints = true;
     }
+    if (v.present) device_exts.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     for (const char* e : device_exts) v.extensions.push_back(e);
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -263,6 +291,10 @@ void vk_init(const VkOptions& options) {
     qci.pQueuePriorities = &priority;
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     f13.synchronization2 = VK_TRUE;
+    f13.dynamicRendering = VK_TRUE;   // the presenter draws without render pass objects
+    VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    f12.timelineSemaphore = VK_TRUE;   // the presenter waits for the composer's frames on the GPU (graphics/present_ring.h)
+    f13.pNext = &f12;
     VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     f2.pNext = &f13;
     f2.features.shaderInt64 = VK_TRUE;   // the 3D rasteriser's slope arithmetic is 64 bits wide in places (graphics/shaders/r3d_common.glsl)
@@ -299,6 +331,8 @@ void vk_shutdown() {
     v.vma = nullptr;
     if (v.device) vkDestroyDevice(v.device, nullptr);
     v.device = VK_NULL_HANDLE;
+    if (v.surface) vkDestroySurfaceKHR(v.instance, v.surface, nullptr);
+    v.surface = VK_NULL_HANDLE;
     if (v.messenger) vkDestroyDebugUtilsMessengerEXT(v.instance, v.messenger, nullptr);
     v.messenger = VK_NULL_HANDLE;
     if (v.instance) vkDestroyInstance(v.instance, nullptr);

@@ -70,6 +70,8 @@ add_library(ndogs_core STATIC
     src/system/arm7.cpp
     src/graphics/png.cpp
     src/graphics/ppu_gpu.cpp
+    src/graphics/present_ring.cpp
+    src/graphics/presenter.cpp
     src/graphics/vk_device.cpp
     src/graphics/vk_vma.cpp
     src/video/compare.cpp
@@ -97,6 +99,14 @@ add_library(ndogs_core STATIC
     src/system/compare_command.cpp
     src/system/frame_command.cpp
     src/system/input_script.cpp
+    src/system/live_input.cpp
+    src/system/pacer.cpp
+    src/system/save_file.cpp
+    src/ui/layout.cpp
+    src/ui/pen_track.cpp
+    src/ui/pointer.cpp
+    src/ui/settings.cpp
+    src/ui/ui_selftest.cpp
     src/system/io.cpp
     src/system/ipc.cpp
     src/system/observe.cpp
@@ -111,6 +121,7 @@ add_library(ndogs_core STATIC
     src/system/video_system.cpp
     src/system/wifi.cpp
     src/system/timers.cpp
+    src/system/touch_command.cpp
     src/system/video.cpp
 )
 target_include_directories(ndogs_core PUBLIC src)
@@ -130,7 +141,7 @@ if(NOT NDOGS_GLSLC)
     message(FATAL_ERROR "glslc was not found. Install the Vulkan SDK (1.4 or newer) and set VULKAN_SDK (its Bin folder holds glslc): the 2D composer's shaders are compiled with it at build time.")
 endif()
 set(NDOGS_SHADER_DIR "${CMAKE_BINARY_DIR}/generated/shaders")
-file(GLOB NDOGS_COMPUTE_SHADERS CONFIGURE_DEPENDS src/graphics/shaders/*.comp)
+file(GLOB NDOGS_COMPUTE_SHADERS CONFIGURE_DEPENDS src/graphics/shaders/*.comp src/graphics/shaders/*.vert src/graphics/shaders/*.frag)
 file(GLOB NDOGS_SHADER_INCLUDES CONFIGURE_DEPENDS src/graphics/shaders/*.glsl)
 set(NDOGS_SHADER_HEADERS "")
 foreach(shader ${NDOGS_COMPUTE_SHADERS})
@@ -147,13 +158,14 @@ endforeach()
 add_custom_target(ndogs_shaders DEPENDS ${NDOGS_SHADER_HEADERS})
 add_dependencies(ndogs_core ndogs_shaders)
 target_include_directories(ndogs_core PRIVATE "${NDOGS_SHADER_DIR}")
-target_include_directories(ndogs_core SYSTEM PRIVATE third_party/stb third_party/vma)
+target_include_directories(ndogs_core SYSTEM PRIVATE third_party/stb)
+target_include_directories(ndogs_core SYSTEM PUBLIC third_party/vma)   # vk_device.h (the buffers' type) includes it
 target_link_libraries(ndogs_core PUBLIC volk)
 target_compile_options(ndogs_core PRIVATE ${NDOGS_WARNINGS})
 # The library code of other people's headers (VMA's implementation, stb) is built without the project's warnings.
 set_source_files_properties(src/graphics/vk_vma.cpp src/graphics/png.cpp PROPERTIES COMPILE_OPTIONS "${NDOGS_THIRD_PARTY_WARNINGS}")
 # Vulkan structures are written `VkXxx x{VK_STRUCTURE_TYPE_XXX};`: the rest is zero on purpose.
-set_source_files_properties(src/graphics/ppu_gpu.cpp src/graphics/vk_device.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
+set_source_files_properties(src/graphics/ppu_gpu.cpp src/graphics/vk_device.cpp src/graphics/present_ring.cpp src/graphics/presenter.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
 if(NOT WIN32)
     target_link_libraries(ndogs_core PUBLIC ${CMAKE_DL_LIBS})
 endif()
@@ -219,4 +231,36 @@ if(EXISTS "${NDOGS_TESTS_SOURCES_FILE}")
     target_link_libraries(ndogs_guest_tests PUBLIC ndogs_core)
     target_link_libraries(nintendogs-tool PRIVATE ndogs_guest_tests)
     target_compile_definitions(nintendogs-tool PRIVATE NDOGS_HAVE_GUEST_TESTS=1)
+endif()
+
+# nintendogs: the game with its window, input and settings (DESIGN.txt sections 8, 9 and 10). SDL3 (third_party/sdl3: headers, import library, DLL) and Dear ImGui (third_party/imgui: core, SDL3
+# and Vulkan backends, the Vulkan one through volk) are linked here and nowhere else, so that nintendogs-tool stays headless and free of SDL. Windows only for now: Linux takes SDL3 from the system later.
+if(WIN32)
+    add_library(imgui STATIC
+        third_party/imgui/imgui.cpp
+        third_party/imgui/imgui_draw.cpp
+        third_party/imgui/imgui_tables.cpp
+        third_party/imgui/imgui_widgets.cpp
+        third_party/imgui/backends/imgui_impl_sdl3.cpp
+        third_party/imgui/backends/imgui_impl_vulkan.cpp)
+    target_include_directories(imgui SYSTEM PUBLIC third_party/imgui third_party/imgui/backends third_party/sdl3/include)
+    target_link_libraries(imgui PUBLIC volk)
+    target_compile_definitions(imgui PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK)
+    target_compile_options(imgui PRIVATE ${NDOGS_THIRD_PARTY_WARNINGS})
+
+    add_executable(nintendogs src/play.cpp src/ui/play_app.cpp src/ui/input_devices.cpp)
+    target_link_libraries(nintendogs PRIVATE ndogs_core imgui "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl3/lib/SDL3.lib")
+    target_include_directories(nintendogs SYSTEM PRIVATE third_party/sdl3/include)
+    target_compile_options(nintendogs PRIVATE ${NDOGS_WARNINGS})
+    if(TARGET ndogs_guest)
+        target_link_libraries(nintendogs PRIVATE ndogs_guest)
+        target_compile_definitions(nintendogs PRIVATE NDOGS_HAVE_GUEST=1)
+    endif()
+    if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        target_link_options(nintendogs PRIVATE /ENTRY:wmainCRTStartup /OPT:NOICF "/MAP:$<TARGET_FILE_DIR:nintendogs>/nintendogs.map")
+    endif()
+    # The guest address spaces sit at fixed addresses (src/cpu/layout.h), as in nintendogs-tool.
+    target_link_options(nintendogs PRIVATE /HIGHENTROPYVA:NO)
+    # SDL3.dll beside the executable.
+    add_custom_command(TARGET nintendogs POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl3/bin/SDL3.dll" "$<TARGET_FILE_DIR:nintendogs>")
 endif()

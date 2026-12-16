@@ -150,7 +150,12 @@ std::unique_ptr<Machine> boot_machine(const InstallPaths& paths, const MachineOp
     m.firmware = &data.firmware.image;
     m.card->rom = &data.rom.bytes;
     m.card->chip_id = chip_id_of(data.rom.header);
-    if (!options.save_path.empty()) m.card->save = read_file(options.save_path);
+    if (!options.touch_trace_file.empty()) {
+        m.touch_tracing = true;
+        m.touch_trace.reserve(1 << 21);
+    }
+    if (!options.save_image.empty()) m.card->save = options.save_image;
+    else if (!options.save_path.empty()) m.card->save = read_file(options.save_path);
     if (m.card->save.size() != 256 * 1024) fail("boot: the backup image must be 256 KiB (type 0x1202), not {} bytes", m.card->save.size());
     const NdsHeader& h = data.rom.header;
 

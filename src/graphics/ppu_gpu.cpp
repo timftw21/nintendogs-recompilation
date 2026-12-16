@@ -7,6 +7,7 @@
 #include <cstring>
 #include <format>
 
+#include "graphics/present_ring.h"
 #include "graphics/vk_device.h"
 #include "video/ppu_reference.h"
 #include "video/rasterizer.h"
@@ -145,6 +146,9 @@ struct GpuComposer::Impl {
     std::vector<float> gpu3d_ms;
     Slot slots[2];
     u32 next_slot = 0;
+    PresentRing* ring = nullptr;
+    PresentRing::Claim claim;   // the ring slot the frame being recorded copies into
+    bool claimed = false;
     bool first = true;
     bool timestamps = false;
     // A one-off path for reading and writing the mirror outside a frame.
@@ -172,7 +176,10 @@ struct GpuComposer::Impl {
 GpuComposer::Impl::~Impl() {
     if (!vk_ready()) return;
     VkDevice d = vk().device;
-    vkDeviceWaitIdle(d);
+    {
+        std::lock_guard lock(vk_queue_mutex());   // the presenter's thread may still be submitting and presenting (graphics/presenter.cpp): the one queue is externally synchronised
+        vkDeviceWaitIdle(d);
+    }
     for (Slot& s : slots) {
         if (s.fence) vkDestroyFence(d, s.fence, nullptr);
         if (s.queries) vkDestroyQueryPool(d, s.queries, nullptr);
@@ -342,7 +349,10 @@ GpuComposer::GpuComposer(const GpuOptions& options) : impl_(std::make_unique<Imp
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.commandBufferCount = 1;
         si.pCommandBuffers = &cmd;
-        vk_check(vkQueueSubmit(vk().queue, 1, &si, g.util_fence), "vkQueueSubmit");
+        {
+            std::lock_guard lock(vk_queue_mutex());
+            vk_check(vkQueueSubmit(vk().queue, 1, &si, g.util_fence), "vkQueueSubmit");
+        }
         vk_wait_fence(g.util_fence, kWaitMs, "clearing the composer's buffers");
         vkResetFences(d, 1, &g.util_fence);
     }
@@ -353,10 +363,21 @@ GpuComposer::~GpuComposer() = default;
 void GpuComposer::Impl::submit(Slot& s) {
     VkCommandBufferSubmitInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
     cbi.commandBuffer = s.cmd;
+    VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
     VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
     si.commandBufferInfoCount = 1;
     si.pCommandBufferInfos = &cbi;
-    vk_check(vkQueueSubmit2(vk().queue, 1, &si, s.fence), "vkQueueSubmit2");
+    if (claimed) {
+        signal.semaphore = ring->timeline();
+        signal.value = claim.value;
+        signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        si.signalSemaphoreInfoCount = 1;
+        si.pSignalSemaphoreInfos = &signal;
+    }
+    {
+        std::lock_guard lock(vk_queue_mutex());
+        vk_check(vkQueueSubmit2(vk().queue, 1, &si, s.fence), "vkQueueSubmit2");
+    }
     s.in_flight = true;
 }
 
@@ -555,9 +576,20 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
             }
         }
     }
+    if (g.ring) {
+        // The screens go to the presenter's ring (graphics/present_ring.h): engine A and engine B, the first two thirds of the output buffer.
+        g.claim = g.ring->claim(kWaitMs);
+        g.claimed = true;
+        VkBufferCopy c{0, 0, PresentRing::kBytes};
+        vkCmdCopyBuffer(cmd, g.out.buffer, g.claim.buffer, 1, &c);
+    }
     host_barrier(cmd);
     vk_check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
     g.submit(s);
+    if (g.claimed) {
+        g.ring->publish(g.claim, frame, (in.powcnt1 >> 15) & 1u);
+        g.claimed = false;
+    }
     ++g.frames;
 
     if (out) {
@@ -591,6 +623,8 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     return result;
 }
 
+void GpuComposer::set_present_ring(PresentRing* ring) { impl_->ring = ring; }
+
 void GpuComposer::read_vram(u32 offset, u32 size, u8* destination) {
     Impl& g = *impl_;
     if (static_cast<u64>(offset) + size > video::kVramBytes) fail("read_vram: 0x{:x}+0x{:x} is outside VRAM", offset, size);
@@ -607,7 +641,10 @@ void GpuComposer::read_vram(u32 offset, u32 size, u8* destination) {
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
-    vk_check(vkQueueSubmit(vk().queue, 1, &si, g.util_fence), "vkQueueSubmit");
+    {
+        std::lock_guard lock(vk_queue_mutex());
+        vk_check(vkQueueSubmit(vk().queue, 1, &si, g.util_fence), "vkQueueSubmit");
+    }
     vk_wait_fence(g.util_fence, kWaitMs, "reading back VRAM");
     vkResetFences(vk().device, 1, &g.util_fence);
     vmaInvalidateAllocation(vk().vma, g.util_readback.allocation, 0, VK_WHOLE_SIZE);
@@ -632,7 +669,10 @@ void GpuComposer::write_vram(u32 offset, u32 size, const u8* source) {
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
-    vk_check(vkQueueSubmit(vk().queue, 1, &si, g.util_fence), "vkQueueSubmit");
+    {
+        std::lock_guard lock(vk_queue_mutex());
+        vk_check(vkQueueSubmit(vk().queue, 1, &si, g.util_fence), "vkQueueSubmit");
+    }
     vk_wait_fence(g.util_fence, kWaitMs, "writing VRAM");
     vkResetFences(vk().device, 1, &g.util_fence);
 }

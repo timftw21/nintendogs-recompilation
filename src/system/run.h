@@ -2,11 +2,37 @@
 // nintendogs-tool run: headless, muted, deterministic runs of the translated game on the machine (DESIGN.txt section 8).
 
 #include "common/json.h"
+#include <filesystem>
+#include <functional>
 #include <string>
+#include <vector>
 
 #include "install/install.h"
 
 namespace ndogs {
+
+class LiveInput;
+class Machine;
+class Pacer;
+class PresentRing;
+class SaveWriter;
+
+// What play (nintendogs) adds to a run: the window's input, the pacing, the save writer and the present ring, and the host's callbacks. All optional; a headless run has none.
+struct PlayHooks {
+    LiveInput* live = nullptr;
+    Pacer* pacer = nullptr;
+    SaveWriter* save_writer = nullptr;
+    PresentRing* ring = nullptr;
+    std::vector<u8> save_image;        // the backup image the card starts with (256 KiB: save_load checks and makes the erased chip for a missing file)
+    bool rtc_host_clock = true;        // the RTC is the host clock plus `rtc_offset_seconds`; false: the fixed --rtc time on the virtual clock (a scripted run)
+    s64 rtc_offset_seconds = 0;
+    // On the emulation thread, after boot and before the first instruction.
+    std::function<void(Machine&)> booted;
+    // On the emulation thread when the machine has stopped running and before it is destroyed: the host must not touch it after this.
+    std::function<void()> finished;
+    // From the thread that stopped the run, with the stop report (JSON), before the process ends.
+    std::function<void(const std::string& report)> stopped;
+};
 
 struct RunOptions {
     u64 frames = 0;                 // stop after this many VBlanks (0: until the run stops itself)
@@ -25,6 +51,10 @@ struct RunOptions {
     std::string screenshots;        // frames: a comma list of N, A-B and A-B/STEP, or `refs` for the windows knowledge/references.json asks for: a PNG of each screen at those frames in data/local/screenshots
     std::string snapshot;           // frames, first-display, first-swap: raw video snapshots in data/local/snapshots
     std::string rtc = "2000-01-01T00:00:00";  // the RTC's time at power on (ISO 8601, no zone): fixed, so that headless runs repeat
+    std::string touch_trace;        // --touch-trace file: a TSV of every touch controller conversion and EXTKEYIN read (time, kind, channel, value, ARM7 pc) in --touch-trace-frames A-B
+    std::string touch_trace_frames; // A-B: the VBlanks to record (default 1-1000000, at most 2M rows)
+    std::string save;               // --save: a backup image (raw 256 KiB .sav) the run starts from; it is copied, never modified
+    PlayHooks* play = nullptr;      // nintendogs: the window build (this thread is the emulation thread)
 };
 
 // Boots and runs the machine; returns the process exit code (0: the frames ran; 1: the run stopped, named in the report; 3: an internal error).

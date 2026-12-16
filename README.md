@@ -10,10 +10,9 @@ your PC's microphone. This fan project is independent of Nintendo.
 dump of the cartridge. Game files and compiled game code are never distributed
 here.
 
-**Early development.** Step 1 of 7 is done: the tools verify and unpack the
-ROM and record what it contains in [knowledge/](knowledge/README.md). The game
-does not run yet. [DESIGN.txt](DESIGN.txt) holds the design and the
-implementation order.
+**Early development.** Steps 1 to 4 are done and step 5 has begun: the game boots and plays in a window with both screens, buttons, the stylus (mouse, touch screen, pen or
+gamepad), saves and the clock. **There is no sound yet** (step 5, phase 2) and no settings screen (phase 3: the layout, keys and cursor are keys and a settings file for now). What the
+game contains is in [knowledge/](knowledge/README.md). [DESIGN.txt](DESIGN.txt) holds the design and the implementation order.
 
 ## Requirements (Windows x64)
 
@@ -38,6 +37,39 @@ implementation order.
 supported one: another game, another revision, an incomplete dump or one with
 an encrypted secure area.
 
+## Playing
+
+After `Install.cmd` has built everything and unpacked your game, `Play.cmd` opens it in a window (`Play.cmd --help` lists the options). The first start takes a few seconds while the game
+is prepared. The window shows the two screens one above the other; close it to quit.
+
+**Buttons.** Keyboard, the preset "labels": arrows = D-pad, X = A, Z = B, S = X, A = Y, Q = L, W = R, Return = Start, Backspace = Select. The preset "positional" (`buttons.keyboard_layout` in
+`data\user\settings.json`) puts the D-pad on WASD and the face buttons on I J K L as the DS's diamond (L = A, K = B, I = X, J = Y), U and O are the shoulders. A gamepad: D-pad or left stick, the face
+buttons by position (east is A, as on the DS) or, with `buttons.gamepad_layout` "labels", by their printed letters; shoulders = L and R, Start and Back = Start and Select.
+
+**The stylus.** Press the left mouse button over the bottom screen; drag to move it; past the edge it stays on the edge while you hold. A touch screen or a pen works the same. With a gamepad
+the right stick moves a pointer over the bottom screen (faster the further you push), either trigger presses, a click of the right stick recentres it. The stylus is drawn over the screen and
+hides after three idle seconds.
+
+**Keys while playing.**
+
+| Key | What it does |
+|---|---|
+| F2 | pause the game's clock (the real-time clock keeps going) |
+| F3 | next layout: vertical, horizontal, focus, single, separate windows |
+| F4 | close or open the lid |
+| F5 | swap which screen is the large one (focus), the shown one (single) or the left one (horizontal) |
+| F6 | rotate the picture a quarter turn |
+| F7 | next filter: nearest, sharp bilinear, bilinear |
+| F8 | whole-number scaling on or off (Ctrl+F8: VSync on or off) |
+| F11 | full screen |
+| F12 | screenshot of both screens, 256x384, in `data\user\screenshots` |
+| [ and ] | gap between the screens, 2 pixels at a time |
+
+Everything above is kept in `data\user\settings.json`, which you may edit while the game is closed (a wrong value is an error that names it; delete the file to start again).
+
+**Saves.** The game's save is a plain 256 KiB `.sav` in `data\user\save\nintendogs.sav`, the same format flash carts and emulators use, written as soon as the game finishes saving. **The clock.**
+The game sees your PC's clock; `clock.offset_seconds` in the settings shifts it.
+
 ## Tools
 
 `build\release\nintendogs-tool.exe <command>` runs one step at a time. Every
@@ -55,9 +87,10 @@ the input is unsupported, 2 on a usage error and 3 on an internal error.
 | `recompile --stage tests` | writes the CPU test functions to `data/local/generated_tests/` |
 | `cpu --smoke`, `--unicorn`, `--unicorn-functions` | checks the translated CPU against the host and against Unicorn (build it first with `third_party\unicorn\build.cmd`) |
 | `boot --plan` | the static boot path on both CPUs and the hardware it reaches |
-| `run --frames n` | runs the game headless on the native DS machine, rendering both screens offscreen (`--screenshots`, `--script`, `--check-video` and more: see AGENTS.md) |
+| `run --frames n` | runs the game headless on the native DS machine, rendering both screens offscreen (`--screenshots`, `--script`, `--save file.sav`, `--touch-trace`, `--check-video` and more: see AGENTS.md) |
 | `gx --check`, `gx --geometry` | checks the GPU renderer against the CPU reference renderer, and the geometry engine's arithmetic |
 | `compare`, `replay`, `frame` | compares screenshots with references, re-renders snapshots, and takes captured frames apart |
+| `touch --sweep` | puts the stylus on every pixel of the touch screen and checks that the game's own translated touch conversion gives the pixel back |
 
 ## Legal
 

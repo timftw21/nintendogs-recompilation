@@ -8,6 +8,7 @@
 // of a generated polling loop, poll_wait), or does an IPC operation the other CPU should see. The scheduler then runs the other CPU.
 // Virtual time advances only when no CPU can run: the clock jumps to the next event. So a run is a function of its inputs.
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -21,6 +22,7 @@
 #include "install/rom.h"
 #include "system/fiber.h"
 #include "system/hostmem.h"
+#include "ui/pen_track.h"
 
 namespace ndogs {
 
@@ -113,6 +115,9 @@ struct CardState;
 struct GeometryState;
 struct Observer;
 namespace input_script { struct Script; }
+class LiveInput;
+class Pacer;
+class SaveWriter;
 struct VideoSystem;
 using IoReadFn = u32 (*)(Machine&, int cpu, u32 address);
 using IoWriteFn = void (*)(Machine&, int cpu, u32 address, u32 value);
@@ -145,6 +150,8 @@ struct MachineOptions {
     bool survey = false;            // record unimplemented registers and SWIs and go on, instead of stopping (a diagnostic run, never a result)
     u64 max_frames = 0;
     u64 rtc_start_seconds = 0;      // the RTC's time at power on, in seconds since 2000-01-01 00:00:00 (run --rtc)
+    bool rtc_host_clock = false;    // play: the RTC is the host clock (UTC) plus `rtc_host_offset_seconds`, not the virtual clock from rtc_start_seconds
+    s64 rtc_host_offset_seconds = 0;
     u64 max_cycles = 0;             // virtual time at which the run ends by itself (0: none), for runs with no frame target
     u64 host_memory_limit = 1ull << 30;
     // What the run records besides its report (system/observe.h).
@@ -163,6 +170,10 @@ struct MachineOptions {
     std::filesystem::path screenshot_dir;
     bool profile = false;                      // time the scheduler, the events and the I/O handlers (costs about 30 ns a measurement)
     std::filesystem::path save_path;  // the backup image the card serves (a headless run uses a scratch image)
+    std::vector<u8> save_image;       // or this image, when it is not empty (play: the player's save, kept by its SaveWriter)
+    std::filesystem::path touch_trace_file;      // run --touch-trace: every touch controller conversion and every EXTKEYIN read between these VBlanks, written here at the end
+    u64 touch_trace_first = 0, touch_trace_last = 0;
+    class PresentRing* present_ring = nullptr;   // play: every composed frame's screens go to this ring for the presenter (graphics/present_ring.h)
 };
 
 class Machine {
@@ -205,8 +216,8 @@ public:
     // Runs the machine until `stop_requested`, a stop, or a hang (both CPUs waiting with no event). Returns why it returned.
     enum class Exit { FramesDone, Requested };
     Exit run();
-    bool stop_requested = false;
-    void request_stop() { stop_requested = true; }
+    std::atomic<bool> stop_requested{false};
+    void request_stop() { stop_requested.store(true, std::memory_order_release); }
 
     // ---- CPU control used by the runtime helpers
     void cpu_yield(int index, Wait wait);   // leaves the running CPU's fiber for the scheduler
@@ -261,6 +272,26 @@ public:
     u16 keyinput = 0x03FF, extkeyin = 0x007F;    // no key pressed, the lid open
     u16 keycnt[2] = {};
     std::unique_ptr<input_script::Script> script;   // run --script: the scripted input (system/input_script.cpp)
+    // Play (nintendogs): the window's input and pacing and the save writer, all optional. `pen_track` holds the stylus events on the virtual clock; `live_ext` the X, Y and lid bits of EXTKEYIN
+    // that live input set (the pen bit is derived at every scanline).
+    LiveInput* live = nullptr;
+    Pacer* pacer = nullptr;
+    SaveWriter* save_writer = nullptr;
+    PenTrack pen_track;
+    // The touch trace (MachineOptions::touch_trace_file): what the ARM7's sampling reads, with the guest address of the reading instruction. Reserved at boot; recording allocates nothing.
+    struct TouchTraceRow {
+        u64 time;
+        u32 pc;
+        u16 value;
+        u8 kind, channel;   // kind 1: a conversion of `channel`; kind 2: an EXTKEYIN read
+    };
+    std::vector<TouchTraceRow> touch_trace;
+    bool touch_tracing = false;
+    void trace_touch(u8 kind, u8 channel, u16 value) {
+        if (frames + 1 < options.touch_trace_first || frames + 1 > options.touch_trace_last || touch_trace.size() == touch_trace.capacity()) return;
+        touch_trace.push_back({now, io_pc[1], value, kind, channel});
+    }
+    u8 live_ext = 0x03;
     size_t script_next = 0, script_applied = 0;
     u32 dma_fill[4] = {};
     // The display engines' registers (system/video.cpp): engine A at 0x04000000-0x0400006F, engine B at 0x04001000-0x0400106F. Stored for the renderer (step 4).

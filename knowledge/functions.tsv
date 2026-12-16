@@ -6462,7 +6462,6 @@ arm7	wram	0x0380629c	arm	call	wram:03804288
 arm7	wram	0x038062dc	arm	call	wram:03805b6c
 arm7	wram	0x038063a4	arm	call	wram:03805b80
 arm7	wram	0x0380646c	arm	irq_handler	wram:03806684
-arm7	wram	0x03806558	arm	gap	
 arm7	wram	0x038065f0	arm	call	wram:03805e94
 arm7	wram	0x0380663c	arm	call	wram:03805df8
 arm7	wram	0x038066a8	arm	call	wram:03805e90

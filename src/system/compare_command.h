@@ -19,7 +19,7 @@ namespace ndogs {
 
 struct CompareOptions {
     std::vector<std::string> images;
-    std::string refs, ours, out, scenes, sheet, frames, script;
+    std::string refs, ours, out, scenes, sheet, frames, script, rect;   // rect: two images: only the rectangle x,y,w,h counts (the rest is masked)
     int tolerance = 0, cols = 4;
     bool reference_frames = false;   // --reference-frames: write the catalogue's reference frame numbers to <out>/reference_frames.txt (tools/melonds-frames --frames @file)
 };

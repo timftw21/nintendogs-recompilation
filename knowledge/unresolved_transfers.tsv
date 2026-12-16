@@ -440,7 +440,7 @@ arm7	wram	0x03802cfc	arm	indirect call	bx r1
 arm7	wram	0x03802d60	arm	indirect call	bx r1
 arm7	wram	0x03803394	arm	indirect call	bx r6
 arm7	wram	0x0380395c	arm	indirect call	bx r6
-arm7	wram	0x03806554	arm	indirect branch	bx r0
+arm7	wram	0x03806554	arm	indirect call	bx r0
 arm7	wram	0x038075f8	arm	indirect branch	bx r12
 arm7	main	0x027e1d8c	arm	indirect call	bx r1
 arm7	main	0x027e9a6c	arm	indirect call	bx r9

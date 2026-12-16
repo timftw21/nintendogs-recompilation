@@ -36,6 +36,12 @@ void geometry_irq_hold(Machine& m);
 bool wifi_access(Machine& m, int cpu, bool write, u32 address, u32 width, u32& value);
 bool wifi_models(u32 address);
 bool wifi_touched(Machine& m, u32 address);
+// The touch controller's 12-bit readings for a stylus at a screen position (pixels, fractional: 0 <= x < 256, 0 <= y < 192): 16 readings a pixel, the synthesised calibration's own scale (firmware.h).
+void touch_adc_from_position(float x, float y, u16& adc_x, u16& adc_y);
+// Puts the stylus on a position or lifts it, as the live input and the sweep do.
+void touch_set_position(Machine& m, bool down, float x, float y);
+// A touch controller conversion exactly as the ARM7's SPI would deliver it: the control byte for `channel`, then the two bytes that carry the 12-bit result. Used by `touch --sweep`.
+u16 touch_convert_channel(Machine& m, u32 channel);
 // Writes the backup image to `file` if the game changed it.
 void card_save_flush(Machine& m, const std::filesystem::path& file);
 

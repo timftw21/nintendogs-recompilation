@@ -447,7 +447,11 @@ release.
 Reference hardware: Ryzen 5 5600X, GeForce RTX 5060 Ti, 32 GB RAM, Windows 11.
 
 During play, hold the game's own cadence (the 59.8261 Hz VBlank) with no
-dropped frames at any monitor refresh rate. Benchmark mode runs with a virtual
+dropped frames at any monitor refresh rate. The virtual clock follows the host
+clock: each VBlank is waited for exactly, and after a wait the machine runs on
+through the next millisecond of events without waiting again. VSync never sets
+the pace. A host stall past 250 ms moves the clock on instead of
+fast-forwarding, and is counted. Benchmark mode runs with a virtual
 clock, VSync off and no frame cap. In it, sustain 1,000 complete frames per
 second at 1x native resolution (1.000 ms for both CPUs, the geometry engine,
 sound and both screens) and 360 at a 4x 3D scale (2.778 ms). Measure
@@ -505,7 +509,8 @@ structured JSON results and failure exit codes:
                    conversion
   replay           re-render captured frames offscreen: both screens, one
                    screen, one layer or one polygon
-  compare          image comparison with masks and tolerances, per screen;
+  compare          image comparison with masks, rectangles (--rect) and
+                   tolerances, per screen;
                    --refs checks the reference catalogue against a run,
                    aligning scenes by identical frames
   audio            render and analyse audio offline; --mic writes the samples
@@ -518,7 +523,10 @@ structured JSON results and failure exit codes:
                    knowledge/snapshot_format.txt), frame captures
                    (--capture), screenshot checkpoints (--screenshots, PNGs
                    of each screen), a host profile (--profile) and the
-                   Vulkan validation layer (--vk-validation). --survey
+                   Vulkan validation layer (--vk-validation), a starting
+                   save (--save) and a touch trace (--touch-trace: every
+                   touch-controller conversion and pen-bit read with its
+                   virtual time and ARM7 PC). --survey
                    records unimplemented registers and SWIs and goes on: a
                    diagnostic, never a result. Every GPU wait has a time
                    limit, and a lost device names the last dispatches that
@@ -739,8 +747,12 @@ the window layout.
   images.
 - Screenshots: F12 saves both screens stacked at native resolution (256x384)
   and, optionally, each screen alone and the window as shown.
-- Layout, gap, rotation, filter, window sizes and positions persist. Hotkeys
-  cycle layouts and swap the focus screen.
+- Layout, gap, rotation, filter, window sizes and positions persist in
+  data/user/settings.json. Hotkeys: F2 pauses the virtual clock, F3 cycles
+  layouts, F4 closes or opens the lid, F5 swaps the focus or single screen, F6
+  rotates, F7 cycles filters, F8 toggles integer scaling (Ctrl+F8 VSync), F11
+  toggles full screen, F12 takes a screenshot (data/user/screenshots), and [
+  and ] change the gap.
 
 14. Touch screen and mouse cursor
 
@@ -768,9 +780,14 @@ recompilation emulates the controller and supplies the stylus.
 - Sampling: host pointer events carry timestamps and are placed on the virtual
   clock. Each sample the game takes reads the pointer at its own virtual time,
   interpolated between events, so strokes keep their speed and shape
-  (throwing the disc, petting, brushing, drawing a walk route). A tap shorter
-  than the sampling interval still yields at least one pen-down sample, and a
-  lift at least one pen-up sample.
+  (throwing the disc, petting, brushing, drawing a walk route). The pen-down
+  bit and every reading are one function of the events. Nintendogs samples
+  once a frame, at line 192: it reads the pen-down bit, converts X and Y six
+  times each only if the pen is down, and reads the bit again 5,440 cycles
+  later to confirm. So a touch or a lift shorter than two frames is stretched
+  to two frames when it is placed on the clock, and every tap, and every lift
+  between taps, is sampled (tests\inject.cmd plays the reference script
+  through the window's event loop in real time).
 - Cursor: over the bottom screen the system cursor is replaced by a drawn
   cursor whose hotspot is the touch point: a stylus (default), crosshair,
   system arrow or none. It shows when the stylus is down and hides after a

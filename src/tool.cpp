@@ -29,6 +29,7 @@
 #include "system/run.h"
 #include "system/compare_command.h"
 #include "system/frame_command.h"
+#include "system/touch_command.h"
 #include "system/video_commands.h"
 #include "system/machine.h"
 
@@ -51,7 +52,7 @@ commands:
              reports data/local/reports/recompile.json and knowledge/recompile_summary.json (needs extract). --stage
              tests writes the CPU test functions to data/local/generated_tests instead.
   run        [--frames n] [--survey] [--watchdog-ms n] [--rtc 2000-01-01T00:00:00] [--state-hashes] [--snapshot list] [--profile]
-             [--render] [--reference] [--check-video] [--no-render] [--screenshots list] [--screenshot-dir dir] [--frame-hashes file] [--ram-dump frame:file,..] [--capture frames] [--vk-validation] [--eager-capture] [--vram-hashes list] [--script file]
+             [--render] [--reference] [--check-video] [--no-render] [--screenshots list] [--screenshot-dir dir] [--frame-hashes file] [--ram-dump frame:file,..] [--capture frames] [--vk-validation] [--eager-capture] [--vram-hashes list] [--script file] [--save file.sav] [--touch-trace file [--touch-trace-frames A-B]]
              boot the translated game on the machine, headless and muted, and run it until it stops, the frames are done or it hangs: the report
              names the stop, the progress, the hardware coverage by device, the ranked queue of what nothing implements yet and the run-time
              dispatch targets. --survey records unimplemented registers and SWIs and goes on (a diagnostic run, never a result). Needs recompile.
@@ -67,12 +68,15 @@ commands:
              --bench-dirty times the ways of finding the VRAM pages the CPUs wrote (write watch, scans, write protection) on this host
   replay     <snapshot dir> [--renderer gpu|reference] [--screen both|top|bottom|a|b] [--layer all|bg0|bg1|bg2|bg3|obj|backdrop] [--vk-validation]
              render a video snapshot (data/local/snapshots, written by run --snapshot) with no CPUs: PNGs of 256x192 in data/local/replay
-  compare    <a.png> <b.png> [--tolerance n] [--out dir] | --refs file --ours dir [--scene id,..] [--script file] [--out dir] | --reference-frames [--refs file] [--script file] [--out dir] | --sheet dir --frames list --out file.png [--cols n]
+  compare    <a.png> <b.png> [--tolerance n] [--rect x,y,w,h] [--out dir] | --refs file --ours dir [--scene id,..] [--script file] [--out dir] | --reference-frames [--refs file] [--script file] [--out dir] | --sheet dir --frames list --out file.png [--cols n]
              image comparison per screen at 256x192 with masks and tolerances: two images; or every scene of the reference catalogue (knowledge/references.json) against our run's frames (data/local/compare:
              side by side with the difference); or a contact sheet of the frames `run --screenshots` wrote
   frame      <capture dir> [--polygons] [--lines] | <capture dir> --pixel top|bottom|a|b,x,y
              read a frame capture (run --capture, run --snapshot: knowledge/snapshot_format.txt): both engines' per-line register state, the polygons with their attributes and the problems the CPU
              reference finds; --pixel traces one pixel through the layers, the 3D polygons that reached it and the texels that coloured it
+  touch      --sweep
+             prove the stylus's pixel mapping through the game's own code: every pixel 0-255 x 0-191, at several positions inside it, is put on the touch controller, read through the SPI as the
+             ARM7's SDK does and converted by the game's translated TP_GetCalibratedPoint with the synthesised calibration (needs recompile)
   boot       --plan
              the static boot path on both CPUs, the SWIs and registers it reaches, and the hardware frontier ranked by device (needs extract)
   cpu        [--smoke] [--unicorn] [--unicorn-functions] [--only text] [--cases n] [--functions n]
@@ -269,6 +273,7 @@ ReplayOptions g_replay_options;
 CompareOptions g_compare_options;
 FrameOptions g_frame_options;
 bool g_boot_plan = false;
+bool g_touch_sweep = false;
 
 int command_inspect(const InstallPaths& paths, const InspectOptions& o, JsonWriter& result) {
     const Cpu cpu = o.cpu == "arm7" ? Cpu::arm7 : Cpu::arm9;
@@ -362,6 +367,10 @@ int main(int argc, char** argv) {
             g_boot_plan = true;
             continue;
         }
+        if (arg == "--sweep") {
+            g_touch_sweep = true;
+            continue;
+        }
         if (arg == "--state-hashes") {
             g_run_options.state_hashes = true;
             continue;
@@ -441,6 +450,9 @@ int main(int argc, char** argv) {
         else if (arg == "--stage") recompile.options.stage = value;
         else if (arg == "--shard-window") recompile.options.shard_window = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
         else if (arg == "--rtc") g_run_options.rtc = value;
+        else if (arg == "--save") g_run_options.save = value;
+        else if (arg == "--touch-trace") g_run_options.touch_trace = value;
+        else if (arg == "--touch-trace-frames") g_run_options.touch_trace_frames = value;
         else if (arg == "--snapshot") g_run_options.snapshot = value;
         else if (arg == "--screenshots") g_run_options.screenshots = value;
         else if (arg == "--screenshot-dir") g_run_options.screenshot_dir = value;
@@ -453,6 +465,7 @@ int main(int argc, char** argv) {
         else if (arg == "--ours") g_compare_options.ours = value;
         else if (arg == "--scene") g_compare_options.scenes = value;
         else if (arg == "--tolerance") g_compare_options.tolerance = std::atoi(value.c_str());
+        else if (arg == "--rect") g_compare_options.rect = value;
         else if (arg == "--sheet") g_compare_options.sheet = value;
         else if (arg == "--frames" && command == "compare") g_compare_options.frames = value;
         else if (arg == "--cols") g_compare_options.cols = std::atoi(value.c_str());
@@ -532,6 +545,18 @@ int main(int argc, char** argv) {
         else if (command == "replay") code = command_replay(paths, g_replay_options, result);
         else if (command == "compare") code = command_compare(paths, g_compare_options, result);
         else if (command == "frame") code = command_frame(paths, g_frame_options, result);
+        else if (command == "touch") {
+#ifdef NDOGS_HAVE_GUEST
+            if (!g_touch_sweep) {
+                std::print(stderr, "touch needs --sweep\n{}", kUsage);
+                return 2;
+            }
+            tables_install(&guest_tables());
+            code = command_touch_sweep(paths, result);
+#else
+            fail("this nintendogs-tool was built without the translated game: run recompile --stage all, then build again");
+#endif
+        }
         else if (command == "boot") {
             if (!g_boot_plan) {
                 std::print(stderr, "boot needs --plan\n{}", kUsage);

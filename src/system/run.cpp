@@ -33,6 +33,8 @@
 #include "system/io.h"
 #include "system/machine.h"
 #include "system/observe.h"
+#include "system/pacer.h"
+#include "system/save_file.h"
 #include "system/video_system.h"
 
 #ifdef _WIN32
@@ -421,7 +423,10 @@ void emit_run_json(const char* outcome, const std::string* stop_report) {
 }
 
 void stop_hook(const std::string& report) {
-    if (g_run && !g_run->finished.exchange(true)) emit_run_json("stopped", &report);
+    if (g_run && !g_run->finished.exchange(true)) {
+        emit_run_json("stopped", &report);
+        if (g_run->options.play && g_run->options.play->stopped) g_run->options.play->stopped(report);
+    }
 }
 
 // ---- guest memory faults --------------------------------------------------------------------------------------------------------------------
@@ -459,7 +464,7 @@ LONG CALLBACK fault_handler(PEXCEPTION_POINTERS info) {
 
 // ---- the hang watchdog -----------------------------------------------------------------------------------------------------------------------
 
-u64 progress_of(const Machine& m) { return m.scheduler_rounds + m.token + m.events_fired + m.now; }
+u64 progress_of(const Machine& m) { return m.scheduler_rounds + m.token + m.events_fired + m.now + (m.pacer ? m.pacer->heartbeat() : 0); }
 
 void watchdog_main() {
     RunState& rs = *g_run;
@@ -621,14 +626,19 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
     dispatch_trace_enable();
 
     // A headless run saves to a scratch backup image of its own, blank (0xFF: erased flash), never the player's save: the card device (phase 2) serves it.
+    // (--save starts it from a given .sav instead: a copy, the file itself is never touched. Play serves the player's own save instead, kept by its SaveWriter.)
+    PlayHooks* const play = options.play;
     const fs::path scratch_save = paths.local / "run_scratch.sav";
-    {
-        const std::vector<u8> blank(256 * 1024, 0xFF);
-        write_file(scratch_save, blank);
-    }
+    if (!play) write_file(scratch_save, options.save.empty() ? std::vector<u8>(kSaveBytes, 0xFF) : save_load(utf8_path(options.save), true));
     MachineOptions mo;
     mo.survey = options.survey;
     mo.save_path = scratch_save;
+    if (play) {
+        mo.save_image = play->save_image;
+        mo.present_ring = play->ring;
+        mo.rtc_host_clock = play->rtc_host_clock;
+        mo.rtc_host_offset_seconds = play->rtc_offset_seconds;
+    }
     mo.state_hashes = options.state_hashes;
     mo.snapshot_spec = options.snapshot;
     mo.snapshot_dir = paths.local / "snapshots";
@@ -641,7 +651,7 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
     mo.report_dir = paths.local / "reports";
     mo.watch_file = paths.knowledge / "hints" / "watch.tsv";
     mo.profile = options.profile;
-    mo.video_gpu = options.render || options.check_video || (!options.no_render && !options.reference);
+    mo.video_gpu = options.render || options.check_video || (!options.no_render && !options.reference) || play;
     mo.video_reference = options.reference;
     mo.video_check = options.check_video;
     mo.vk_validation = options.vk_validation;
@@ -674,6 +684,11 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         for (u64 f : parse_frame_list(options.screenshots, "--screenshots")) mo.screenshot_frames.push_back(f);
     }
     mo.max_frames = options.frames;
+    if (!options.touch_trace.empty()) {
+        mo.touch_trace_file = utf8_path(options.touch_trace);
+        mo.touch_trace_first = 1, mo.touch_trace_last = 1000000;
+        if (!options.touch_trace_frames.empty() && std::sscanf(options.touch_trace_frames.c_str(), "%llu-%llu", reinterpret_cast<unsigned long long*>(&mo.touch_trace_first), reinterpret_cast<unsigned long long*>(&mo.touch_trace_last)) != 2) fail("--touch-trace-frames wants A-B, not '{}'", options.touch_trace_frames);
+    }
     {
         // YYYY-MM-DDTHH:MM:SS to seconds since 2000-01-01 (days from civil dates, after Howard Hinnant's algorithm).
         int y = 2000, mo_ = 1, d = 1, h = 0, mi = 0, s = 0;
@@ -683,11 +698,16 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         const long long days = static_cast<long long>(era) * 146097 + doe - 719468 - 10957;  // 10957 days from 1970-01-01 to 2000-01-01
         mo.rtc_start_seconds = static_cast<u64>(days * 86400 + h * 3600 + mi * 60 + s);
     }
-    if (!options.frames) mo.max_cycles = 30 * kMasterClockHz;  // no frame target: thirty virtual seconds
+    if (!options.frames && !play) mo.max_cycles = 30 * kMasterClockHz;  // no frame target: thirty virtual seconds (play runs until the player quits)
     mo.host_memory_limit = options.memory_limit_mb << 20;
     BootData data;
     std::unique_ptr<Machine> machine_ptr = boot_machine(paths, mo, data);
     rs.machine = machine_ptr.get();
+    if (play) {
+        machine_ptr->live = play->live;
+        machine_ptr->pacer = play->pacer;
+        machine_ptr->save_writer = play->save_writer;
+    }
     std::println(stderr, "run: booted; {} view mappings in {:.2f} s", machine_ptr->mem.map_calls(), std::chrono::duration<double>(std::chrono::steady_clock::now() - rs.start).count());
 
 #ifdef _WIN32
@@ -702,11 +722,23 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
     std::thread sampler;
     if (options.profile) sampler = std::thread(profile_main);
 
+    if (play && play->booted) play->booted(*machine_ptr);   // the host starts the pacer here: the boot's seconds are not the guest's
     const Machine::Exit why = machine_ptr->run();
+    if (!mo.touch_trace_file.empty()) {
+        std::string text = "time\tframe\tkind\tchannel\tvalue\tpc\n";
+        for (const Machine::TouchTraceRow& r : machine_ptr->touch_trace)
+            text += std::format("{}\t{:.3f}\t{}\t{}\t{}\t0x{:08x}\n", r.time, static_cast<double>(r.time) / 560190.0 + 0.0, r.kind == 1 ? "conversion" : "extkeyin", r.kind == 1 ? std::to_string(r.channel) : std::string("-"), r.kind == 1 ? std::format("{}", r.value) : std::format("0x{:04x}", r.value), r.pc);
+        write_text(mo.touch_trace_file, text);
+    }
+    if (play && play->finished) play->finished();
     rs.finished = true;
     if (watchdog.joinable()) watchdog.join();
     if (sampler.joinable()) sampler.join();
-    card_save_flush(*machine_ptr, scratch_save);
+    if (play) {
+        if (play->save_writer) play->save_writer->poll(*machine_ptr);   // a sequence that finished since the last VBlank
+    } else {
+        card_save_flush(*machine_ptr, scratch_save);
+    }
     const bool done = why == Machine::Exit::FramesDone;
     write_report(result, rs, done ? "frames_completed" : "virtual_time_limit", nullptr);
     u64 unchecked = 0;

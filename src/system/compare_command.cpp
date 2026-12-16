@@ -167,7 +167,19 @@ int compare_pair(const CompareOptions& o, const fs::path& out, JsonWriter& resul
     Image a, b;
     if (!load_screen(utf8_path(o.images[0]), a)) fail("cannot read {}", o.images[0]);
     if (!load_screen(utf8_path(o.images[1]), b)) fail("cannot read {}", o.images[1]);
-    ScreenDiff d = diff_screens(a, b, {}, 0, o.tolerance);
+    std::vector<Mask> masks;
+    if (!o.rect.empty()) {
+        // Only the rectangle counts: the four strips around it are masked.
+        int x = 0, y = 0, w = 0, h = 0;
+        if (std::sscanf(o.rect.c_str(), "%d,%d,%d,%d", &x, &y, &w, &h) != 4 || w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > static_cast<int>(kW) || y + h > static_cast<int>(kH))
+            fail("--rect wants x,y,w,h inside 256x192, not '{}'", o.rect);
+        const int W = static_cast<int>(kW), H = static_cast<int>(kH);
+        masks.push_back({0, 0, 0, W, y, "outside --rect"});
+        masks.push_back({0, 0, y + h, W, H - (y + h), "outside --rect"});
+        masks.push_back({0, 0, y, x, h, "outside --rect"});
+        masks.push_back({0, x + w, y, W - (x + w), h, "outside --rect"});
+    }
+    ScreenDiff d = diff_screens(a, b, masks, 0, o.tolerance);
     fs::create_directories(out);
     const fs::path file = out / "diff.png";
     write_png(file, kW, kH, d.picture.data());

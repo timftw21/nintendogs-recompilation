@@ -47,6 +47,9 @@ public:
     // Overwrites the mirror's `size` bytes at `offset` from `source` and waits (a tool path: the machine uploads through render()).
     void write_vram(u32 offset, u32 size, const u8* source);
     void report(JsonWriter& json) const;
+    // Where the screens of every composed frame go for presentation (graphics/present_ring.h): each frame's command buffer copies them into a ring slot and its submit signals the ring's
+    // timeline. Set before the first frame; the ring must outlive the composer.
+    void set_present_ring(class PresentRing* ring);
 
 private:
     struct Impl;

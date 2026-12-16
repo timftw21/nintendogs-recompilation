@@ -1,0 +1,24 @@
+ndogs-input-script 1
+# Human-speed stylus edge cases for the live input path (tests/inject.cmd runs this through the window as keyboard and mouse events and checks the same screens as the scripted run):
+# a one-frame tap, a quick double tap (2 frames down, 2 up, 2 down) and a drag of the breed list's scrollbar. Coordinates are on the bottom screen (256x192).
+at 900
+press a 4              # knock
+at 1700
+mark one_frame_tap
+tap 208 164 1          # "Welcome ..." -> "There are always plenty of puppies ..."
+at 1900
+mark double_tap
+tap 208 164 2          # -> "Go on in ..."
+wait 4
+tap 208 164 2          # 2 frames up, then 2 down: the game takes the pair as one tap and stays on "Go on in ..." (the scripted run shows it)
+at 2100
+mark after_double_tap
+tap 208 164 4          # -> the Buy / Look menu
+at 2400
+mark buy_look
+tap 45 75 4            # Buy
+at 2700
+mark breed_list
+drag 228 70 228 150 30  # drag the scrollbar thumb down the list
+at 3000
+mark list_dragged

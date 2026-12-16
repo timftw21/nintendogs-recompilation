@@ -56,5 +56,16 @@ melonDS 1.1 (the sibling emulator: evidence, and the reference frame harness)
             (c) 2018 Weiyi Wang), FatFs (BSD-style, ChaN: src/fatfs/LICENSE.txt), xxHash (BSD 2-clause), SHA-1 (Steve Reid, public domain), tiny-AES-c (unlicense) and blip-buf (LGPL-2.1+):
             all from the same tarball, none fetched, and all inside the harness's executable only.
 
+SDL 3.4.14 (Simple DirectMedia Layer; the Windows x64 headers, import library and DLL; SDL3.dll is shipped beside nintendogs.exe)
+  Pin:      third_party/sdl3/VERSION.txt (provenance, SHA-256 of the library and the DLL)
+  Licence:  zlib (third_party/sdl3/LICENSE.txt; the notice at the top of every header)
+  Used by:  nintendogs only: the game window and the second window of the separate layout, the Vulkan surface, keyboard, mouse, touch, pen and gamepad input, the audio device (step 5 phase 2).
+            nintendogs-tool never links it.
+
+Dear ImGui 1.93.0 (core, the SDL3 platform backend and the Vulkan renderer backend; compiled in)
+  Pin:      third_party/imgui/VERSION.txt (provenance, SHA-256 of every file)
+  Licence:  MIT (third_party/imgui/LICENSE.txt)
+  Used by:  nintendogs only: the settings overlay (step 5 phase 3). The sources are pinned and built in phase 1; nothing draws with them yet.
+
 No other third-party code is part of the project yet. Dependencies join this file, with
 their exact versions, sources and checksums, when they are added (DESIGN.txt section 9).

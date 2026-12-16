@@ -1,7 +1,6 @@
 @echo off
-rem Prepares the game from your own copy: checks your ROM, unpacks it into data\local and records
-rem what it contains in knowledge. Later steps (translating and compiling the game) join this
-rem script as the recompiler arrives (DESIGN.txt, implementation order).
+rem Prepares the game from your own copy: checks your ROM, unpacks it into data\local, records what it contains in knowledge, translates the game's code to C++ and builds the game.
+rem Play.cmd starts it afterwards. The translation and the second build take several minutes (the game is about 120 source files of generated code).
 rem
 rem Before running: put your dump of Nintendogs: Best Friends (USA), a .nds file, in the
 rem "Nintendogs - Best Friends" folder.
@@ -9,16 +8,21 @@ setlocal
 cd /d "%~dp0"
 set "TOOL=%~dp0build\release\nintendogs-tool.exe"
 
-echo [1/3] Building the tools
+echo [1/5] Building the tools
 call "%~dp0Build.cmd" || goto :failed
 "%TOOL%" selftest >nul || goto :failed
-echo [2/3] Checking and unpacking your game
+echo [2/5] Checking and unpacking your game
 "%TOOL%" extract >nul || goto :failed
-echo [3/3] Recording what the game contains
+echo [3/5] Recording what the game contains
 "%TOOL%" census >nul || goto :failed
+echo [4/5] Translating the game (several minutes)
+"%TOOL%" recompile --stage all >nul || goto :failed
+echo [5/5] Building the game from the translated code (several minutes)
+call "%~dp0Build.cmd" || goto :failed
+"%TOOL%" selftest >nul || goto :failed
 
 echo.
-echo Done. The game itself cannot be built yet: translating its code is the next step.
+echo Done. Run Play.cmd to play.
 exit /b 0
 
 :failed

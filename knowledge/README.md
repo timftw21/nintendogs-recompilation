@@ -601,7 +601,8 @@ in every tile that holds a piece of it and the anti-aliasing coverage `xcov`, wh
 lines and tiles (768-1,536 invocations instead of 192); (4) the final pass (edge, fog, toon, anti-aliasing) is per pixel already. Expected: the walk drops by the ratio of the list to the polygons on a line (about 5-10 here)
 and the invocations are 4-8 times as many: the target for the 3D passes is under 0.5 ms. Measure with the same first-set run.
 
-**Commands added.** `run --script file`, `--screenshots` ranges (`A-B/STEP`, or `refs`: the catalogue's windows), `--screenshot-dir`, `--frame-hashes file`, `--ram-dump frame:file,..` (main RAM at the end of
+**Commands added.** `run --save file.sav` starts a headless run from a backup image (a copy: the file itself is never touched), `run --touch-trace file [--touch-trace-frames A-B]` records every touch controller conversion and EXTKEYIN
+read with its virtual time and ARM7 address, `compare a.png b.png --rect x,y,w,h` counts only a rectangle (step 5, phase 1). `run --script file`, `--screenshots` ranges (`A-B/STEP`, or `refs`: the catalogue's windows), `--screenshot-dir`, `--frame-hashes file`, `--ram-dump frame:file,..` (main RAM at the end of
 those frames; the harness has `--ram-dump FRAME,..` too), `--capture frames` (full captures in the snapshot format, `data/local/captures/frame_<n>_frame`, and `captures/summary.tsv`: a line for every VBlank with the
 commands, polygons, register writes, palette and OAM versions, VRAM pages changed, mid-frame writes, capture and problems). `frame <capture dir>` takes a capture apart (both engines' registers and the lines where
 they change, the polygons with their attributes and the shadow findings, `--polygons`, `--lines`, the reference's problems); `frame <dir> --pixel top,128,100` traces one pixel through the six layers (enabled, allowed
@@ -621,9 +622,84 @@ registers at the read), which a machine that counts no cycles does not reproduce
 stencil carry, the depth mode, when textures are read). The 11 puppy scenes are compared with the random content masked; the microphone scenes (teaching the name) are not reached. melonDS's timing is its own: the
 two timelines are aligned by identity, so a scene whose frames never coincide is compared by nearest pixels and reported so. A mid-frame write to VRAM the frame reads is detected, not applied per line.
 
+## Findings from step 5, phase 1: play on Windows (2026-12-15)
+
+**What exists.** `nintendogs.exe` (`src/play.cpp`, `src/ui/`) plays the game in an SDL3 window; `Play.cmd` starts it. Settings are `data/user/settings.json` (`src/ui/settings.*`: the layout, window sizes, VSync, key presets and overrides,
+gamepad layout, cursor, confinement, the controller pointer, the clock offset), the save is `data/user/save/nintendogs.sav`, screenshots are `data/user/screenshots/`. There is no sound (phase 2) and no overlay (phase 3). Dear ImGui 1.93.0 is
+pinned and built into `nintendogs` (`third_party/imgui`) but draws nothing yet. `Install.cmd` now also runs `recompile --stage all` and builds again, so that `Play.cmd` works after it.
+
+**Threads, and why.** The main thread owns SDL (windows, events, gamepads, hotkeys, settings), the emulation thread runs the machine (boot, fibers, both CPUs, the events) and nothing else, the presenter thread owns the swap chains, and the
+save writer owns the disk. The emulation thread never waits for a window, a monitor or a disk:
+- *Frames.* The composer's command buffer copies the two screens (2 x 256x192 RGBA8 words, engine A then engine B) into one of four slots of the present ring (`src/graphics/present_ring.*`) and signals a timeline semaphore; the presenter's
+  submit waits for that value **on the GPU** and draws from the slot's buffer with a fragment shader (`present.frag`: nearest, sharp bilinear or bilinear, the stylus cursor). Nothing is copied to the CPU for display. A frame the monitor
+  never showed is replaced by the next (counted as `dropped`), so a slow monitor costs frames on screen, never guest time; in a scripted run the ring is lossless instead (the composer waits for the presenter to take each frame).
+- *One queue.* The device has one queue (the composer and the presenter both use it), so `vkQueueSubmit2`, `vkQueuePresentKHR` and the idle waits hold one mutex (`vk_queue_mutex`). The validation layer found the one thing that did not (the presenter's
+  `vkDeviceWaitIdle` at its first swap chain, while the composer submitted: "VkQueue simultaneously used in two threads"); those waits are now queue waits under the mutex, only at a swap chain's creation. `--vk-validation` on the window build
+  (`nintendogs --vk-validation`, counted in `data/local/reports/nintendogs.json`) gives 0 errors and 0 warnings over 1,500 scripted frames and over a run that cycles all five layouts, creating and destroying the second window, rotating and changing the filter.
+- *Pacing* (`src/system/pacer.*`). The virtual clock follows the host clock (`origin + cycles / 33,513,982 Hz`). The machine calls the pacer when it advances to the next event. **A VBlank is waited for to the microsecond** (sleep to a millisecond short with a
+  high-resolution waitable timer, spin the rest; the timer's wake-up is late by up to 0.6 ms) and **everything else is batched**: after a wait the machine runs on through the events of the next millisecond without waiting again (`horizon`), so a wait is about
+  once a millisecond of virtual time, and an event is never behind its host time by the pacer's doing. (The first version waited for each event to a millisecond before its time, which is a lockstep with the host one event behind: 10.8 million waits in a
+  154 s run and the emulation thread 92 % busy spinning, 142 s of CPU. With the batch: 135,527 waits, 34.6 s of CPU, 22 %.) The host's refresh rate, VSync and the presenter never enter this: a run of 2,400 frames takes 40.11 s of host time with VSync on (FIFO)
+  and off (mailbox) on a 144 Hz monitor, for 40.112 s of virtual time, VBlank lateness mean 13 us, p99 167 / 122 us, max 7.6 ms (the first seconds' loading). A host stall of more than 250 ms moves the origin (counted as a resync) instead of fast-forwarding. The
+  overlay will call `Pacer::pause()` / `resume()` (F2 does now); the RTC (`rtc_base`, `src/system/arm7.cpp`) reads the host clock plus the setting's offset and does not stop. A hang watchdog beat counts a pacing wait as progress.
+- *Input.* The host stamps every event with the steady clock (SDL's own event timestamp, which is when the OS delivered it, mapped to the steady clock once per loop); `src/system/live_input.*` is a single-producer ring to the emulation
+  thread, which applies buttons at the next scanline (`live_input_line`, as `input_script_line` does) and puts stylus events on the virtual clock (`src/ui/pen_track.*`). The touch controller's conversion (`touch_transfer`) asks the track
+  for the stylus at the virtual time of **that conversion**, interpolated between the events around it (a drag keeps its speed whatever the game's sampling rate); the X, Y and pressure conversions of one sample (within 0.5 ms) share one answer, and
+  the pen line (EXTKEYIN bit 6) is the same track at the scanline's time. **Minimum pen-down and pen-up durations** keep short taps and lifts from vanishing between the game's samples: a touch lasts at least 2 frames from its start (a lift that
+  comes sooner is delayed to that time, the stylus staying where it was) and a lift lasts at least 2 frames (a touch that begins sooner starts when they are over). An event stamped earlier than a sample the game already took counts from that sample on
+  (causality), and events stay in time order. The track is a fixed ring of 512 events: the emulation thread allocates nothing when input arrives.
+- *Saves.* `SaveWriter::poll` runs at every VBlank on the emulation thread: when the card's chip is idle (between commands) and its image has changed since the last handover, the 256 KiB image is copied into a buffer reserved up front and
+  handed to the writer thread, which writes `<save>.tmp`, flushes it and moves it over the save (`MoveFileEx` with replace and write-through): a crash or a power cut leaves the old or the new image whole. The chip's page program and erase
+  take effect when the chip is deselected (`flash_deselect`), so a sequence is complete at that point; a game's multi-page save can span VBlanks and each intermediate image is a state the hardware would have shown (32 writes for the one purchase).
+- *CPU time* (`threads_cpu_seconds` in the report): over the 154 s live run of the reference script the emulation thread used 34.6 s (22 %), the presenter 3.7 s, the main thread 3.5 s; unpaced the same script runs at 5.5 ms a frame. Allocation: the pen track,
+  the save handover, the pacer's series and the presenter's view lists are all reserved before the run starts.
+
+**The stylus mapping, proved through the game's own code.** `nintendogs-tool touch --sweep` boots to frame 100, where the game has set its touch calibration (the SDK's `TP_GetUserInfo` at ARM9 0x02001830 reads the user data at
+0x027FFC80+0x58 and `TP_SetCalibrateParam` at 0x020016e8 derives the reciprocals into the library's globals at 0x0214CCC4; the addresses are rows of `knowledge/hints/sdk_functions.tsv`, kinds `tp_*`, with their disassembly evidence), then for each of the
+49,152 pixels at four positions inside it puts the stylus there (`touch_set_position`: 16 readings a pixel, floor), reads X and Y through the ARM7's SPI byte protocol (`touch_convert_channel`), and converts the readings with the translated
+**`TP_GetCalibratedPoint` (ARM9 0x0200116c)**: 196,608 positions, 0 mismatches, and 15 controls (a reading one pixel further gives the next pixel) prove the check can fail. The function computes `((raw * 4 - x0) * reciprocal) >> 22` and clamps
+to 255 and 191; the game's derived words are x0 = 0, 0x1000 and 0x10000 for both axes, as the synthesised calibration (adc 512,512 -> 32,32 and 3584,2560 -> 224,160) gives. A whole-chain check through the library's latest-point record was tried and
+dropped: the game uses auto sampling into its own buffer, not the record at 0x0214CCC8, which stays at validity 3 (invalid) through the kennel; the reference set's taps (frame 1700 on) are that chain, through the game's own consumers.
+
+**What the game's touch sampling needs** (`--touch-trace file --touch-trace-frames A-B` on `nintendogs-tool run` and on `nintendogs`: every touch controller conversion and every EXTKEYIN read, with the virtual time and the ARM7 address). From the scripted run
+of `first_set.txt` around the tap at frame 1700 (`nintendogs-tool run --script tests/scripts/first_set.txt --frames 1720 --touch-trace t.tsv --touch-trace-frames 1695-1712`):
+- The ARM7's TP code samples **once a frame, at scanline 192** (the instants are exactly 560,190 cycles apart, 409,368 cycles after the frame's start in that run). A sample reads EXTKEYIN (ARM7 0x03804f00, later samples 0x03804f18); **only when bit 6 is
+  low** it does 6 conversions of channel 5 (X) and 6 of channel 1 (Y), 272 cycles apart (0x03804cac the first, 0x03804cf8 the rest), then reads EXTKEYIN again 5,440 cycles after the first read. Channel 6 (the microphone) is converted about 135 times a
+  frame by another loop. While bit 6 is high there are no touch conversions at all, only the reads.
+- So the game sees the stylus only at those instants: a scripted touch from scanline 20 to scanline 60 of frame 1700 (no scanline 192 inside it) changes nothing (0 pixels differ from the run with no tap); taps of 1, 2, 3 and 4 frames give the same screen
+  (0 pixels apart): one valid sample (pen line low at both reads, conversions reading the stylus down) is what the arrow button needs.
+- **Why the first live version dropped taps.** It kept a "pending down" and a "pending up" apart from the stylus's state and answered the pen line `!pending_up` while the stylus was down. Put back and run with taps at 1700, 1900 and 2100 (traced 1690-2110):
+  the first tap passed (pen line low, 0x003f, at all four sampling instants, 1699.7-1702.7), **the second and third failed**: the line read **0x007f (high) at the first three sampling instants of the touch** and went low once, at the last, 1903.7 and 2103.7, and the
+  confirming second read after that sample was high again, so the sample was invalid. Cause: a lift sets `pending_up`, which only a sample that reads the stylus down clears; the ARM7 takes no conversions while the line is high, so nothing ever cleared it, and
+  the line stayed high through the next touch; the touch's single deferred sample came late and its confirming read saw the line already high. The reshaped track has no pending flags: the line and every sample are one function of the events
+  (`state_at`), and a touch or lift shorter than 2 frames is stretched to 2 frames when it is pushed, more than the once-a-frame sampling plus the 5,440-cycle re-read needs. The selftests run that sampling protocol against the track at 64 phases of the frame
+  (a one-frame tap, a quick double tap, a touch soon after a lift, a drag). **Not proven:** in the earliest live runs the *first* tap also did not advance the game (three screenshot series), and once in a later run of the old version (its first tap
+  untraced); six traced runs of the old version put the first tap through with all four sampling instants low, so the old pending logic does not explain those, and their cause is unknown. The reshaped version passed every run since (the edge cases twice, the
+  reference script three times).
+
+**The window build equals the headless run.** `nintendogs --script tests/scripts/first_set.txt --frames 9200 --frame-hashes f.tsv` (the real window, Vulkan swap chain, present ring and presenter thread; every frame presented; the hash is taken from
+the ring slot the presenter read, top screen first by POWCNT1 bit 15) produces a TSV **byte-identical** to `nintendogs-tool run --script ... --frame-hashes` (9,201 lines each; the window build runs with the lazy display-capture path, the headless
+one with the eager path: a second proof that the two agree). The window's own pixels are checked too: `--window-shots` reads back the swap chain image (`window_frame_NNNNNN_windowK.png`), and the screens as the presenter received them are `--screens`.
+**The live path passes the same script as a person would** (`tests\inject.cmd`: `nintendogs --inject`, the script's keys and stylus turned into SDL keyboard and mouse events at their frame times in a real-time run): all 12 marks of the reference script, top and bottom
+screens, are identical to the scripted run's frames, the dog is bought, and the save is byte-identical to the scripted run's (not required to be: the stamping of live events jitters (stamped minus scripted virtual time, in `inject_stamping_jitter` of the report: over four live runs the mean was +1.0 to +2.0 ms, the minimum +10 us, the maximum +3.0, +10.2 and +13.6 ms,
+never more than a frame late, never early), and the puppies are seeded from timing; here the inputs landed in the same frames every time: the marks run three times, the edge cases twice). Edge cases at human speed through the same path (`tests/scripts/live_edges.txt`): a one-frame tap, a quick double tap (2 down, 2 up, 2 down: the game takes the pair as one tap, as in the scripted
+run) and a drag of the breed list's scrollbar; all screens identical to the scripted run.
+
+**Layouts** (`src/ui/layout.*`, forward and inverse transforms from one definition): vertical (default), horizontal (top left or right), focus (the large screen at native size and the other at half size; swap = F5), single (swap = F5), separate windows
+(the top screen in one window and the touch screen in the other; each window has its own swap chain and the presenter draws both from the same frame; F3 creates and closes the second window at run time); rotation in quarter turns, a gap in native pixels,
+fit or whole-number scaling, nearest, sharp bilinear (a whole-number prescale, a thin linear seam: `present.frag`) or bilinear. A press must land on the physical bottom screen's rectangle (the gap, the top screen and the margins never touch); while held the
+stylus is clamped to it. The selftests cover the transforms: every layout, rotation, gap, scaling and window size round-trips, the known corners of each layout, no point on both screens, the content size equals the scale-1 window. Settings persist in
+`data/user/settings.json` (a run that cycled every layout, rotated and changed the filter wrote them and the next start read them).
+
+**Open and honest limits.** Gamepad support was exercised with one PS4 controller present (enumerated; no button script); the controller pointer, touch-screen and pen paths are covered by selftests of the pointer and the stylus track but were not
+driven by a real device here. The monitor here is 144 Hz; on a 60 Hz one VSync repeats a frame about every 7 s (59.83 vs 60 Hz): that is the monitor-matched pacing enhancement's job (step 5, phase 3 / enhancements). The cursor is drawn by `present.frag` as
+signed distance shapes (stylus, crosshair, arrow); the overlay will not draw into the game's images. The presenter does not read back the screens unless F12 or a test asks (the readback waits for the GPU on the presenter's thread, never the emulation thread's).
+One VBlank in 9,200 of the live reference run was 92 ms late (the maximum lateness of that run; p99 343 us): not diagnosed (the display capture's GPU readback, step 6, is the first suspect).
+
 ## Open items
 
 - Display capture runs (427 captures in the first 9,150 frames);  `run --no-render` keeps the old stop at the first one.
+- Step 5 phase 1 left: the controller pointer, touch screen and pen are untested on real devices here; the 92 ms VBlank in the live reference run is undiagnosed; the first-tap failures of the earliest live runs have no proven cause (see the findings above). Review: a failed save write is counted in the exit report only (the player is never told, and nothing retries); the presenter holds `vk_queue_mutex` across `vkQueuePresentKHR`, so a blocking present stalls the emulation thread's next submit (measure the emulation thread's waits for that lock first: the first suspect for the 92 ms VBlank).
 - Step 5: the sound capture units write silence because the mixer is muted; their buffers are game-visible RAM, so compute the real mix even when muted ("muted" only means it is not sent to the host).
   Step 5's audio comparison against hardware captures can also overturn the GetVolumeTable fitted step (`bios_tables.tsv`).
 - The ARM7 microphone handler's timer 3 reload (0x03805FC8, the requested 0x105D clocks per sample) is not reached in 1,200 frames; decode it when a run asks for the microphone.

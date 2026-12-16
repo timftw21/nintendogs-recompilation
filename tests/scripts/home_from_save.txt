@@ -1,0 +1,20 @@
+ndogs-input-script 1
+# A second start from a save that already holds the first puppy (tests/saves.cmd): the title appears, a touch starts the game, the puppy is at home, and the arrows of the home dialogs
+# ("Your puppy has come home with you!" and the three after it, as at the end of first_set.txt) lead to the Home menu with the puppy's portrait. Coordinates: bottom screen (256x192).
+at 600
+mark title
+tap 128 96 4
+at 1500
+mark home_came_home
+tap 208 164 4          # "Your puppy has come home with you!"
+at 1700
+tap 208 164 4          # "She appears a little nervous ..."
+at 1900
+tap 208 164 4          # "Spend some time with your puppy ..."
+at 2100
+mark home_whistle_tip
+tap 208 164 4          # "Touch the Whistle icon ..."
+at 2300
+tap 208 164 4          # the arrow of that tip
+at 2600
+mark home
