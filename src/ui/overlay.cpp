@@ -321,13 +321,18 @@ void SettingsOverlay::page_microphone() {
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, level >= 0.99f ? ImVec4(0.9f, 0.2f, 0.2f, 1) : ImVec4(0.3f, 0.75f, 0.35f, 1));
     ImGui::ProgressBar(level, ImVec2(-1, 0), meter.c_str());
     ImGui::PopStyleColor();
+    // The linear meter and the game's signed samples share full scale at maximum DS gain (knowledge/README.md, Bubble Blower).
+    constexpr float kBlowPeak = 24000.0f / 32768.0f;
+    const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+    const float x = min.x + (max.x - min.x) * kBlowPeak, tick = (max.y - min.y) * 0.22f;
+    ImGui::GetWindowDrawList()->AddTriangleFilled({x - tick, min.y}, {x + tick, min.y}, {x, min.y + tick}, IM_COL32(255, 198, 78, 255));
     if (!shown_.mic_device_open.empty()) note(shown_.mic_device_open.c_str());
     if (ImGui::SliderFloat("Input gain", &work_.mic_gain, 0.1f, 16.0f, "%.2fx", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp)) changed();
     if (work_.mic_gain != gain_at_open_)
         ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.3f, 1), "Train a command and use it at the same gain: the game learns the sound as it arrives.");
     if (ImGui::SliderFloat("Noise gate", &work_.mic_gate, 0.0f, 0.2f, work_.mic_gate <= 0 ? "off" : "%.3f", ImGuiSliderFlags_AlwaysClamp)) changed();
     help("10 ms stretches quieter than this fraction of full scale read as silence (after the gain). Try 0.02 in a noisy room.");
-    note("The levels at which the game hears a voice or a blow are not known yet, so the meter has no marks.");
+    note("For the Bubble Blower, aim for repeated peaks above the gold marker (about 73%).");
 
     ImGui::SeparatorText("Keys");
     if (ImGui::Checkbox("Push-to-talk", &work_.mic_push_to_talk)) changed();
@@ -337,7 +342,8 @@ void SettingsOverlay::page_microphone() {
     ImGui::TextUnformatted("Blow into the microphone while held:");
     ImGui::SameLine();
     binding_button("blow_key", work_.mic_blow_key, Capture::Kind::action_key, 1);
-    if (ImGui::SliderFloat("Blow strength", &work_.mic_blow_level, 0.05f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) changed();
+    if (ImGui::SliderFloat("Blow strength", &work_.mic_blow_level, 0.25f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) changed();
+    help("Hold the blow key to make bubbles. The default strength is 0.50. This works with push-to-talk released.");
 
     ImGui::SeparatorText("Voice clips");
     note("A clip is a WAV file in data\\user\\mic bound to a key: pressing the key plays it into the microphone, so the game hears the same sound each time, and a command taught "

@@ -30,6 +30,13 @@ float segment(vec2 p, vec2 a, vec2 b) {
     float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
     return length(pa - ba * h);
 }
+// A horizontal gust ending in a three-quarter turn with a round cap.
+float gust(vec2 p, float run) {
+    const float r = 2.4;
+    vec2 q = p - vec2(run, -r);
+    float curl = q.x < 0.0 && q.y > 0.0 ? length(q + vec2(r, 0.0)) : abs(length(q) - r);
+    return min(segment(p, vec2(0.0), vec2(run, 0.0)), curl);
+}
 float triangle(vec2 p, vec2 a, vec2 b, vec2 c) {   // signed: negative inside
     vec2 e0 = b - a, e1 = c - b, e2 = a - c;
     vec2 v0 = p - a, v1 = p - b, v2 = p - c;
@@ -69,14 +76,24 @@ void main() {
     float d = 1e9;
     float body = 1e9;
     if (style > 2.5) {
-        // The microphone indicator (style 3: capturing, red; 4: waiting for the push-to-talk key, grey): a disc with a microphone, white on the colour.
+        // The input indicators share a disc and a white glyph.
         float disc = length(uv) - 14.0;
-        float capsule = segment(uv, vec2(0.0, -5.0), vec2(0.0, 1.0)) - 3.6;
-        float cradle = abs(length(uv - vec2(0.0, -1.0)) - 6.6) - 0.9;
-        float arc = uv.y > -1.0 ? cradle : 1e9;
-        float stand = segment(uv, vec2(0.0, 5.6), vec2(0.0, 8.5)) - 0.9;
-        float glyph = min(min(capsule, arc), stand);
-        vec3 base = style < 3.5 ? vec3(0.86, 0.10, 0.10) : vec3(0.42, 0.42, 0.45);
+        float glyph;
+        vec3 base;
+        if (style > 4.5) {   // 5 blowing
+            float upper = gust(uv - vec2(-7.0, -4.0), 5.5);
+            float middle = gust(uv - vec2(-9.0, 0.0), 15.0);
+            float lower = gust(vec2(uv.x, -uv.y) - vec2(-6.0, -4.0), 8.5);
+            glyph = min(upper, min(middle, lower)) - 1.0;
+            base = vec3(0.02, 0.42, 0.78);
+        } else {   // 3 recording, 4 waiting for push-to-talk
+            float capsule = segment(uv, vec2(0.0, -5.0), vec2(0.0, 1.0)) - 3.6;
+            float cradle = abs(length(uv - vec2(0.0, -1.0)) - 6.6) - 0.9;
+            float arc = uv.y > -1.0 ? cradle : 1e9;
+            float stand = segment(uv, vec2(0.0, 5.6), vec2(0.0, 8.5)) - 0.9;
+            glyph = min(min(capsule, arc), stand);
+            base = style < 3.5 ? vec3(0.86, 0.10, 0.10) : vec3(0.42, 0.42, 0.45);
+        }
         float disc_a = 1.0 - smoothstep(-0.5, 0.5, disc);
         float g = 1.0 - smoothstep(-0.5, 0.5, glyph);
         outColor = vec4(mix(base, vec3(1.0), g), disc_a * 0.92);

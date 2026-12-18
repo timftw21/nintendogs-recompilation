@@ -105,14 +105,10 @@ std::vector<float> synthesise(const AudioOptions& o) {
         const double level = peak > 0 ? peak : 0.3;
         for (size_t i = 0; i < n; ++i) out[i] = static_cast<float>(level * mic_noise(static_cast<u32>(o.seed), i));
     } else if (o.kind == "blow") {
-        // Breath on a microphone: noise held at 1,500 values a second and joined linearly (the same shaping the machine's blow action uses), with attack and decay.
-        const double level = peak > 0 ? peak : 0.5;
+        const double level = peak > 0 ? peak : 1.0;
         for (size_t i = 0; i < n; ++i) {
-            const double s = static_cast<double>(i) / kClipRate, at = s * 1500.0;
-            const u64 k = static_cast<u64>(at);
-            const float frac = static_cast<float>(at - static_cast<double>(k));
-            const float v = mic_noise(static_cast<u32>(o.seed), k) * (1.0f - frac) + mic_noise(static_cast<u32>(o.seed), k + 1) * frac;
-            out[i] = static_cast<float>(level * v * std::max(0.0, std::min({1.0, s / 0.025, (seconds - s) / 0.04})));
+            const double s = static_cast<double>(i) / kClipRate;
+            out[i] = static_cast<float>(level * mic_blow_sample(static_cast<u32>(o.seed), s, seconds));
         }
     } else {
         fail("--kind is a, b, c, tone, noise or blow, not '{}'", o.kind);

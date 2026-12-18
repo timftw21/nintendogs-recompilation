@@ -74,7 +74,7 @@ or F1 closes it. Changes apply at once and are saved.
 | F12 | screenshot of both screens, 256x384, in `data\user\screenshots` |
 | [ and ] | gap between the screens, 2 pixels at a time |
 | V | push-to-talk: hold it while you speak (on by default; `microphone.push_to_talk`) |
-| B | blow into the microphone while held |
+| B | hold to blow. A blue wind icon appears in the top right while you hold the key or bound controller button. |
 
 Everything above is kept in `data\user\settings.json`, which you may edit while the game is closed (a wrong value is an error that names it; delete the file to start again).
 
@@ -97,7 +97,8 @@ nothing is written to disk (no audio, ever, except the clips you put in `data\us
 | `gate` | noise gate, 0 to 1 (0, off, by default): 10 ms blocks quieter than this fraction of full scale read as silence; try 0.02 in a noisy room |
 | `push_to_talk` | `true` (the default): the microphone is open (and the game hears you) only while the push-to-talk key is held; a grey disc shows the game is waiting. `false` opens it whenever the game listens, which is most of a session |
 | `push_to_talk_key` | `"V"` by default (SDL key names) |
-| `blow_key` | `"B"` by default: hold it to blow into the microphone (shaped noise at `blow_level`, 0.5 by default) |
+| `blow_key` | Hold **B** (default) to use the Bubble Blower. This works with the microphone off and **V** released. |
+| `blow_level` | Strength of the simulated breath. The default of `0.5` produces sustained bubbles. The slider covers `0.25` to `1.0`. Lower values in older settings files may be too quiet for the game. |
 | `clips` | e.g. `{"1": "name.wav"}`: pressing the key plays that 16-bit WAV from `data\user\mic` into the microphone, so the game hears the same samples each time |
 | `diagnostic` | `true` (or start with `Play.cmd --mic-diagnostic`): writes `data\user\mic-diagnostic.json` when you quit: when the device opened and closed, samples delivered, peak and RMS level for every second, clipped samples, gate activity and what the game read. Levels and counts only, no audio |
 

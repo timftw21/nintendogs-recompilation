@@ -291,7 +291,8 @@ private:
     std::vector<std::pair<SDL_Scancode, int>> clip_keys_;
     SDL_Scancode ptt_key_ = SDL_SCANCODE_UNKNOWN, blow_key_ = SDL_SCANCODE_UNKNOWN;
     bool ptt_down_ = false;
-    int last_indicator_ = 0;
+    int mic_indicator_ = 0;
+    bool blow_indicator_ = false;
     std::string mic_diagnostic_file_;
     void init_mic();
     void configure_mic();
@@ -557,7 +558,8 @@ void App::publish_scene() {
         PresentScene scene;
         scene.layout = w.layout;
         scene.filter = settings_.layout.filter;
-        scene.mic_indicator = mic_ ? mic_->indicator() : 0;
+        scene.mic_indicator = mic_indicator_;
+        scene.blow_indicator = blow_indicator_;
         // The drawn cursor: the stylus where it is while it is down (clamped to the screen), else the mouse over the touch screen, else the controller's pointer; hidden when idle.
         CursorDraw& c = scene.cursor;
         const bool idle = settings_.cursor_idle_hide_seconds > 0 && static_cast<double>(now - last_pointer_ns_) / 1e9 > settings_.cursor_idle_hide_seconds;
@@ -1716,10 +1718,6 @@ void App::tick() {
         } else if (mic_->recording() && mic_->recorded_seconds() >= MicCapture::kRecordSeconds) {
             overlay_command({OverlayAction::record_clip_stop, recording_key_});
         }
-        if (const int indicator = mic_->indicator(); indicator != last_indicator_) {
-            last_indicator_ = indicator;
-            publish_scene();
-        }
     }
     const float dt = last_tick_ns_ ? static_cast<float>(static_cast<double>(now - last_tick_ns_) / 1e9) : 0.0f;
     last_tick_ns_ = now;
@@ -1783,6 +1781,15 @@ void App::tick() {
         send_blow();
         pointer_up(4, now);
         push_buttons(now);
+    }
+    // Refresh both indicators after keyboard and controller input have settled.
+    if (mic_) {
+        const bool blowing = key_blow_ || pad_blow_;
+        if (const int indicator = mic_->indicator(); indicator != mic_indicator_ || blowing != blow_indicator_) {
+            mic_indicator_ = indicator;
+            blow_indicator_ = blowing;
+            publish_scene();
+        }
     }
     // The drawn cursor goes when it has been idle (publish_scene decides; keep it fresh a few times a second), and the system cursor with it over the touch screen.
     if (now - last_publish_ns_ > 100'000'000 || (pad_pointer_active_ && pad_ptr_.moved())) {

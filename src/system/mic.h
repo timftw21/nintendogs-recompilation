@@ -27,6 +27,11 @@ struct MicSource {
     virtual float read(u64 cycle) = 0;
 };
 
+inline constexpr float kDefaultBlowStrength = 0.5f;
+
+// A timed blow at the default strength, including its attack and decay. Scripts and generated WAVs scale this by their output level.
+float mic_blow_sample(u32 seed, double seconds, double duration);
+
 class Mic {
 public:
     static constexpr u64 kCyclesPerSecond = 33513982;
@@ -45,6 +50,7 @@ public:
     }
     void request_clip(int index) { pending_clip_.store(index, std::memory_order_release); }
     void set_blow_held(bool held) { blow_held_.store(held, std::memory_order_release); }
+    // The live control sets breath strength before soft saturation. Script levels scale the finished sound.
     void set_blow_level(float level) { blow_level_.store(level, std::memory_order_relaxed); }
 
     // The host-side signal at a cycle (before the DS's amplifier), -1..1.
@@ -87,7 +93,7 @@ private:
     std::vector<std::shared_ptr<const MicClip>> bank_;
     std::atomic<int> pending_clip_{-1};
     std::atomic<bool> blow_held_{false};
-    std::atomic<float> blow_level_{0.5f};
+    std::atomic<float> blow_level_{kDefaultBlowStrength};
     bool blow_on_ = false;
     u64 blow_start_ = 0, blow_last_ = 0;
     u32 blow_seed_ = 1000;

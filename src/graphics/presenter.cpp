@@ -492,16 +492,20 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
         vkCmdDraw(cmd, 4, 1, 0, 0);
     }
-    if (scene.mic_indicator) {
+    float indicator_x = static_cast<float>(t.extent.width) - 26.0f;
+    auto draw_indicator = [&](float style) {
         Push push{};
         push.win[0] = static_cast<float>(t.extent.width), push.win[1] = static_cast<float>(t.extent.height);
-        push.origin[0] = static_cast<float>(t.extent.width) - 26.0f, push.origin[1] = 26.0f;
+        push.origin[0] = indicator_x, push.origin[1] = 26.0f;
         push.mode = 1;
         push.extra[0] = 24.0f;
-        push.extra[1] = scene.mic_indicator == 1 ? 3.0f : 4.0f;
+        push.extra[1] = style;
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
         vkCmdDraw(cmd, 4, 1, 0, 0);
-    }
+        indicator_x -= 34.0f;
+    };
+    if (scene.mic_indicator) draw_indicator(scene.mic_indicator == 1 ? 3.0f : 4.0f);
+    if (scene.blow_indicator) draw_indicator(5.0f);
     if (overlay) overlay_->record(cmd);
     vkCmdEndRendering(cmd);
     if (read_window) {

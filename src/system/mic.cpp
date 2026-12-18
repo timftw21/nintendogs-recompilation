@@ -6,16 +6,25 @@
 namespace ndogs {
 
 namespace {
-constexpr double kBlowNoiseRate = 1500.0;   // random values held at 1,500 a second and joined linearly: energy below about 1 kHz, the rumble of breath on a microphone
+// The game needs sustained, irregular high peaks (knowledge/README.md, Bubble Blower).
+constexpr double kBlowNoiseRate = 3000.0;   // linearly interpolated noise values per second
 constexpr double kBlowAttack = 0.025, kBlowDecay = 0.040;   // seconds
 
-float blow_noise(u32 seed, double seconds) {
+float blow_noise(u32 seed, double seconds, float strength) {
     const double at = seconds * kBlowNoiseRate;
     const u64 i = static_cast<u64>(at);
     const float frac = static_cast<float>(at - static_cast<double>(i));
-    return mic_noise(seed, i) * (1.0f - frac) + mic_noise(seed, i + 1) * frac;
+    const float noise = mic_noise(seed, i) * (1.0f - frac) + mic_noise(seed, i + 1) * frac;
+    // Drive the breath into soft saturation. Keep the slopes at the peaks and leave the AUX converter and other sources alone.
+    const float x = noise * (8.0f * strength);
+    return x / std::sqrt(1.0f + x * x);
 }
 }  // namespace
+
+float mic_blow_sample(u32 seed, double seconds, double duration) {
+    const double envelope = std::min({1.0, seconds / kBlowAttack, (duration - seconds) / kBlowDecay});
+    return blow_noise(seed, seconds, kDefaultBlowStrength) * static_cast<float>(std::max(0.0, envelope));
+}
 
 float mic_noise(u32 seed, u64 index) {
     u64 x = index * 0x9E3779B97F4A7C15ull + seed * 0xD1B54A32D192ED03ull + 0x1234567ull;
@@ -52,8 +61,7 @@ float Mic::event_value(const Event& e, u64 cycle) const {
         return (a + (b - a) * frac) * e.gain;
     }
     const double total = static_cast<double>(e.end - e.start) / static_cast<double>(kCyclesPerSecond);
-    const double envelope = std::min({1.0, seconds / kBlowAttack, (total - seconds) / kBlowDecay});
-    return blow_noise(e.seed, seconds) * static_cast<float>(std::max(0.0, envelope)) * e.gain;
+    return mic_blow_sample(e.seed, seconds, total) * e.gain;
 }
 
 // The blow a key holds: started at the first conversion that sees it held, kept while held, and let go over the decay time.
@@ -69,7 +77,7 @@ float Mic::held_blow(u64 cycle) {
     const double since_start = static_cast<double>(cycle - blow_start_) / static_cast<double>(kCyclesPerSecond);
     const double since_release = held ? 0.0 : static_cast<double>(cycle - blow_last_) / static_cast<double>(kCyclesPerSecond);
     const double envelope = std::min(1.0, since_start / kBlowAttack) * std::max(0.0, 1.0 - since_release / kBlowDecay);
-    return blow_noise(blow_seed_, since_start) * static_cast<float>(envelope) * blow_level_.load(std::memory_order_relaxed);
+    return blow_noise(blow_seed_, since_start, blow_level_.load(std::memory_order_relaxed)) * static_cast<float>(envelope);
 }
 
 float Mic::signal(u64 cycle) {

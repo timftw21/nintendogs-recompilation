@@ -24,7 +24,7 @@ public:
     virtual ~PresenterOverlay() = default;
     // Before the pass records: true when there is something to draw into a swap chain of this format.
     virtual bool frame(VkFormat format, u32 image_count) = 0;
-    // Inside the pass's rendering, after the screens, the cursor and the microphone's indicator.
+    // Inside the pass's rendering, after the screens, cursor and input indicators.
     virtual void record(VkCommandBuffer cmd) = 0;
 };
 
@@ -39,6 +39,7 @@ struct PresentScene {
     ScreenFilter filter = ScreenFilter::nearest;
     CursorDraw cursor;
     int mic_indicator = 0;   // 0 none, 1 the microphone is being captured (a red disc in the top right corner), 2 waiting for the push-to-talk key (grey)
+    bool blow_indicator = false;   // blue wind symbol while the blow control is held
     float background[4] = {0.04f, 0.04f, 0.06f, 1.0f};
 };
 

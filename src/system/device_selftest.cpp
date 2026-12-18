@@ -224,7 +224,6 @@ void device_selftests(const CheckFn& check) {
         mic.request_clip(0);
         const u64 key_at = start + 400000000;
         check("microphone: a clip key plays the clip from the next conversion (0.25 of full scale at gain 160 is 512 counts)", aux(key_at) == 0x800 + 512 && aux(at_ms(key_at, 3)) == 0x800 + 512 && aux(at_ms(key_at, 7)) == 0x800);
-        mic.set_blow_level(0.5f);
         mic.set_blow_held(true);
         u32 lo = 4095, hi = 0;
         const u64 blow_at = start + 500000000;
@@ -232,7 +231,8 @@ void device_selftests(const CheckFn& check) {
             const u32 v = aux(blow_at + static_cast<u64>(i) * 4189);
             lo = std::min(lo, v), hi = std::max(hi, v);
         }
-        check(std::format("microphone: a held blow is noise within half of full scale ({} to {})", lo, hi), lo < 0x800 - 200 && hi > 0x800 + 200 && lo >= 0x800 - 1025 && hi <= 0x800 + 1025);
+        // ARM9 0x02097004 needs peaks above 24000 in signed 16-bit samples (1500 AUX counts above centre).
+        check(std::format("microphone: the default blow clears the Bubble Blower peak threshold without clipping ({} to {})", lo, hi), lo > 0 && lo < 0x800 - 1500 && hi > 0x800 + 1500 && hi < 0xFFF);
         mic.set_blow_held(false);
         const u64 after = blow_at + 400 * 4189;
         aux(after);
