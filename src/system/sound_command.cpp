@@ -32,6 +32,12 @@ public:
         writes_.clear();
         read_at_ = write_at_ = 0;
     }
+    void end_step() {
+        if (read_at_ == reads_.size() && write_at_ == writes_.size()) return;
+        r_.read_mismatches += reads_.size() - read_at_;
+        r_.capture_mismatches += writes_.size() - write_at_;
+        if (r_.first_mismatch.empty()) r_.first_mismatch = std::format("step {}: replay omitted {} reads and {} capture writes", step_, reads_.size() - read_at_, writes_.size() - write_at_);
+    }
     void add_read(const SoundLogRecord& rec) { reads_.push_back(rec); }
     void add_write(const SoundLogRecord& rec) { writes_.push_back(rec); }
     u32 read32(u32 address) override {
@@ -93,6 +99,7 @@ Replay replay(const std::vector<SoundLogRecord>& log, const SpuQuirks& quirks) {
             }
         }
         const SpuOutput o = spu.step(memory);
+        memory.end_step();
         r.outputs[step - 1] = o.left | (static_cast<u32>(o.right) << 16);
         ++r.steps;
     }
@@ -113,6 +120,11 @@ Diff compare(const std::vector<u32>& a, const std::vector<u32>& b) {
             if (!d.differing) d.first = static_cast<u32>(i + 1), d.ours_first = a[i], d.theirs_first = b[i];
             ++d.differing;
         }
+    if (!d.differing && a.size() != b.size()) {
+        d.first = static_cast<u32>(n + 1);
+        if (n < a.size()) d.ours_first = a[n];
+        if (n < b.size()) d.theirs_first = b[n];
+    }
     d.differing += a.size() > b.size() ? a.size() - b.size() : b.size() - a.size();
     return d;
 }
@@ -124,7 +136,8 @@ void write_diff(JsonWriter& j, const char* name, const Diff& d, u64 steps) {
 }
 
 void write_hits(JsonWriter& j, const Spu::RuleHits& h) {
-    j.key("rule_events").begin_object().field("capture_samples_rounded_differently", h.capture_rounding).field("one_shot_ends", h.one_shot_ends).field("one_shot_ends_with_hold", h.hold_ends).field("capture_steps_with_addition_or_channel_source", h.capture_mode_steps).end_object();
+    j.key("rule_events").begin_object().field("capture_samples_rounded_differently", h.capture_rounding).field("one_shot_ends", h.one_shot_ends).field("one_shot_ends_with_hold", h.hold_ends).field("capture_steps_with_addition_or_channel_source", h.capture_mode_steps)
+        .field("length_writes_with_bit_21", h.long_lengths).field("reserved_adpcm_indices", h.reserved_adpcm_indices).end_object();
 }
 
 // ---- a randomised scenario: our own mixer run on random sample memory, recorded as a log, so that every mode can be replayed through melonDS's SPU too (the game uses few of them)
@@ -142,7 +155,7 @@ struct Rng {
 class ScenarioMemory final : public SpuMemory {
 public:
     ScenarioMemory(std::vector<SoundLogRecord>& log, Rng& rng) : log_(log), ram_(0x4000) {
-        // a smooth wave with noise on top, so that PCM8, PCM16 and ADPCM data are all plausible; ADPCM headers are whatever lands there (the index is clamped)
+        // a smooth wave with noise on top, so that PCM8, PCM16 and ADPCM data are all plausible; ADPCM headers can include reserved indices
         for (u32 i = 0; i < ram_.size(); ++i) ram_[i] = static_cast<u32>(static_cast<s32>(20000.0 * std::sin(static_cast<double>(i) * 0.05) * 65536.0 / 32768.0)) ^ (rng.next() & 0x01010101u);
     }
     u32 step = 0;
@@ -162,9 +175,14 @@ private:
     std::vector<u32> ram_;
 };
 
+constexpr std::pair<const char*, bool SpuQuirks::*> kRules[] = {
+    {"capture_floor", &SpuQuirks::floor_capture}, {"late_busy_clear", &SpuQuirks::late_busy_clear}, {"no_hold", &SpuQuirks::ignore_hold},
+    {"no_capture_modes", &SpuQuirks::ignore_capture_modes}, {"short_length", &SpuQuirks::short_length}, {"clamp_adpcm_header", &SpuQuirks::clamp_adpcm_header}
+};
+
 SpuQuirks melonds_quirks() {
     SpuQuirks q;
-    q.floor_capture = q.late_busy_clear = q.ignore_hold = q.ignore_capture_modes = true;
+    for (const auto& rule : kRules) q.*rule.second = true;
     return q;
 }
 
@@ -391,48 +409,50 @@ int command_sound(const InstallPaths& paths, const SoundOptions& o, JsonWriter& 
     const bool recorded_with_melon_rules = (log_flags & kSoundLogMelonRules) != 0;
     u64 writes = 0, reads = 0, capture_writes = 0, outputs = 0;
     for (const SoundLogRecord& r : log) {
+        if (r.step != outputs + 1) fail("sound log record out of order at step {}", r.step);
         writes += r.kind() == kLogWrite, reads += r.kind() == kLogRead, capture_writes += r.kind() == kLogCaptureWrite, outputs += r.kind() == kLogOutput;
     }
+    if (!outputs || log.back().kind() == kLogRead || log.back().kind() == kLogCaptureWrite) fail("sound log has no complete final mixer step");
     result.key("log").begin_object().field("file", display(log_file)).field("register_writes", writes).field("words_read_by_the_mixer", reads).field("words_written_by_capture", capture_writes).field("steps", outputs).end_object();
     bool ok = true;
     // 1. The log is complete and the mixer deterministic: replaying it with the rules the run used reproduces the recorded outputs, with no memory request or capture write differing.
     std::vector<u32> recorded(outputs, 0);
     for (const SoundLogRecord& r : log)
         if (r.kind() == kLogOutput && r.step >= 1 && r.step <= outputs) recorded[r.step - 1] = r.a | (r.b << 16);
-    const SpuQuirks recorded_quirks = recorded_with_melon_rules ? melonds_quirks() : SpuQuirks{};
     result.field("recorded_with", recorded_with_melon_rules ? "melonDS's rules" : "GBATEK's rules");
-    const Replay same = replay(log, recorded_quirks);
+    const Replay standard = replay(log, {});
+    const Replay melon = replay(log, melonds_quirks());
+    const Replay& same = recorded_with_melon_rules ? melon : standard;
     const Diff self = compare(same.outputs, recorded);
     write_diff(result, "replay_against_the_recorded_run", self, same.steps);
     result.field("replay_memory_requests_not_as_recorded", same.read_mismatches).field("replay_capture_writes_not_as_recorded", same.capture_mismatches);
     ok = ok && self.differing == 0 && same.read_mismatches == 0 && same.capture_mismatches == 0;
     if (!same.first_mismatch.empty()) result.field("first_replay_mismatch", same.first_mismatch);
     // 2. Against melonDS: its SPU driven by the same register writes at the same steps, reading the same words.
-    const Replay melon = replay(log, melonds_quirks());
-    const Diff rules = compare(same.outputs, melon.outputs);
+    const Diff rules = compare(standard.outputs, melon.outputs);
     write_diff(result, "ours_gbatek_rules_against_ours_with_melonds_rules", rules, same.steps);
-    write_hits(result, same.hits);
+    write_hits(result, standard.hits);
     if (!o.theirs.empty()) {
         const std::vector<u8> bytes = read_file(utf8_path(o.theirs));
+        if (bytes.empty() || bytes.size() % sizeof(u32)) fail("empty or partial stereo sample in reference output");
         std::vector<u32> theirs(bytes.size() / 4);
         std::memcpy(theirs.data(), bytes.data(), theirs.size() * 4);
-        theirs.resize(std::min<size_t>(theirs.size(), outputs));
         const Diff to_compat = compare(melon.outputs, theirs);
-        const Diff to_gbatek = compare(same.outputs, theirs);
+        const Diff to_gbatek = compare(standard.outputs, theirs);
         write_diff(result, "melonds_rules_against_melonds_spu", to_compat, theirs.size());
         write_diff(result, "gbatek_rules_against_melonds_spu", to_gbatek, theirs.size());
         // Every sample that differs from melonDS under GBATEK's rules must be a step where our two rule sets differ too.
-        u64 unexplained = 0;
+        u64 unexplained = std::max(theirs.size(), standard.outputs.size()) - std::min(theirs.size(), standard.outputs.size());
         for (size_t i = 0; i < theirs.size() && i < same.outputs.size(); ++i)
-            if (same.outputs[i] != theirs[i] && melon.outputs[i] == same.outputs[i]) ++unexplained;
+            if (standard.outputs[i] != theirs[i] && melon.outputs[i] == standard.outputs[i]) ++unexplained;
         result.field("gbatek_differences_not_explained_by_a_rule", unexplained);
         // Which rule explains how much: GBATEK's rules with one rule changed to melonDS's, against melonDS's SPU.
         result.key("differences_left_when_one_rule_follows_melonds").begin_object();
-        for (int rule = 0; rule < 4; ++rule) {
+        for (const auto& [name, member] : kRules) {
             SpuQuirks q;
-            (rule == 0 ? q.floor_capture : rule == 1 ? q.late_busy_clear : rule == 2 ? q.ignore_hold : q.ignore_capture_modes) = true;
+            q.*member = true;
             const Replay one = replay(log, q);
-            result.field(rule == 0 ? "capture_floor" : rule == 1 ? "late_busy_clear" : rule == 2 ? "no_hold" : "no_capture_modes", compare(one.outputs, theirs).differing);
+            result.field(name, compare(one.outputs, theirs).differing);
         }
         result.end_object();
         ok = ok && to_compat.differing == 0 && unexplained == 0;

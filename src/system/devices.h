@@ -28,6 +28,7 @@ void math_counts(u64& divisions, u64& roots);  // the divider and square-root un
 // SPI (ARM7) transfers, the sound mixer and the card bus finish their steps here.
 void spi_event(Machine& m, u64 time);
 void sound_event(Machine& m, u64 time);
+void sound_power_changed(Machine& m);
 void sound_set_log(Machine& m, std::vector<struct SoundLogRecord>* log);   // starts recording: every step is stepped
 void sound_set_sink(Machine& m, AudioSink* sink);   // attaches (or detaches) the output; a real-time sink starts the mixer at once
 void sound_log_access(Machine& m, u32 address, u32 width, u32 value);   // the ARM7's store as the program made it (the sequencer comparison)
@@ -93,7 +94,7 @@ struct SoundState {
     bool mixer_scheduled = false;
     u64 mixer_time = 0;      // the cycle the next scheduled mixer step falls at
     u64 steps = 0;           // mixer steps taken (the idle ones are not stepped)
-    u64 next_index = 0;      // the index (time / 1024) of the first mixer step not yet accounted for
+    u64 next_index = 1;      // step 1 fires at cycle 1024
     u64 reads = 0, writes = 0;   // sample memory words the mixer read and the capture units wrote
     std::vector<struct SoundLogRecord>* log = nullptr;   // run --sound-log: what reaches the SPU and what it makes (system/sound_log.h)
     u32 step_index = 0;          // the step being run (for the log)

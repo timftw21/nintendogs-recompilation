@@ -203,14 +203,16 @@ u64 io_state_hash(Machine& m) {
     // sound
     const SoundState& s = *m.snd;
     h.word(s.spu.control()), h.word(s.spu.bias()), h.word(s.steps), h.word(s.next_index), h.word(s.mixer_scheduled), h.word(s.spu.steps());
+    h.word(s.spu.power()), h.word(s.last_left), h.word(s.last_right);
     for (int i = 0; i < 16; ++i) {
         const Spu::Channel& c = s.spu.channel(i);
-        h.word(c.cnt), h.word(c.sad), h.word(c.loop_pos), h.word(c.length), h.word(c.timer_reload), h.word(c.key_on), h.word(c.running), h.word(c.timer), h.word(static_cast<u32>(c.pos)), h.word(static_cast<u16>(c.sample));
+        h.word(c.cnt), h.word(c.sad), h.word(c.loop_pos), h.word(c.length), h.word(c.timer_reload), h.word(c.key_on), h.word(c.running), h.word(c.timer), h.word(static_cast<u64>(c.pos)), h.word(static_cast<u16>(c.sample));
+        h.word(c.ended_hold), h.word(c.hold_start), h.word(static_cast<u16>(c.held)), h.word(static_cast<u32>(c.adpcm_val_loop)), h.word(static_cast<u32>(c.adpcm_index_loop));
         h.word(c.noise), h.word(static_cast<u32>(c.adpcm_val)), h.word(static_cast<u32>(c.adpcm_index)), h.word(c.adpcm_byte), h.bytes(reinterpret_cast<const u8*>(c.fifo), sizeof c.fifo), h.word(c.fifo_read), h.word(c.fifo_write), h.word(c.fifo_off), h.word(c.fifo_level);
     }
     for (int i = 0; i < 2; ++i) {
         const Spu::Capture& c = s.spu.capture(i);
-        h.word(c.cnt), h.word(c.dst), h.word(c.length), h.word(c.timer_reload), h.word(c.timer), h.word(static_cast<u32>(c.pos)), h.bytes(reinterpret_cast<const u8*>(c.fifo), sizeof c.fifo), h.word(c.fifo_read), h.word(c.fifo_write), h.word(c.fifo_off), h.word(c.fifo_level);
+        h.word(c.cnt), h.word(c.dst), h.word(c.length_words), h.word(c.timer_reload), h.word(c.timer), h.word(static_cast<u32>(c.pos)), h.bytes(reinterpret_cast<const u8*>(c.fifo), sizeof c.fifo), h.word(c.fifo_read), h.word(c.fifo_write), h.word(c.fifo_off), h.word(c.fifo_level);
     }
     // the card
     const CardState& c = *m.card;

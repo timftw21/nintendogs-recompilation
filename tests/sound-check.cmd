@@ -36,7 +36,7 @@ for %%S in (1 2 3 4 5 6) do (
     "%MELON%" --spu-replay "%DIR%\gb%%S.log" --spu-out "%DIR%\gb%%S_theirs.bin" 2>nul || exit /b 1
     "%TOOL%" sound --check --log "%DIR%\gb%%S.log" --theirs "%DIR%\gb%%S_theirs.bin" >nul 2>"%DIR%\gb%%S-check.log" || (type "%DIR%\gb%%S-check.log" & echo FAILED & exit /b 1)
     copy /y "%ROOT%\data\local\reports\sound.json" "%DIR%\gb%%S-report.json" >nul
-    powershell -NoProfile -Command "$j=Get-Content '%DIR%\gb%%S-report.json' -Raw | ConvertFrom-Json; $d=$j.differences_left_when_one_rule_follows_melonds; Write-Host ('  seed %%S: GBATEK vs melonDS differ in {0} of {1} steps; left when one rule follows melonDS: capture floor {2}, late busy clear {3}, no hold {4}, no capture modes {5}; all four: {6}; rule events: capture roundings {7}, holds {8}, capture mode steps {9}' -f $j.gbatek_rules_against_melonds_spu.steps_differing, $j.gbatek_rules_against_melonds_spu.steps_compared, $d.capture_floor, $d.late_busy_clear, $d.no_hold, $d.no_capture_modes, $j.melonds_rules_against_melonds_spu.steps_differing, $j.rule_events.capture_samples_rounded_differently, $j.rule_events.one_shot_ends_with_hold, $j.rule_events.capture_steps_with_addition_or_channel_source)"
+    powershell -NoProfile -Command "$j=Get-Content '%DIR%\gb%%S-report.json' -Raw | ConvertFrom-Json; Write-Host ('  seed %%S differed on {0} of {1} steps. With all melonDS rules, {2} differed.' -f $j.gbatek_rules_against_melonds_spu.steps_differing, $j.gbatek_rules_against_melonds_spu.steps_compared, $j.melonds_rules_against_melonds_spu.steps_differing); $j.differences_left_when_one_rule_follows_melonds | Format-List; $j.rule_events | Format-List"
 )
 echo OK
 exit /b 0

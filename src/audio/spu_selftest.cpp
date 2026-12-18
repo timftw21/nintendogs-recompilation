@@ -19,20 +19,13 @@ public:
     u32 read32(u32 address) override {
         ++reads;
         const u32 at = address - 0x02000000;
-        if (at + 4 > ram.size()) return 0;
-        u32 v;
-        std::memcpy(&v, &ram[at], 4);
-        return v;
+        return at <= ram.size() - sizeof(u32) ? load<u32>(ram.data() + at) : 0;
     }
     void write32(u32 address, u32 value) override {
         const u32 at = address - 0x02000000;
-        if (at + 4 <= ram.size()) std::memcpy(&ram[at], &value, 4);
+        if (at <= ram.size() - sizeof(value)) std::memcpy(&ram[at], &value, sizeof(value));
     }
-    u32 word(u32 address) const {
-        u32 v;
-        std::memcpy(&v, &ram[address - 0x02000000], 4);
-        return v;
-    }
+    u32 word(u32 address) const { return load<u32>(ram, address - 0x02000000); }
 };
 
 // A channel set up at address 0x02000000 + 0x1000 * index, one sample per mixer step (timer 0x10000 - 512).
@@ -120,7 +113,6 @@ void spu_selftests(const CheckFn& check) {
             if (!over_step && !s.channel(0).running) over_step = i;
         }
         check(std::format("sound: a 16-sample one-shot starts after 3 samples, its busy bit clears at the beginning of the 16th sample (step {}) and the sound is over one sample later (step {})", busy_clear_step, over_step), busy_clear_step == 3 + 15 && over_step == 3 + 16);
-        Spu m;   // melonDS clears the busy bit one sample later
         SpuQuirks q;
         q.late_busy_clear = true;
         Spu late(q);
@@ -195,7 +187,7 @@ void spu_selftests(const CheckFn& check) {
         }
         check(std::format("sound: noise channels run the 15-bit counter from 7FFFh (X = X >> 1, carry: LOW and XOR 6000h): 64 samples ({:x} {:x} {:x})", got[0], got[1], got[2]), ok);
     }
-    // ---- IMA-ADPCM: the header, the 8-sample start delay after the PCM one, the table, the loop's restored state
+    // ---- IMA-ADPCM: the header, the 8-sample start delay after the PCM one and the table
     {
         Spu s;
         TestMemory mem;
@@ -293,7 +285,7 @@ void spu_selftests(const CheckFn& check) {
         s.write(0x04000504, 2, 0xFFFF);
         s.write(0x04000514, 4, 0);
         check("sound: SOUNDxCNT keeps bits 0-6, 8-9, 15, 16-22 and 24-31 (FF7F837Fh), SOUNDBIAS 10 bits, SNDCAPxLEN 0 is 1 word, source and timer read 0",
-              s.read(0x04000400, 4) == (0x7FFFFFFFu & 0xFF7F837Fu) && s.read(0x04000504, 2) == 0x3FF && s.capture(0).length == 4 && s.read(0x04000404, 4) == 0 && s.read(0x04000408, 2) == 0);
+              s.read(0x04000400, 4) == (0x7FFFFFFFu & 0xFF7F837Fu) && s.read(0x04000504, 2) == 0x3FF && s.capture(0).length_bytes() == 4 && s.read(0x04000404, 4) == 0 && s.read(0x04000408, 2) == 0);
     }
 }
 

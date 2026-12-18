@@ -25,6 +25,13 @@ const s16 kPsgDutyTable[8][8] = {
 namespace {
 constexpr u32 kStepTicks = 512;   // timer ticks (half the master clock) in a mixer step of 1024 master cycles
 constexpr u32 kBusy = 0x80000000u;
+constexpr u32 kAddressMask = 0x07FFFFFC;
+
+bool valid_access(u32 address, int width) {
+    return address >= 0x04000400 && address < 0x04000520 && (width == 1 || width == 2 || width == 4) && !(address & (static_cast<u32>(width) - 1));
+}
+
+u32 width_mask(int width) { return width == 4 ? 0xFFFFFFFFu : width == 2 ? 0xFFFFu : 0xFFu; }
 
 // A 16.8 fixed-point value as an integer of `bits` fraction bits dropped: the floor, except (GBATEK, "DS Sound Capture") a negative value whose fraction's MSB is set rounds up.
 s32 drop_fraction(s32 v, int bits, bool floor_only) {
@@ -41,7 +48,9 @@ void Spu::reset() {
     cnt_ = 0;
     bias_ = 0x200;
     master_ = 0;
+    power_ = true;
     steps_ = 0;
+    hits_ = {};
 }
 
 void Spu::set_channel_cnt(int index, u32 value) {
@@ -55,112 +64,113 @@ void Spu::set_channel_cnt(int index, u32 value) {
     c.pan = static_cast<u8>((c.cnt >> 16) & 0x7F);
     if (c.pan == 127) c.pan = 128;
     if ((c.cnt & kBusy) && !(old & kBusy)) {
+        // A restart can arrive during the final sample, before end_channel has latched Hold.
+        if (c.running && (old & 0x8000) && !quirks_.ignore_hold) {
+            c.held = c.sample;
+            c.ended_hold = true;
+        }
         c.key_on = true;
-    } else if (!(c.cnt & kBusy)) {
-        c.key_on = false;
-        c.running = false;
-        c.ended_hold = false;
+    } else if (!(c.cnt & kBusy) && (old & kBusy)) {
+        c.key_on = c.running = c.hold_start = c.ended_hold = false;
+        c.sample = 0;
+    }
+    // Volume and pan writes after the automatic busy clear must leave the last period and Hold intact.
+    if (!(c.cnt & 0x8000)) {
+        if (c.ended_hold || c.hold_start) c.sample = 0;
+        c.ended_hold = c.hold_start = false;
     }
 }
 
 bool Spu::idle() const {
+    if (!(cnt_ & 0x8000)) return true;
     for (const Channel& c : ch_)
         if (c.running || c.key_on || (c.ended_hold && c.held != 0)) return false;
     return !((cap_[0].cnt | cap_[1].cnt) & 0x80);
 }
 
 SpuOutput Spu::idle_output() const {
-    SpuOutput o;
-    if (power_) {
-        const s32 v = std::clamp<s32>(0 + bias_, 0, 0x3FF);
-        o.left = o.right = static_cast<u16>(v);
-    }
-    return o;
+    return power_ ? SpuOutput{bias_, bias_} : SpuOutput{};
 }
 
 u32 Spu::read(u32 address, int width) const {
-    auto narrow = [&](u32 value, u32 offset) -> u32 { return width == 4 ? value : width == 2 ? (value >> (offset * 8)) & 0xFFFF : (value >> (offset * 8)) & 0xFF; };
+    if (!valid_access(address, width)) return 0;
+    const auto narrow = [&](u32 word) { return (word >> ((address & 3) * 8)) & width_mask(width); };
     if (address < 0x04000500) {
-        const Channel& c = ch_[(address >> 4) & 15];
-        const u32 offset = address & 15;
-        if (offset < 4) return narrow(c.cnt, offset);
+        if ((address & 15) < 4) return narrow(ch_[(address >> 4) & 15].cnt);
         return 0;   // source, timer, loop start and length are write-only
     }
     switch (address & ~3u) {
-        case 0x04000500: return narrow(cnt_, address & 3);
-        case 0x04000504: return narrow(bias_, address & 3);
-        case 0x04000508: return narrow(cap_[0].cnt | (cap_[1].cnt << 8), address & 3);
-        case 0x04000510: return narrow(cap_[0].dst, address & 3);
-        case 0x04000518: return narrow(cap_[1].dst, address & 3);
+        case 0x04000500: return narrow(cnt_);
+        case 0x04000504: return narrow(bias_);
+        case 0x04000508: return narrow(cap_[0].cnt | (cap_[1].cnt << 8));
+        case 0x04000510: return narrow(cap_[0].dst);
+        case 0x04000518: return narrow(cap_[1].dst);
         default: return 0;
     }
 }
 
 void Spu::write(u32 address, int width, u32 value) {
-    auto merge = [&](u32 old, u32 offset) -> u32 {
-        if (width == 4) return value;
-        const u32 mask = (width == 2 ? 0xFFFFu : 0xFFu) << (offset * 8);
-        return (old & ~mask) | ((value << (offset * 8)) & mask);
-    };
+    if (!valid_access(address, width)) return;
+    const u32 shift = (address & 3) * 8;
+    const u32 mask = width_mask(width) << shift;
+    const auto merge = [&](u32 old) { return (old & ~mask) | ((value << shift) & mask); };
     if (address < 0x04000500) {
         const int index = static_cast<int>((address >> 4) & 15);
         Channel& c = ch_[static_cast<size_t>(index)];
-        const u32 offset = address & 15;
-        if (offset < 4) {
-            set_channel_cnt(index, merge(c.cnt, offset));
-        } else if (offset == 4) {
-            c.sad = value & 0x07FFFFFC;
-        } else if (offset == 8 || offset == 10) {
-            if (offset == 8) {
-                c.timer_reload = static_cast<u16>(value);
-                if (index == 1) cap_[0].timer_reload = static_cast<u16>(value);   // capture 0 and 1 use the timers of channels 1 and 3
-                if (index == 3) cap_[1].timer_reload = static_cast<u16>(value);
-                if (width == 4) c.loop_pos = ((value >> 16) & 0xFFFF) << 2;
-            } else {
-                c.loop_pos = (value & 0xFFFF) << 2;
+        switch (address & 12) {
+            case 0: set_channel_cnt(index, merge(c.cnt)); break;
+            case 4: c.sad = merge(c.sad) & kAddressMask; break;
+            case 8: {
+                const u32 both = merge(c.timer_reload | ((c.loop_pos >> 2) << 16));
+                c.timer_reload = static_cast<u16>(both);
+                c.loop_pos = (both >> 16) << 2;
+                if (index == 1 || index == 3) cap_[static_cast<size_t>(index / 2)].timer_reload = c.timer_reload;
+                break;
             }
-        } else if (offset == 12) {
-            c.length = (width == 4 ? (value & 0x1FFFFF) : (((c.length >> 2) & 0xFFFF0000u) | (value & 0xFFFF))) << 2;
-        } else if (offset == 14) {
-            c.length = (((c.length >> 2) & 0x0000FFFFu) | ((value & 0x1F) << 16)) << 2;
+            case 12: {
+                const u32 words = merge(c.length >> 2);
+                if (words & 0x200000) ++hits_.long_lengths;
+                c.length = (words & (quirks_.short_length ? 0x1FFFFF : 0x3FFFFF)) << 2;
+                break;
+            }
         }
         return;
     }
-    switch (address) {
+    switch (address & ~3u) {
         case 0x04000500:
-        case 0x04000501: {
-            u32 v = merge(cnt_, address & 3);
-            cnt_ = static_cast<u16>(v & 0xBF7F);
+            cnt_ = static_cast<u16>(merge(cnt_) & 0xBF7F);
             master_ = static_cast<u8>(cnt_ & 0x7F);
             if (master_ == 127) master_ = 128;
-            return;
-        }
-        case 0x04000504:
-        case 0x04000505: bias_ = static_cast<u16>(merge(bias_, address & 3) & 0x3FF); return;
-        case 0x04000508:
-        case 0x04000509: {
-            const u32 old = cap_[0].cnt | (cap_[1].cnt << 8);
-            const u32 v = merge(old, address & 3);
-            for (int i = 0; i < 2; ++i) {
-                if (width == 1 && static_cast<int>(address & 3) != i) continue;
-                Capture& c = cap_[static_cast<size_t>(i)];
-                u8 val = static_cast<u8>((v >> (8 * i)) & 0xFF);
+            break;
+        case 0x04000504: bias_ = static_cast<u16>(merge(bias_) & 0x3FF); break;
+        case 0x04000508: {
+            const u32 v = merge(cap_[0].cnt | (cap_[1].cnt << 8));
+            for (size_t i = 0; i < 2; ++i) {
+                if (!(mask & (0xFFu << (8 * i)))) continue;
+                Capture& c = cap_[i];
+                u8 val = static_cast<u8>((v >> (8 * i)) & 0x8F);
                 if ((val & 0x80) && !(c.cnt & 0x80)) {
                     c.timer = c.timer_reload;
                     c.pos = 0;
                     c.fifo_read = c.fifo_write = c.fifo_off = c.fifo_level = 0;
                 }
-                val &= 0x8F;
-                if (!(val & 0x80)) val &= static_cast<u8>(~0x01);
+                if (!(val & 0x80)) val &= 0xFE;
                 c.cnt = val;
             }
-            return;
+            break;
         }
-        case 0x04000510: cap_[0].dst = value & 0x07FFFFFC; return;
-        case 0x04000514: cap_[0].length = (value & 0xFFFF) ? (value & 0xFFFF) << 2 : 4; return;
-        case 0x04000518: cap_[1].dst = value & 0x07FFFFFC; return;
-        case 0x0400051C: cap_[1].length = (value & 0xFFFF) ? (value & 0xFFFF) << 2 : 4; return;
-        default: return;
+        case 0x04000510:
+        case 0x04000518: {
+            Capture& c = cap_[(address >> 3) & 1];
+            c.dst = merge(c.dst) & kAddressMask;
+            break;
+        }
+        case 0x04000514:
+        case 0x0400051C: {
+            Capture& c = cap_[(address >> 3) & 1];
+            c.length_words = static_cast<u16>(merge(c.length_words));
+            break;
+        }
     }
 }
 
@@ -179,47 +189,53 @@ void Spu::end_channel(Channel& c) {
 }
 
 void Spu::buffer(Channel& c, SpuMemory& memory) {
-    const u32 total = c.loop_pos + c.length;
-    if (c.fifo_off >= total) {
-        const u32 repeat = (c.cnt >> 27) & 3;
-        if (repeat & 1) c.fifo_off = c.loop_pos;
-        else if (repeat & 2) return;   // a one-shot sound: everything has been read
-    }
+    // In manual mode the DMA runs through the 27-bit address space until software stops it.
+    const u32 repeat = (c.cnt >> 27) & 3;
     u32 burst = 16;
-    if (c.fifo_off + 16 > total) burst = total - c.fifo_off;
-    // The sound DMA cannot read the ARM7 BIOS.
-    if (c.sad + c.fifo_off >= 0x4000) {
-        for (u32 i = 0; i < burst; i += 4) {
-            c.fifo[c.fifo_write] = memory.read32(c.sad + c.fifo_off);
-            c.fifo_off += 4;
-            c.fifo_write = (c.fifo_write + 1) & 7;
+    if (repeat) {
+        const u32 total = c.loop_pos + c.length;
+        if (c.fifo_off >= total) {
+            if (!(repeat & 1) || !c.length) return;
+            c.fifo_off = c.loop_pos;
         }
-    } else {
-        for (u32 i = 0; i < burst; i += 4) {
-            c.fifo[c.fifo_write] = 0;
-            c.fifo_off += 4;
-            c.fifo_write = (c.fifo_write + 1) & 7;
-        }
+        burst = std::min(burst, total - c.fifo_off);
+    }
+    for (u32 i = 0; i < burst; i += 4) {
+        const u32 address = (c.sad + c.fifo_off) & kAddressMask;
+        c.fifo[c.fifo_write] = address < 0x4000 ? 0 : memory.read32(address);   // no ARM7 BIOS access
+        c.fifo_off += 4;
+        c.fifo_write = (c.fifo_write + 1) & 7;
     }
     c.fifo_level += burst;
 }
 
 template <class T>
 T Spu::fifo_read(Channel& c, SpuMemory& memory) {
+    if (c.fifo_level < sizeof(T)) {
+        buffer(c, memory);
+        if (c.fifo_level < sizeof(T)) return 0;
+    }
+    // Changing sample width while running can leave a read straddling the end of the ring.
+    const auto* bytes = reinterpret_cast<const u8*>(c.fifo);
     T ret;
-    std::memcpy(&ret, reinterpret_cast<const u8*>(c.fifo) + c.fifo_read, sizeof(T));
+    if (c.fifo_read + sizeof(T) <= sizeof(c.fifo)) {
+        std::memcpy(&ret, bytes + c.fifo_read, sizeof(T));
+    } else {
+        for (size_t i = 0; i < sizeof(T); ++i) reinterpret_cast<u8*>(&ret)[i] = bytes[(c.fifo_read + i) & 0x1F];
+    }
     c.fifo_read = (c.fifo_read + sizeof(T)) & 0x1F;
     c.fifo_level -= sizeof(T);
     if (c.fifo_level <= 16) buffer(c, memory);
     return ret;
 }
 
-void Spu::start_channel(Channel& c, int, SpuMemory& memory) {
+void Spu::start_channel(Channel& c, SpuMemory& memory) {
     const u32 format = (c.cnt >> 29) & 3;
     const bool was_held = c.ended_hold;
     c.timer = c.timer_reload;
     c.pos = format == 3 ? -1 : -3;
     c.noise = 0x7FFF;
+    c.adpcm_val = c.adpcm_index = c.adpcm_val_loop = c.adpcm_index_loop = c.adpcm_byte = 0;
     c.sample = was_held && format != 3 ? c.held : 0;   // Hold: the old level lasts through the first sample, then zero (the hold flag's known quirk)
     c.running = true;
     c.hold_start = was_held && format != 3;
@@ -231,58 +247,49 @@ void Spu::start_channel(Channel& c, int, SpuMemory& memory) {
     }
 }
 
-void Spu::next_sample(Channel& c, int index, int type, SpuMemory& memory) {
+void Spu::next_sample(Channel& c, int type, SpuMemory& memory) {
     const u32 repeat = (c.cnt >> 27) & 3;
-    const bool one_shot = (repeat & 2) && !(repeat & 1);
-    switch (type) {
-        case 0: {   // PCM8
-            ++c.pos;
-            if (c.hold_start && c.pos == -2) c.sample = 0, c.hold_start = false;
-            if (c.pos < 0) break;
-            const s32 total = static_cast<s32>(c.loop_pos + c.length);
-            if (c.pos >= total) {
-                if (repeat & 1) c.pos = static_cast<s32>(c.loop_pos);
-                else if (repeat & 2) {
-                    end_channel(c);
-                    return;
-                }
-            }
-            const s8 v = fifo_read<s8>(c, memory);
-            c.sample = static_cast<s16>(v * 256);
-            if (one_shot && !quirks_.late_busy_clear && c.pos == total - 1) c.cnt &= ~kBusy;
-            break;
+    const bool one_shot = repeat == 2;
+    if (type < 3) {
+        ++c.pos;
+        if (c.hold_start) {
+            c.sample = 0;
+            c.hold_start = false;
         }
-        case 1: {   // PCM16
-            ++c.pos;
-            if (c.hold_start && c.pos == -2) c.sample = 0, c.hold_start = false;
-            if (c.pos < 0) break;
-            const s32 total = static_cast<s32>(c.loop_pos + c.length);
-            if ((c.pos << 1) >= total) {
-                if (repeat & 1) c.pos = static_cast<s32>(c.loop_pos >> 1);
-                else if (repeat & 2) {
+        if (c.pos < 0) return;
+    }
+    switch (type) {
+        case 0:   // PCM8
+        case 1: { // PCM16
+            const u32 samples = (c.loop_pos + c.length) >> type;
+            if (c.pos >= samples) {
+                if (repeat & 1) c.pos = c.loop_pos >> type;
+                else if (one_shot) {
                     end_channel(c);
                     return;
                 }
             }
-            c.sample = fifo_read<s16>(c, memory);
-            if (one_shot && !quirks_.late_busy_clear && (c.pos << 1) == total - 2) c.cnt &= ~kBusy;
+            c.sample = type == 0 ? static_cast<s16>(fifo_read<s8>(c, memory) * 256) : fifo_read<s16>(c, memory);
+            if (one_shot && !quirks_.late_busy_clear && c.pos + 1 == samples) c.cnt &= ~kBusy;
             break;
         }
         case 2: {   // IMA-ADPCM
-            ++c.pos;
-            if (c.hold_start && c.pos == -2) c.sample = 0, c.hold_start = false;
             if (c.pos < 8) {
                 if (c.pos == 0) {
                     const u32 header = fifo_read<u32>(c, memory);
                     c.adpcm_val = static_cast<s16>(header & 0xFFFF);
-                    c.adpcm_index = std::min<s32>(static_cast<s32>((header >> 16) & 0x7F), 88);
+                    c.adpcm_index = static_cast<s32>((header >> 16) & 0x7F);
+                    if (c.adpcm_index > 88) {
+                        ++hits_.reserved_adpcm_indices;
+                        if (quirks_.clamp_adpcm_header) c.adpcm_index = 88;
+                    }
                     c.adpcm_val_loop = c.adpcm_val;
                     c.adpcm_index_loop = c.adpcm_index;
                 }
                 break;
             }
             const s32 total = static_cast<s32>(c.loop_pos + c.length);
-            if ((c.pos >> 1) >= total) {
+            if (repeat && (c.pos >> 1) >= total) {
                 if (repeat & 1) {
                     c.pos = static_cast<s32>(c.loop_pos << 1);
                     c.adpcm_val = c.adpcm_val_loop;
@@ -295,7 +302,7 @@ void Spu::next_sample(Channel& c, int index, int type, SpuMemory& memory) {
             } else {
                 if (!(c.pos & 1)) c.adpcm_byte = fifo_read<u8>(c, memory);
                 else c.adpcm_byte >>= 4;
-                const u32 step = kAdpcmStepTable[c.adpcm_index];
+                const u32 step = c.adpcm_index <= 88 ? kAdpcmStepTable[c.adpcm_index] : 0;   // reserved header indices 89..127
                 u32 diff = step >> 3;
                 if (c.adpcm_byte & 1) diff += step >> 2;
                 if (c.adpcm_byte & 2) diff += step >> 1;
@@ -313,8 +320,8 @@ void Spu::next_sample(Channel& c, int index, int type, SpuMemory& memory) {
             break;
         }
         case 3:   // PSG: eight samples a cycle, always LOW first
-            ++c.pos;
-            c.sample = kPsgDutyTable[(c.cnt >> 24) & 7][c.pos & 7];
+            c.pos = (c.pos + 1) & 7;
+            c.sample = kPsgDutyTable[(c.cnt >> 24) & 7][c.pos];
             break;
         default:   // noise: a 15-bit counter, shifted right; a carry out gives LOW and the taps, else HIGH
             if (c.noise & 1) {
@@ -326,31 +333,31 @@ void Spu::next_sample(Channel& c, int index, int type, SpuMemory& memory) {
             }
             break;
     }
-    (void)index;
 }
 
 s32 Spu::run_channel(int index, SpuMemory& memory) {
     Channel& c = ch_[static_cast<size_t>(index)];
     const u32 format = (c.cnt >> 29) & 3;
+    if (!(c.cnt & kBusy) && !c.running) return c.ended_hold ? (static_cast<s32>(c.held) << c.volume_shift) * c.volume : 0;
     int type;
-    if (format == 3) {
+    if (format == 3 && (c.cnt & kBusy)) {
         if (index >= 14) type = 4;
         else if (index >= 8) type = 3;
         else return 0;   // PSG and noise exist on channels 8-15 only
     } else {
         type = static_cast<int>(format);
     }
-    if (!(c.cnt & kBusy) && !c.running) return c.ended_hold ? (static_cast<s32>(c.held) << c.volume_shift) * c.volume : 0;
-    if (type < 3 && (c.length + c.loop_pos) < 16) return 0;   // under four words: no output, the busy bit stays set
+    if ((c.cnt & kBusy) && type < 3 && (c.cnt & (3u << 27)) && c.length + c.loop_pos < 16) return 0;   // short loop/one-shot stays busy and silent
     if (c.key_on) {
-        start_channel(c, index, memory);
+        start_channel(c, memory);
         c.key_on = false;
     }
     if (!c.running) return 0;
     c.timer += kStepTicks;
     while (c.timer >> 16) {
         c.timer = c.timer_reload + (c.timer - 0x10000);
-        next_sample(c, index, type, memory);
+        if (!(c.cnt & kBusy)) end_channel(c);   // finish the last sample even if the next block has been programmed
+        else next_sample(c, type, memory);
         if (!c.running) break;
     }
     s32 val = c.sample;
@@ -360,48 +367,41 @@ s32 Spu::run_channel(int index, SpuMemory& memory) {
 }
 
 void Spu::capture_flush(Capture& c, SpuMemory& memory) {
-    for (int i = 0; i < 4; ++i) {
-        memory.write32(c.dst + c.fifo_off, c.fifo[c.fifo_read]);
+    while (c.fifo_level >= 4) {
+        if (c.fifo_off >= c.length_bytes()) c.fifo_off = 0;
+        memory.write32((c.dst + c.fifo_off) & kAddressMask, c.fifo[c.fifo_read]);
         c.fifo_read = (c.fifo_read + 1) & 3;
         c.fifo_level -= 4;
         c.fifo_off += 4;
-        if (c.fifo_off >= c.length) {
-            c.fifo_off = 0;
-            break;
-        }
     }
 }
 
-template <class T>
-void Spu::capture_push(Capture& c, T value, SpuMemory& memory) {
-    std::memcpy(reinterpret_cast<u8*>(c.fifo) + c.fifo_write, &value, sizeof(T));
-    c.fifo_write = (c.fifo_write + sizeof(T)) & 0xF;
-    c.fifo_level += sizeof(T);
-    if (c.fifo_level >= 16) capture_flush(c, memory);
+void Spu::capture_push(Capture& c, u8 value, SpuMemory& memory) {
+    // PCM8 to PCM16 can switch at any byte, including the last byte of the FIFO or destination.
+    reinterpret_cast<u8*>(c.fifo)[c.fifo_write] = value;
+    c.fifo_write = (c.fifo_write + 1) & 0xF;
+    ++c.fifo_level;
+    ++c.pos;
+    const bool end = static_cast<u32>(c.pos) >= c.length_bytes();
+    if (c.fifo_level == sizeof(c.fifo) || end) capture_flush(c, memory);
+    if (end) {
+        if (c.cnt & 4) c.cnt &= 0x7E;   // addition requires an active capture
+        else c.pos = 0;
+        c.fifo_off = 0;
+    }
 }
 
-void Spu::capture_run(int unit, s32 v168, SpuMemory& memory, bool) {
+void Spu::capture_run(int unit, s32 v168, SpuMemory& memory) {
     Capture& c = cap_[static_cast<size_t>(unit)];
     c.timer += kStepTicks;
     const bool eight = (c.cnt & 8) != 0;
     while (c.timer >> 16) {
         c.timer = c.timer_reload + (c.timer - 0x10000);
         if (v168 < 0 && (v168 & (eight ? 0x8000 : 0x80))) ++hits_.capture_rounding;
-        if (eight) {
-            capture_push<s8>(c, static_cast<s8>(drop_fraction(v168, 16, quirks_.floor_capture)), memory);
-            ++c.pos;
-        } else {
-            capture_push<s16>(c, static_cast<s16>(drop_fraction(v168, 8, quirks_.floor_capture)), memory);
-            c.pos += 2;
-        }
-        if (c.pos >= static_cast<s32>(c.length)) {
-            if (c.fifo_level >= 4) capture_flush(c, memory);
-            if (c.cnt & 4) {
-                c.cnt &= 0x7F;
-                return;
-            }
-            c.pos = 0;
-        }
+        const s32 sample = drop_fraction(v168, eight ? 16 : 8, quirks_.floor_capture);
+        capture_push(c, static_cast<u8>(sample), memory);
+        if (!eight && (c.cnt & 0x80)) capture_push(c, static_cast<u8>(sample >> 8), memory);
+        if (!(c.cnt & 0x80)) break;
     }
 }
 
@@ -415,10 +415,19 @@ SpuOutput Spu::step(SpuMemory& memory) {
             left += static_cast<s32>((static_cast<s64>(in) * (128 - ch.pan)) >> 10);
             right += static_cast<s32>((static_cast<s64>(in) * ch.pan) >> 10);
         };
-        pan_out(ch_[0], c[0]);
-        pan_out(ch_[2], c[2]);
-        if (!(cnt_ & 0x1000)) pan_out(ch_[1], c[1]);
-        if (!(cnt_ & 0x2000)) pan_out(ch_[3], c[3]);
+        // Addition feeds both mixers before the even channel's pan. The odd channel's
+        // separate DAC path and the capture unit's unpanned input still use the original values.
+        for (size_t u = 0; u < 2; ++u) {
+            const size_t a = 2 * u, b = a + 1;
+            const bool mix_b = !(cnt_ & (0x1000u << u));
+            if (!quirks_.ignore_capture_modes && (cap_[u].cnt & 0x81) == 0x81) {
+                const bool enabled = (ch_[a].cnt & kBusy) || ch_[a].running || ch_[a].ended_hold;
+                pan_out(ch_[a], c[a] + (enabled && mix_b ? c[b] : 0));
+            } else {
+                pan_out(ch_[a], c[a]);
+                if (mix_b) pan_out(ch_[b], c[b]);
+            }
+        }
         for (int i = 4; i < 16; ++i) pan_out(ch_[static_cast<size_t>(i)], run_channel(i, memory));
         // The capture units: the mixer's left (unit 0) or right (unit 1) sum clipped to 16.8, or, with the source bit, channel 0 / 2 alone (GBATEK "DS Sound Capture").
         for (int u = 0; u < 2; ++u) {
@@ -428,17 +437,17 @@ SpuOutput Spu::step(SpuMemory& memory) {
             const s32 mixer = u == 0 ? left : right;
             if (cap.cnt & 3) ++hits_.capture_mode_steps;
             if (!quirks_.ignore_capture_modes && (cap.cnt & 2)) {
-                const s32 a = c[u * 2] >> 3, b = c[u * 2 + 1] >> 3;   // channel outputs in the mixer's 16.8 units (before panning, which the sum applies at full scale)
+                const s32 a = c[u * 2], b = c[u * 2 + 1];   // 16.11, before pan
                 if (cap.cnt & 1) {
-                    const s32 sum = a + b;   // addition: 16 bits plus fraction, with the overflow error (the integer part wraps: the low 24 bits, sign-extended)
+                    const s32 sum = (a + b) >> 3;   // add at full precision, then wrap to signed 16.8
                     v = static_cast<s32>(static_cast<u32>(sum) << 8) >> 8;
                 } else {
-                    v = (a < 0 && b < 0) ? -0x800000 : a;   // the both-negative bug
+                    v = (a < 0 && b < 0) ? -0x800000 : (a >> 3);   // the both-negative bug
                 }
             } else {
                 v = std::clamp(mixer, -0x800000, 0x7FFFFF);
             }
-            capture_run(u, v, memory, false);
+            capture_run(u, v, memory);
         }
         // The final outputs: the mixers, or channel 1 and / or 3 alone.
         auto direct = [&](int ch_index, bool left_side) {

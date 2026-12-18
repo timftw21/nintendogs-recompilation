@@ -812,6 +812,53 @@ driven by a real device here. The monitor here is 144 Hz; on a 60 Hz one VSync r
 signed distance shapes (stylus, crosshair, arrow); the overlay will not draw into the game's images. The presenter does not read back the screens unless F12 or a test asks (the readback waits for the GPU on the presenter's thread, never the emulation thread's).
 One VBlank in 9,200 of the live reference run was 92 ms late (p99 343 us); see the phase 2 findings: the queue lock is not the cause and later clean runs stay under 9 ms.
 
+## Audio correctness audit (Windows x64)
+
+The review covered `src/audio/spu.h`, `spu.cpp` and `spu_selftest.cpp`, including
+the ARM7 register handlers, clock and replay checks that drive them.
+The local AD5E cartridge's file allocation table agreed with NitroFS entry 127
+for the 6,535,328-byte sound archive. Fourteen indexed sample headers across
+five wave banks were checked using the [DS sound file layouts](https://mgba-emu.github.io/gbatek/#ds-files---sound-sdat-etc).
+An independent decoder used 4,532 bytes from bank/sample pairs 167/2, 1/23,
+84/3 and 167/5. All 9,032 decoded samples and 29,104 mixer steps agreed,
+including six loop transitions and a one-shot ending.
+
+- Byte and halfword writes preserve other register bits, including the private
+  values of write-only registers. A capture length of zero means one word.
+  [GBATEK's channel description](https://mgba-emu.github.io/gbatek/#ds-sound-channels-015)
+  assigns 22 bits to the length. [Its ADPCM table](https://mgba-emu.github.io/gbatek/#ds-sound-notes)
+  gives zero for reserved initial indices. The replay options also cover
+  [melonDS 1.1's length mask](https://github.com/melonDS-emu/melonDS/blob/1.1/src/SPU.h#L119)
+  and [initial index clamp](https://github.com/melonDS-emu/melonDS/blob/1.1/src/SPU.cpp#L518-L520).
+- Hold survives volume and pan changes after the automatic busy clear.
+  [Channel addition](https://mgba-emu.github.io/gbatek/#ds-sound-capture) now affects
+  both mixers before panning. Only channel-source capture wraps on overflow.
+  The FIFOs handle width changes across the wrap point and short final writes.
+  Manual playback follows [Cydrak's observations](https://gbadev.net/forum-archive/thread/18/15426.html)
+  and continues until stopped. Manual playback, live format changes and the
+  differences from melonDS still need physical DS confirmation.
+- The first output is at master cycle 1,024. Idle time includes the last
+  completed step. An idle mixer event used to wake polling code when a log
+  or live sink requested every step. With the first-set script, logging
+  changed the audio from frame 2,764 and produced 569 channel starts through
+  frame 3,600. Both runs now produce 514 starts and identical WAVs.
+- The Windows build passed 577 self-tests. The 3,600-frame replay agreed with
+  melonDS on all 1,969,270 stereo pairs. Six 150,000-step scenarios in each
+  rule set gave zero unexplained output differences. The melonDS settings
+  also matched all 103,870 recorded capture words. Separate checks covered
+  both capture sources, the eight duty cycles, both full noise periods and
+  100,000 live register changes with undefined-behavior checks enabled.
+  Replay rejected omitted memory operations, misordered steps and extra
+  or partial reference samples.
+- The full 9,200-frame first-set script produced identical WAVs and frame
+  hashes with and without sound logging. All 43 reference scenes matched.
+  Both runs started 1,940 channels and neither used hardware capture.
+  Replaying the logged writes through melonDS 1.1 matched all 5,032,809
+  stereo pairs. The local replay also reproduced every sample memory read.
+
+These comparisons drive both mixers with the same writes. The separate
+sequencer timing question in the phase 2 notes remains open.
+
 ## Findings from step 5, phase 2: sound and the microphone (2026-12-16; stopped early, see the open items)
 
 **Review fixes.** A failed save write is shown in the title bar ("THE SAVE IS NOT WRITTEN: ... (trying again)"), logged from the writer thread, retried with a doubling backoff (500 ms to 10 s) and cleared by the next good write; a message box

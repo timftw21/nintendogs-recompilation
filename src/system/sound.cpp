@@ -1,6 +1,7 @@
 // The sound device on the machine (DESIGN.txt sections 3 and 5): the registers on the ARM7's bus, the mixer stepped on the virtual clock, the sample memory the SPU reads and the capture units
 // write, and the audio sink. The hardware itself is audio/spu.cpp.
 
+#include <bit>
 #include <intrin.h>
 
 #include "cpu/arena.h"
@@ -48,13 +49,23 @@ void spu_write(Machine& m, u32 address, int width, u32 value) {
 
 void kick(Machine& m) {
     SoundState& s = S(m);
-    if (s.mixer_scheduled || (s.spu.idle() && !s.log && !(s.sink && s.sink->needs_every_step()))) return;
+    if (s.mixer_scheduled) return;
+    if (s.spu.idle() && !s.log && !(s.sink && s.sink->needs_every_step())) {
+        // A bias or power write can change even an idle sink's output starting with the next step.
+        const SpuOutput quiet = s.spu.idle_output();
+        if (!s.sink || (quiet.left == s.last_left && quiet.right == s.last_right)) return;
+    }
     s.mixer_scheduled = true;
     s.mixer_time = (m.now / kMixerCycles + 1) * kMixerCycles;
     m.schedule(s.mixer_time, EventKind::Sound, 0);
 }
 
 }  // namespace
+
+void sound_power_changed(Machine& m) {
+    S(m).spu.set_power((m.powcnt2 & 1) != 0);
+    kick(m);
+}
 
 void sound_channel_control_write(Machine& m, int n, u32 v) {
     SoundState& s = S(m);
@@ -99,12 +110,13 @@ void sound_log_access(Machine& m, u32 address, u32 width, u32 value) {
 
 void sound_set_log(Machine& m, std::vector<SoundLogRecord>* log) {
     m.snd->log = log;
-    m.snd->last_power = (m.powcnt2 & 1) != 0;
+    m.snd->last_power = true;   // the initial state of the replay SPU
     kick(m);
 }
 
 void sound_set_sink(Machine& m, AudioSink* sink) {
     m.snd->sink = sink;
+    m.snd->next_index = m.now / kMixerCycles + 1;
     kick(m);
 }
 
@@ -112,46 +124,57 @@ void sound_set_sink(Machine& m, AudioSink* sink) {
 void sound_flush(Machine& m) {
     SoundState& s = S(m);
     if (!s.sink) return;
-    const u64 index = m.now / kMixerCycles;
-    if (index > s.next_index && !s.mixer_scheduled) {
-        s.sink->idle(index - s.next_index, s.last_left, s.last_right);
-        s.next_index = index;
+    u64 end = m.now / kMixerCycles + 1;
+    if (s.mixer_scheduled) end = std::min(end, s.mixer_time / kMixerCycles);
+    if (end > s.next_index) {
+        s.sink->idle(end - s.next_index, s.last_left, s.last_right);
+        s.next_index = end;
     }
 }
 
 void register_sound(std::vector<IoReg>& regs) {
-    auto add = [&](u32 address, u8 width, const char* name, IoReadFn r, IoWriteFn w, bool subword = false) {
+    auto add = [&](u32 address, u8 width, const char* name, IoWriteFn write, bool write_only = false) {
         IoReg x;
         x.address = address;
         x.width = width;
         x.cpus = 2;
         x.name = name;
         x.device = "sound";
-        x.read = r;
-        x.write = w;
-        x.subword = subword;
+        x.write = write;
+        x.subword = true;
+        if (write_only) {
+            x.read = [](Machine&, int, u32) -> u32 { return 0; };
+            x.write_partial = spu_write;   // only the SPU can merge these with the latched value
+        } else {
+            x.read = [](Machine& m, int, u32 a) -> u32 { return S(m).spu.read(a, 4); };
+        }
         regs.push_back(x);
     };
+    auto word = [](Machine& m, int, u32 a, u32 v) { spu_write(m, a, 4, v); };
+    auto half = [](Machine& m, int, u32 a, u32 v) { spu_write(m, a, 2, v); };
     for (int n = 0; n < 16; ++n) {
         const u32 b = 0x04000400 + 16 * n;
-        add(b, 4, "SOUNDxCNT", [](Machine& m, int, u32 a) -> u32 { return S(m).spu.read(a, 4); }, [](Machine& m, int, u32 a, u32 v) { sound_channel_control_write(m, static_cast<int>((a - 0x04000400) / 16), v); }, true);
-        add(b + 4, 4, "SOUNDxSAD", nullptr, [](Machine& m, int, u32 a, u32 v) { spu_write(m, a, 4, v); });
-        add(b + 8, 2, "SOUNDxTMR", nullptr, [](Machine& m, int, u32 a, u32 v) { spu_write(m, a, 2, v); });
-        add(b + 10, 2, "SOUNDxPNT", nullptr, [](Machine& m, int, u32 a, u32 v) { spu_write(m, a, 2, v); });
-        add(b + 12, 4, "SOUNDxLEN", nullptr, [](Machine& m, int, u32 a, u32 v) { spu_write(m, a, 4, v); });
+        add(b, 4, "SOUNDxCNT", [](Machine& m, int, u32 a, u32 v) { sound_channel_control_write(m, static_cast<int>((a - 0x04000400) / 16), v); });
+        add(b + 4, 4, "SOUNDxSAD", word, true);
+        add(b + 8, 2, "SOUNDxTMR", half, true);
+        add(b + 10, 2, "SOUNDxPNT", half, true);
+        add(b + 12, 4, "SOUNDxLEN", word, true);
     }
-    add(0x04000500, 2, "SOUNDCNT", [](Machine& m, int, u32 a) -> u32 { return S(m).spu.read(a, 2); }, [](Machine& m, int, u32 a, u32 v) { spu_write(m, a, 2, v); kick(m); }, true);
-    add(0x04000504, 2, "SOUNDBIAS", [](Machine& m, int, u32 a) -> u32 { return S(m).spu.read(a, 2); }, [](Machine& m, int, u32 a, u32 v) { spu_write(m, a, 2, v); });
+    auto control = [](Machine& m, int, u32 a, u32 v) {
+        spu_write(m, a, 4, v);
+        kick(m);
+    };
+    add(0x04000500, 4, "SOUNDCNT", control);
+    add(0x04000504, 4, "SOUNDBIAS", control);
+    add(0x04000508, 4, "SNDCAPxCNT", [](Machine& m, int, u32 a, u32 v) {
+        const u32 starts = v & ~S(m).spu.read(a, 4) & 0x8080;
+        m.stats.sound_capture_starts += std::popcount(starts);
+        spu_write(m, a, 4, v);
+        kick(m);
+    });
     for (int i = 0; i < 2; ++i) {
-        add(0x04000508 + i, 1, "SNDCAPxCNT", [](Machine& m, int, u32 a) -> u32 { return S(m).spu.read(a, 1); },
-            [](Machine& m, int, u32 a, u32 v) {
-                const bool start = (v & 0x80) && !(S(m).spu.capture(static_cast<int>(a - 0x04000508)).cnt & 0x80);
-                if (start) ++m.stats.sound_capture_starts;
-                spu_write(m, a, 1, v);
-                kick(m);
-            });
-        add(0x04000510 + 8 * i, 4, "SNDCAPxDAD", [](Machine& m, int, u32 a) -> u32 { return S(m).spu.read(a, 4); }, [](Machine& m, int, u32 a, u32 v) { spu_write(m, a, 4, v); });
-        add(0x04000514 + 8 * i, 2, "SNDCAPxLEN", nullptr, [](Machine& m, int, u32 a, u32 v) { spu_write(m, a, 4, v & 0xFFFF); });
+        add(0x04000510 + 8 * i, 4, "SNDCAPxDAD", word);
+        add(0x04000514 + 8 * i, 4, "SNDCAPxLEN", word, true);
     }
 }
 

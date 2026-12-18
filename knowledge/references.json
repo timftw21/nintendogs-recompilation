@@ -1768,9 +1768,19 @@
       "where": "src/audio/spu.cpp next_sample"
     },
     {
-      "what": "SPU Hold (SOUNDxCNT bit 15) and the capture units' addition and channel-source bits (SNDCAPxCNT bits 0-1): implemented from GBATEK (the last sample is kept after a one-shot; capture addition wraps the integer part; the source bit captures channel 0 / 2 alone, with the both-negative error). melonDS 1.1 has neither (its source says TODO). No scene of the game uses them (one-shot ends with Hold: 0; capture starts: 0); the randomised scenarios do, and the check attributes every output difference to a rule.",
+      "what": "SPU Hold keeps the last one-shot sample through volume and pan writes. Active capture addition feeds both mixers before channel 0 or 2 panning. Only channel-source capture wraps an overflowing sum or produces the both-negative error. These GBATEK rules need hardware confirmation. melonDS 1.1 omits Hold and these capture modes.",
       "scenes": [],
       "where": "src/audio/spu.cpp end_channel, step"
+    },
+    {
+      "what": "GBATEK assigns SOUNDxLEN bits 0 through 21 and gives ADPCM table entries 89 through 127 as zero. The default mixer keeps bit 21 and uses the zero entry before the first index update. The melonDS 1.1 replay masks out bit 21 and clamps reserved header indices before decoding. Neither case occurred in the 9,200-frame cartridge replay.",
+      "scenes": [],
+      "where": "src/audio/spu.cpp write, next_sample"
+    },
+    {
+      "what": "Manual playback advances through the 27-bit address space until software stops it, following Cydrak's DS observations. Behavior on a live length or sample-width change still needs a hardware trace.",
+      "scenes": [],
+      "where": "src/audio/spu.cpp buffer, fifo_read, capture_push and https://gbadev.net/forum-archive/thread/18/15426.html"
     },
     {
       "what": "Reads of the write-only geometry command ports (0x04000400-0x040005CC) return 0: GBATEK marks the ports write-only; melonDS's GPU3D::Read32 returns 0 for them. The SDK reads POLYGON_ATTR back right after writing it (0x020839bc) in the dog-naming scene, which is how the run found it.",

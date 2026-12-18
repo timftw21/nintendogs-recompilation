@@ -226,7 +226,14 @@ void Machine::fire(const Event& e) {
             break;  // the timed wait's end: cpu_runnable compares the clock
         case EventKind::Timer: timer_event(*this, e.arg, e.seq, e.time); break;
         case EventKind::Spi: spi_event(*this, e.time); break;
-        case EventKind::Sound: sound_event(*this, e.time); break;
+        case EventKind::Sound: {
+            // A log or live sink also requests idle steps. These cannot change guest state
+            // and must not wake a polling CPU earlier just because we are recording.
+            const bool idle = snd->spu.idle();
+            sound_event(*this, e.time);
+            if (idle) return;
+            break;
+        }
         case EventKind::Card: card_event(*this, e.arg, e.time); break;
         case EventKind::Wifi: wifi_event(*this, e.arg, e.time); break;
         case EventKind::Geometry: geometry_event(*this, e.time); break;

@@ -5,8 +5,8 @@
 // The unit of time is the mixer step, 1024 master cycles (32,728.5 Hz). Each step every running channel takes its current sample (no interpolation: the hardware has none), the mixer
 // adds them and the output is one 10-bit left and right pair. A channel's timer runs at half the master clock, 512 timer ticks a step; a sample is taken when it overflows.
 //
-// Where the rules GBATEK gives and the behaviour of another emulator differ, `SpuQuirks` switches the rule: the default is GBATEK's, and the quirks reproduce melonDS 1.1 exactly so that
-// the replay check can prove the arithmetic equal and list each difference (knowledge/references.json hardware_confirmation).
+// The default rules follow GBATEK. SpuQuirks selects the corresponding melonDS 1.1 behavior
+// for sample-by-sample comparisons (knowledge/references.json hardware_confirmation).
 
 #include <array>
 
@@ -19,6 +19,8 @@ struct SpuQuirks {
     bool late_busy_clear = false;     // melonDS: a one-shot channel's busy bit clears one sample period after GBATEK's (the beginning of the last sample)
     bool ignore_hold = false;         // melonDS has no Hold
     bool ignore_capture_modes = false;  // melonDS has no addition mode and no channel-source capture (and none of their bugs)
+    bool short_length = false;        // melonDS masks SOUNDxLEN to 21 bits, GBATEK specifies bits 0..21
+    bool clamp_adpcm_header = false;  // melonDS clamps reserved initial indices before the first nibble
 };
 
 // The sample memory: ARM7 bus word accesses (main RAM, WRAMs). Reads of other places give 0, writes there are dropped (nothing the game does reaches them).
@@ -38,7 +40,7 @@ public:
     explicit Spu(const SpuQuirks& quirks = {}) : quirks_(quirks) { reset(); }
     void reset();
 
-    // Registers 0x04000400-0x0400051F, any width the hardware has (1, 2 or 4 bytes), little endian. Reads of write-only registers give 0.
+    // Registers 0x04000400-0x0400051F, aligned 1, 2 or 4 bytes, little endian. Reads of write-only registers give 0.
     u32 read(u32 address, int width) const;
     void write(u32 address, int width, u32 value);
     void set_power(bool on) { power_ = on; }   // POWCNT2 bit 0: the speakers
@@ -56,7 +58,7 @@ public:
         u8 volume = 0, volume_shift = 0, pan = 0;         // volume 0..128, shift 0..4 (the divider), pan 0..128
         bool key_on = false, running = false, ended_hold = false, hold_start = false;
         u32 timer = 0;
-        s32 pos = 0;
+        s64 pos = 0;   // manual playback continues until stopped, even past a full address-space wrap
         s16 sample = 0, held = 0;
         u16 noise = 0x7FFF;
         s32 adpcm_val = 0, adpcm_index = 0, adpcm_val_loop = 0, adpcm_index_loop = 0;
@@ -66,7 +68,9 @@ public:
     };
     struct Capture {
         u8 cnt = 0;
-        u32 dst = 0, length = 0;   // length in bytes
+        u32 dst = 0;
+        u16 length_words = 0;   // keep the written bits for byte writes, even when zero means one word
+        u32 length_bytes() const { return length_words ? 4u * length_words : 4u; }
         u16 timer_reload = 0;
         u32 timer = 0;
         s32 pos = 0;
@@ -84,22 +88,22 @@ public:
         u64 one_shot_ends = 0;         // one-shot sounds that ended (the busy bit clears a sample earlier under GBATEK)
         u64 hold_ends = 0;             // one-shot sounds that ended with Hold set (melonDS ignores Hold)
         u64 capture_mode_steps = 0;    // capture steps with the addition or the channel-source bit set (melonDS has neither)
+        u64 long_lengths = 0;
+        u64 reserved_adpcm_indices = 0;
     };
     const RuleHits& rule_hits() const { return hits_; }
     bool power() const { return power_; }
 
 private:
-    struct Fifo;
     s32 run_channel(int index, SpuMemory& memory);
-    void start_channel(Channel& c, int index, SpuMemory& memory);
-    void next_sample(Channel& c, int index, int type, SpuMemory& memory);
+    void start_channel(Channel& c, SpuMemory& memory);
+    void next_sample(Channel& c, int type, SpuMemory& memory);
     void buffer(Channel& c, SpuMemory& memory);
     template <class T>
     T fifo_read(Channel& c, SpuMemory& memory);
-    void capture_run(int unit, s32 sample, SpuMemory& memory, bool pcm8_value);
+    void capture_run(int unit, s32 sample, SpuMemory& memory);
     void capture_flush(Capture& c, SpuMemory& memory);
-    template <class T>
-    void capture_push(Capture& c, T value, SpuMemory& memory);
+    void capture_push(Capture& c, u8 value, SpuMemory& memory);
     void set_channel_cnt(int index, u32 value);
     void end_channel(Channel& c);
 

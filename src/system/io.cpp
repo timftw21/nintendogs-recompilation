@@ -191,11 +191,16 @@ void Machine::io_write(Context& c, u32 address, u32 width, u32 value, u32 pc) {
             r->write(*this, cpu, r->address, piece & mask_of(r->width));
             done += r->width;
         } else {
+            const u32 n = std::min(width - done, r->width - offset);
+            if (r->write_partial) {
+                r->write_partial(*this, a, static_cast<int>(n), piece & mask_of(n));
+                done += n;
+                continue;
+            }
             if (!r->subword || !r->read) {
                 unimplemented(c, *this, address, width, true, value, pc, "a write narrower than the register", StopReason::UnimplementedRegisterBit);
                 return;
             }
-            const u32 n = std::min(width - done, r->width - offset);
             const u32 m = mask_of(n) << (offset * 8);
             const u32 merged = ((r->w1c ? 0 : r->read(*this, cpu, r->address)) & ~m) | ((piece << (offset * 8)) & m);
             r->write(*this, cpu, r->address, merged & mask_of(r->width));

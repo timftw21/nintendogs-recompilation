@@ -391,7 +391,10 @@ void register_arm7_devices(std::vector<IoReg>& regs) {
         return m.extkeyin;
     }, nullptr);
     // Power: POWCNT2 gates the sound and the wireless hardware, WIFIWAITCNT is the wireless bus timing (not modelled).
-    add(0x04000304, 2, 2, "POWCNT2", "system", [](Machine& m, int, u32) -> u32 { return m.powcnt2; }, [](Machine& m, int, u32, u32 v) { m.powcnt2 = static_cast<u16>(v & 3); });
+    add(0x04000304, 2, 2, "POWCNT2", "system", [](Machine& m, int, u32) -> u32 { return m.powcnt2; }, [](Machine& m, int, u32, u32 v) {
+        m.powcnt2 = static_cast<u16>(v & 3);
+        sound_power_changed(m);
+    });
     // EXMEMSTAT (the ARM7's view of EXMEMCNT): bits 0-6 are the ARM7's to write (the GBA slot timing, not modelled), bits 7-15 read as the ARM9 set them.
     add(0x04000204, 2, 2, "EXMEMSTAT", "system", [](Machine& m, int, u32) -> u32 { return m.exmemcnt; }, [](Machine& m, int, u32, u32 v) { m.exmemcnt = static_cast<u16>((m.exmemcnt & ~0x7F) | (v & 0x7F)); }, false, true);
     add(0x04000206, 2, 2, "WIFIWAITCNT", "system", [](Machine& m, int, u32) -> u32 { return m.wifiwaitcnt; }, [](Machine& m, int, u32, u32 v) { m.wifiwaitcnt = static_cast<u16>(v); }, false, true);

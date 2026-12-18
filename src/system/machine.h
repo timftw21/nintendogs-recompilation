@@ -132,6 +132,7 @@ struct IoReg {
     const char* device = "";
     IoReadFn read = nullptr;
     IoWriteFn write = nullptr;
+    void (*write_partial)(Machine&, u32 address, int width, u32 value) = nullptr;   // for registers with private write latches
     bool subword = false;   // narrower accesses are fine: reads are extracted, writes read-modify-write (a register of plain bits)
     bool w1c = false;       // a write of 1 clears the bit: a narrower write merges with zero, not with the register's value
     bool ignored = false;   // recorded in knowledge/platform-bindings.tsv: stored and read back, with no further effect
