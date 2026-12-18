@@ -382,6 +382,20 @@ u32 bind_a9_0206cc0c(Context& c, GuestFn translated) {
     return c.r[14];
 }
 
+// OS_SpinWait(cycles): subs r0,r0,#4; bhs; bx lr (bindings.tsv spin_wait). Translated code counts no cycles, so the bare loop took no virtual time, and a caller that
+// polls between spins never let the ARM7 or an interrupt change what it polls: the sound library's wait for the ARM7's reply (0x020c593c) spun forever when every
+// command buffer was in flight (the Bubble Blower's load, 2026-12-18). The body runs as translated (its r0 and flags), then the CPU waits the loop's time on the
+// virtual clock: r0 / 4 + 1 iterations of 4 ARM9 cycles, 2 master cycles each.
+u32 bind_a9_02080c98(Context& c, GuestFn translated) {
+    const u64 iterations = static_cast<u64>(c.r[0] / 4) + 1;
+    const u32 result = translated(c);
+    if (Machine* m = machine()) {
+        if (Machine::BindingRow* b = m->binding("spin_wait", 0)) ++b->calls, ++b->matched;
+        m->cpu_wait_cycles(0, iterations * 2);
+    }
+    return result;
+}
+
 // The end of each CPU's start-up code: the RAM must now equal the extracted images.
 u32 bind_a9_02000b24(Context& c, GuestFn translated) {
     if (Machine* m = machine()) {

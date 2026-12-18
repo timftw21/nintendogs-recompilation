@@ -178,6 +178,8 @@ Teach and use a command at the same gain, because the game learns the sound as i
 
 The game's save is a plain 256 KiB `.sav` in `data\user\save\nintendogs.sav`, written as soon as the game finishes saving. Settings are in `data\user\settings.json`. **Back up the whole `data\user` folder.** The game's clock follows your PC's local time, as a DS shows the time where you are. **F1 → Profile** can shift it.
 
+If the game stops or stops responding for 5 seconds, it says so and writes `data\local\reports\run.json`: attach that file to an issue. Started without a terminal (from Explorer or by double-clicking `Play.cmd`), it writes what it would print to `data\local\reports\nintendogs-stderr.txt`. Started from a terminal, it prints there as before.
+
 F9 and F10 write into `data\local\debug`. To report a rendering bug, point the mouse at the wrong pixel and press F9: it writes a frame capture folder that `nintendogs-tool frame <folder>` reads. To report a slowdown, press F10 while it happens: it writes a `perf_*.json` report of frame times and hot spots, which you can attach to an issue. A frame capture holds pieces of the game's graphics, so never attach it; describe what you see instead.
 
 ## Development and credits

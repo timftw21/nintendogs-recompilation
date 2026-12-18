@@ -483,7 +483,10 @@ u64 progress_of(const Machine& m) { return m.heartbeat.load(std::memory_order_re
 void watchdog_main(RunState& rs) {
     const Machine& m = *rs.machine;
     u64 last = progress_of(m);
-    auto since = std::chrono::steady_clock::now();
+    // A hang is watchdog_ms / 100 looks in a row without progress. Counting looks rather than reading a clock means a machine waking from sleep (whose clock jumped while
+    // nothing ran) needs as many fresh looks as ever before it is called a hang.
+    const u32 looks_for_hang = std::max(1u, (rs.options.watchdog_ms + 99) / 100);
+    u32 still = 0;
     for (;;) {
         // 100 ms between looks, in slices of 5: the thread is joined when the run ends (a detached one could look at the machine after it was freed: a rare crash at exit)
         for (int slice = 0; slice < 20 && !rs.finished.load(); ++slice) std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -491,10 +494,10 @@ void watchdog_main(RunState& rs) {
         const u64 now = progress_of(m);
         if (now != last) {
             last = now;
-            since = std::chrono::steady_clock::now();
+            still = 0;
             continue;
         }
-        if (std::chrono::steady_clock::now() - since < std::chrono::milliseconds(rs.options.watchdog_ms)) continue;
+        if (++still < looks_for_hang) continue;
         if (rs.finished.exchange(true)) return;
         // No progress: dump both CPUs, the guest threads and the host stack of the thread that is spinning, and end.
         std::string stack = "[]";
@@ -544,6 +547,7 @@ void watchdog_main(RunState& rs) {
         std::fprintf(stderr, "%s\n", report.text().c_str());
         emit_run_json(rs, "hang", &report.text());
         std::fflush(stderr);
+        if (rs.options.play && rs.options.play->stopped) rs.options.play->stopped(report.text());   // play tells the player (the emulation thread stays suspended meanwhile)
         std::_Exit(kStopExitCode);
     }
 }

@@ -1033,6 +1033,16 @@ for all 1,890 frames. Even full strength gave just one frame of sustained detect
 (`x / sqrt(1 + x²)` with `x = noise × 8 × strength`) gives frequent high peaks without clipping them flat. At 0.5, the flag stayed on from frame 1,657 through 1,802. The first bubble appeared
 on frame 1,659 and up to six were drawn at once. The control had none. Separate holds at 0.25, 0.5 and 1.0, scripted blows and a generated blow WAV also triggered the detector.
 
+**The Bubble Blower hang (2026-12-18).** The player reported an occasional hang on the white screen after choosing the toy, with one core busy and no way to quit. From a copy of
+the player's save (Home, Supplies List at 24,50, Toys at 125,45, Bubble Blower at 80,47), moving the last tap over frames 1,250-1,262 and three scanlines hung 22 of 39 headless runs
+(`run --watchdog-ms 5000`). The watchdog's host stack put the ARM9 in 0x020c593c, the sound library's wait for the ARM7's command reply (SND_RecvCommandReply's blocking path):
+OS_RestoreInterrupts, OS_SpinWait(100) (0x02080c98: subs r0,r0,#4; bhs), OS_DisableInterrupts, then a compare of the reply counter with the word at 0x02156fbc. Translated code
+counts no cycles, so the spin took no virtual time; with both CPUs on one host thread the ARM7 never ran to send the reply. It happens only when every command buffer is in flight,
+hence the timing. OS_SpinWait is now bound (`bindings.tsv` spin_wait) to wait its loop's time on the virtual clock (r0 / 4 + 1 iterations of 4 ARM9 cycles). Two of its six callers
+are other sound-library waits (0x020c53a8, 0x020c5698). After the fix all 180 variants (frames 1,250-1,309, three scanlines) finished with the toy on screen at frame 1,440, and the
+first set's 9,200 frame hashes are unchanged. Play's hang watchdog now fires after 5 s (50 looks of 100 ms without progress, so a machine waking from sleep is not a hang, rather
+than 60 s of wall time) and tells the player where the report is.
+
 ## Findings from step 5, phase 3: the settings overlay, captures and one save in both emulators (2026-12-17; the installer window is deferred)
 
 **The live-tap failure of the phase 2 review.** `tests\inject.cmd` failed once (both scripts missed a tap at the first kennel dialog) while the machine's owner was using it, and passed twice the

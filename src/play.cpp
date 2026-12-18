@@ -15,6 +15,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <io.h>
 #endif
 
 using namespace ndogs;
@@ -74,6 +75,64 @@ LONG CALLBACK crash_reporter(PEXCEPTION_POINTERS info) {
 }
 #endif
 
+#ifdef _WIN32
+bool is_console(HANDLE handle) {
+    DWORD mode = 0;
+    return handle && handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode);
+}
+
+// A handle that leads somewhere: a console, a file or a pipe (a process started without a console may hold none, or a stale one).
+bool usable(HANDLE handle) { return handle && handle != INVALID_HANDLE_VALUE && GetFileType(handle) != FILE_TYPE_UNKNOWN; }
+
+// Started by a double-clicked Play.cmd (it sets NINTENDOGS_PLAY_CMD when %cmdcmdline% names it, which an interactive cmd's does not), the console holds only that script's
+// cmd and this process: no terminal is watching. The game then starts again without a console and this one returns at once, so that Play.cmd ends and its window closes.
+// Started by Play.cmd from a terminal (PowerShell, Windows Terminal, an interactive cmd, a script), the terminal shares the console and nothing changes.
+bool hand_over_from_play_cmd() {
+    wchar_t marker[8];
+    if (!GetEnvironmentVariableW(L"NINTENDOGS_PLAY_CMD", marker, 8)) return false;
+    SetEnvironmentVariableW(L"NINTENDOGS_PLAY_CMD", nullptr);
+    DWORD processes[3] = {};
+    if (!GetConsoleWindow() || GetConsoleProcessList(processes, 3) != 2) return false;
+    std::wstring exe(4096, L'\0');
+    exe.resize(GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size())));
+    std::wstring command = GetCommandLineW();
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) return false;   // then it plays here, as before
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+// Points a standard stream at a file and the process's standard handle at the same file, so a direct write to the handle (GetStdHandle) lands there too.
+void reopen_standard(FILE* stream, DWORD which, const fs::path& path, const wchar_t* mode) {
+    if (!_wfreopen(path.c_str(), mode, stream)) return;
+    if (stream != stdin) setvbuf(stream, nullptr, _IONBF, 0);
+    SetStdHandle(which, reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stream))));
+}
+
+// No console window unless a terminal started the game (as ttyd does, D:\switchTTYD-recompilation): a terminal, or a parent that redirects the output, gets it as before. A
+// console made for this process alone (started from Explorer or a shortcut on Windows before 11 24H2, whose manifest policy is ignored there) is let go at once, after a brief
+// flash. Output that then has nowhere to go is kept: the standard error (the nintendogs: lines, errors, a crash) in data/local/reports/nintendogs-stderr.txt, the standard
+// output in NUL, so that neither writes through a stale console handle that a file opened later could reuse.
+void leave_own_console() {
+    const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE), err = GetStdHandle(STD_ERROR_HANDLE), in = GetStdHandle(STD_INPUT_HANDLE);
+    const bool out_console = is_console(out), err_console = is_console(err), in_console = is_console(in);
+    DWORD processes[2] = {};
+    const bool own = GetConsoleWindow() != nullptr && GetConsoleProcessList(processes, 2) == 1;
+    if (own) FreeConsole();
+    auto nowhere = [&](HANDLE handle, bool was_console) { return !usable(handle) || (own && was_console); };
+    if (nowhere(err, err_console)) {
+        std::error_code ignored;
+        fs::create_directories("data/local/reports", ignored);
+        reopen_standard(stderr, STD_ERROR_HANDLE, "data/local/reports/nintendogs-stderr.txt", L"w");
+    }
+    if (nowhere(out, out_console)) reopen_standard(stdout, STD_OUTPUT_HANDLE, L"NUL", L"w");
+    if (nowhere(in, in_console)) reopen_standard(stdin, STD_INPUT_HANDLE, L"NUL", L"r");
+}
+#endif
+
 fs::path executable_folder() {
 #ifdef _WIN32
     std::wstring buffer(4096, L'\0');
@@ -94,6 +153,7 @@ int wmain(int argc, wchar_t** wargv) {
     std::vector<char*> pointers;
     for (auto& s : storage) pointers.push_back(s.data());
     char** argv = pointers.data();
+    if (hand_over_from_play_cmd()) return 0;
 #else
 int main(int argc, char** argv) {
 #endif
@@ -114,6 +174,7 @@ int main(int argc, char** argv) {
         fs::current_path(root, ec);
     }
 #ifdef _WIN32
+    leave_own_console();
     AddVectoredExceptionHandler(0, crash_reporter);
 #endif
     PlayArgs args;

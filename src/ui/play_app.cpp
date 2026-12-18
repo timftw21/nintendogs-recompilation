@@ -2038,6 +2038,12 @@ void App::start_threads() {
         const std::string text = report.substr(0, 1400);
         quit_ = true;
         if (args_.hidden || script_mode_ || inject_mode_) return;
+        if (report.find("\"no_progress_ms\"") != std::string::npos) {   // the watchdog: the emulation made no progress; the process ends when the box closes
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "The game stopped responding",
+                                     "The game stopped responding: it made no progress for 5 seconds, and it will close now. The report of where it was is in "
+                                     "data\\local\\reports\\run.json: please include it when you report this.", nullptr);
+            return;
+        }
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "The game stopped",
                                  ("The game stopped on something that is not implemented yet or went wrong. The full report is in data\\local\\reports\\run.json.\n\n" + text).c_str(), nullptr);
     };
@@ -2050,7 +2056,7 @@ void App::start_threads() {
             ro.script = script_mode_ ? args_.script : std::string();
             ro.rtc = args_.rtc.empty() ? ro.rtc : args_.rtc;
             ro.play = &hooks_;
-            ro.watchdog_ms = 60000;
+            ro.watchdog_ms = 5000;   // a game that stops responding is reported (and can be closed) within seconds; waits, the pause and the overlay count as progress
             ro.vk_validation = args_.vk_validation;
             ro.touch_trace = args_.touch_trace;
             ro.touch_trace_frames = args_.touch_trace_frames;
