@@ -386,6 +386,7 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
     t.flight_next ^= 1;
     vk_check(vkResetFences(d, 1, &fl.fence), "vkResetFences (presenter)");
     release_finished();
+    const bool overlay = view.overlay && overlay_ && overlay_->frame(t.format, static_cast<u32>(t.images.size()));
 
     const bool hook = static_cast<bool>(frame_hook_) && new_frame && hooked_frame_ != current_.frame;   // once a frame, whatever the number of windows
     const bool read_screens = hook || static_cast<bool>(screens_request_);
@@ -459,6 +460,7 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
         vkCmdDraw(cmd, 4, 1, 0, 0);
     }
+    if (overlay) overlay_->record(cmd);
     vkCmdEndRendering(cmd);
     if (read_window) {
         image_barrier(cmd, t.images[image], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,

@@ -24,6 +24,16 @@ else()
     set(NDOGS_THIRD_PARTY_WARNINGS -w)
 endif()
 
+# Dear ImGui's core (third_party/imgui): the settings overlay's pages (src/ui/overlay.cpp) are in the shared core so that `selftest` draws every page headless. It has no SDL and
+# no Vulkan; the platform and renderer backends are the game executable's alone (the imgui target below).
+add_library(imgui_core STATIC
+    third_party/imgui/imgui.cpp
+    third_party/imgui/imgui_draw.cpp
+    third_party/imgui/imgui_tables.cpp
+    third_party/imgui/imgui_widgets.cpp)
+target_include_directories(imgui_core SYSTEM PUBLIC third_party/imgui)
+target_compile_options(imgui_core PRIVATE ${NDOGS_THIRD_PARTY_WARNINGS})
+
 # Shared core: everything both executables use. (The game executable, nintendogs,
 # arrives with the runtime; DESIGN.txt implementation order.)
 add_library(ndogs_core STATIC
@@ -110,6 +120,7 @@ add_library(ndogs_core STATIC
     src/ui/pointer.cpp
     src/ui/settings.cpp
     src/ui/ui_selftest.cpp
+    src/ui/overlay.cpp
     src/system/io.cpp
     src/system/ipc.cpp
     src/system/observe.cpp
@@ -168,7 +179,7 @@ add_dependencies(ndogs_core ndogs_shaders)
 target_include_directories(ndogs_core PRIVATE "${NDOGS_SHADER_DIR}")
 target_include_directories(ndogs_core SYSTEM PRIVATE third_party/stb)
 target_include_directories(ndogs_core SYSTEM PUBLIC third_party/vma)   # vk_device.h (the buffers' type) includes it
-target_link_libraries(ndogs_core PUBLIC volk)
+target_link_libraries(ndogs_core PUBLIC volk imgui_core)
 target_compile_options(ndogs_core PRIVATE ${NDOGS_WARNINGS})
 # The library code of other people's headers (VMA's implementation, stb) is built without the project's warnings.
 set_source_files_properties(src/graphics/vk_vma.cpp src/graphics/png.cpp PROPERTIES COMPILE_OPTIONS "${NDOGS_THIRD_PARTY_WARNINGS}")
@@ -245,18 +256,14 @@ endif()
 # and Vulkan backends, the Vulkan one through volk) are linked here and nowhere else, so that nintendogs-tool stays headless and free of SDL. Windows only for now: Linux takes SDL3 from the system later.
 if(WIN32)
     add_library(imgui STATIC
-        third_party/imgui/imgui.cpp
-        third_party/imgui/imgui_draw.cpp
-        third_party/imgui/imgui_tables.cpp
-        third_party/imgui/imgui_widgets.cpp
         third_party/imgui/backends/imgui_impl_sdl3.cpp
         third_party/imgui/backends/imgui_impl_vulkan.cpp)
     target_include_directories(imgui SYSTEM PUBLIC third_party/imgui third_party/imgui/backends third_party/sdl3/include)
-    target_link_libraries(imgui PUBLIC volk)
+    target_link_libraries(imgui PUBLIC volk imgui_core)
     target_compile_definitions(imgui PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK)
     target_compile_options(imgui PRIVATE ${NDOGS_THIRD_PARTY_WARNINGS})
 
-    add_executable(nintendogs src/play.cpp src/ui/play_app.cpp src/ui/input_devices.cpp src/ui/audio_output.cpp src/ui/mic_sdl.cpp)
+    add_executable(nintendogs src/play.cpp src/ui/play_app.cpp src/ui/input_devices.cpp src/ui/audio_output.cpp src/ui/mic_sdl.cpp src/graphics/overlay_layer.cpp)
     target_link_libraries(nintendogs PRIVATE ndogs_core imgui "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl3/lib/SDL3.lib")
     target_include_directories(nintendogs SYSTEM PRIVATE third_party/sdl3/include)
     target_compile_options(nintendogs PRIVATE ${NDOGS_WARNINGS})

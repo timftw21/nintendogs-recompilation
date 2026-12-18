@@ -19,4 +19,4 @@ SHA-256
 
 The Vulkan backend is built with IMGUI_IMPL_VULKAN_USE_VOLK (it calls Vulkan through volk, as the rest of the renderer does).
 Pinned here: copied unchanged from D:\switchTTYD-recompilation\third_party\imgui (the sibling project's pin of the same files; the SHA-256 above were verified on the copy).
-Used by nintendogs only (the settings overlay: step 5 phase 3); nintendogs-tool does not link it.
+Used by the shared core (the imgui_core target: the settings overlay's pages, drawn headless by nintendogs-tool selftest) and by nintendogs (with the SDL3 and Vulkan backends: the overlay in the window, step 5 phase 3).

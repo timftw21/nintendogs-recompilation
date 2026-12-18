@@ -1549,6 +1549,170 @@
         }
       ],
       "notes": "Random content: the game draws the puppies' coats, personalities and movements from its random number generator; the seed is the wireless MAC address, the RTC and a time-dependent byte (found by diffing main RAM of both emulators at frame 2700: 0x021A28D8 holds 37 00 00 01 in melonDS and 1B 00 00 01 here), which differs because translated code counts no cycles (DESIGN.txt section 3). The scene is not reproducible between the two emulators; the 3D view is masked, the rest is compared"
+    },
+    {
+      "id": "shared-save-title",
+      "scene": "A second start from a save that holds a dog: the title screen (the touch screen; the top screen shows the dog walking)",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "bottom"
+      ],
+      "save": "data/local/shared-save/dog.sav: the backup image tests\\shared-save.cmd makes by playing tests/scripts/first_set.txt headless (the Dachshund bought and brought home); both emulators start from it with the RTC at 2000-01-01T00:10:00",
+      "inputs": {
+        "script": "tests/scripts/home_from_save.txt",
+        "up_to_frame": 600,
+        "note": "the script's inputs up to this frame; the same script, save and RTC drive nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 600,
+        "directory": "screenshots/melonds/shared_save"
+      },
+      "ours": {
+        "search": [
+          560,
+          640
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "the dog's 3D scene: its movements come from the game's random number generator, whose seed holds a time-dependent byte that differs between the two emulators (0x021A28D8: see which-dog; translated code counts no cycles), and melonDS reaches the title 188 frames later; the same dog, drawn differently placed"
+        }
+      ]
+    },
+    {
+      "id": "shared-save-came-home",
+      "scene": "The dog at home after loading: \"Your puppy has come home with you!\" (the touch screen)",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "bottom"
+      ],
+      "save": "data/local/shared-save/dog.sav: the backup image tests\\shared-save.cmd makes by playing tests/scripts/first_set.txt headless (the Dachshund bought and brought home); both emulators start from it with the RTC at 2000-01-01T00:10:00",
+      "inputs": {
+        "script": "tests/scripts/home_from_save.txt",
+        "up_to_frame": 1500,
+        "note": "the script's inputs up to this frame; the same script, save and RTC drive nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 1500,
+        "directory": "screenshots/melonds/shared_save"
+      },
+      "ours": {
+        "search": [
+          1460,
+          1540
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "the dog's 3D scene: its movements come from the game's random number generator, whose seed holds a time-dependent byte that differs between the two emulators (0x021A28D8: see which-dog; translated code counts no cycles), and melonDS reaches the title 188 frames later; the same dog, drawn differently placed"
+        }
+      ]
+    },
+    {
+      "id": "shared-save-whistle-tip",
+      "scene": "The whistle tip after the home dialogs (the touch screen)",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "bottom"
+      ],
+      "save": "data/local/shared-save/dog.sav: the backup image tests\\shared-save.cmd makes by playing tests/scripts/first_set.txt headless (the Dachshund bought and brought home); both emulators start from it with the RTC at 2000-01-01T00:10:00",
+      "inputs": {
+        "script": "tests/scripts/home_from_save.txt",
+        "up_to_frame": 2100,
+        "note": "the script's inputs up to this frame; the same script, save and RTC drive nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 2100,
+        "directory": "screenshots/melonds/shared_save"
+      },
+      "ours": {
+        "search": [
+          2060,
+          2140
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "the dog's 3D scene: its movements come from the game's random number generator, whose seed holds a time-dependent byte that differs between the two emulators (0x021A28D8: see which-dog; translated code counts no cycles), and melonDS reaches the title 188 frames later; the same dog, drawn differently placed"
+        }
+      ]
+    },
+    {
+      "id": "shared-save-home",
+      "scene": "The Home menu with the dog's portrait, drawn from the save (the touch screen)",
+      "source": "melonDS 1.1 (native)",
+      "url": null,
+      "timestamp": null,
+      "resolution": "256x192 per screen, native",
+      "screens": [
+        "bottom"
+      ],
+      "save": "data/local/shared-save/dog.sav: the backup image tests\\shared-save.cmd makes by playing tests/scripts/first_set.txt headless (the Dachshund bought and brought home); both emulators start from it with the RTC at 2000-01-01T00:10:00",
+      "inputs": {
+        "script": "tests/scripts/home_from_save.txt",
+        "up_to_frame": 2600,
+        "note": "the script's inputs up to this frame; the same script, save and RTC drive nintendogs-tool and tools/melonds-frames"
+      },
+      "reference": {
+        "frame": 2600,
+        "directory": "screenshots/melonds/shared_save"
+      },
+      "ours": {
+        "search": [
+          2560,
+          2640
+        ],
+        "offset": 0,
+        "sequence": 0
+      },
+      "tolerance": 0,
+      "deterministic": false,
+      "masks": [
+        {
+          "screen": "top",
+          "x": 0,
+          "y": 0,
+          "w": 256,
+          "h": 192,
+          "why": "the dog's 3D scene: its movements come from the game's random number generator, whose seed holds a time-dependent byte that differs between the two emulators (0x021A28D8: see which-dog; translated code counts no cycles), and melonDS reaches the title 188 frames later; the same dog, drawn differently placed"
+        }
+      ]
     }
   ],
   "hardware_confirmation": [

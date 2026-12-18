@@ -40,6 +40,10 @@ struct Observer {
     std::vector<u64> snapshot_frames;
     bool snapshot_first_display = false, snapshot_first_swap = false;
     std::filesystem::path report_dir, snapshot_dir;
+    // Play's F9 (MachineOptions::frame_capture_request): the recording the snapshot needs starts at the next VBlank and the capture is written a few frames later, when the
+    // geometry stream of a whole frame has been seen.
+    bool debug_tracking = false, snapshots_asked = false;
+    u64 debug_capture_at = 0;
 
     // Watched guest variables (knowledge/hints/watch.tsv), sampled at every VBlank and kept as runs of equal values.
     struct Watch {

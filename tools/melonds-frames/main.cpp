@@ -48,7 +48,7 @@ constexpr const char* kHarnessVersion = "melonds-frames 1";
 
 struct Options {
     std::string spu_replay, spu_out, spu_writes;
-    std::string rom, script, out = "melonds-frames-out", frames, rtc = "2000-01-01T00:00:00", dump_ram, ram_dump, poke;
+    std::string rom, script, out = "melonds-frames-out", frames, rtc = "2000-01-01T00:00:00", dump_ram, ram_dump, poke, save;
     std::uint64_t until = 0;
     bool hashes = false, verbose = false;
 };
@@ -217,6 +217,7 @@ int main(int argc, char** argv) {
         }
         else if (arg == "--until") o.until = std::stoull(value());
         else if (arg == "--rtc") o.rtc = value();
+        else if (arg == "--save") o.save = value();   // a raw 256 KiB .sav the cartridge starts with (copied; melonDS's writes never reach the file)
         else if (arg == "--dump-ram") o.dump_ram = value();   // ADDRESS,LENGTH: the guest memory at frame 1's end, to out/ram_<address>.bin
         else if (arg == "--ram-dump") o.ram_dump = value();   // FRAME[,FRAME..]: main RAM (4 MiB) after those frames, to out/ram_frame_<N>.bin
         else if (arg == "--poke") o.poke = value();   // FRAME:HEXADDRESS=HEXVALUE,..: main RAM words written after that frame runs. A diagnostic to separate the causes of a difference, never part of a result
@@ -226,7 +227,8 @@ int main(int argc, char** argv) {
         else if (arg == "--hashes") o.hashes = true;
         else if (arg == "--verbose") o.verbose = true;
         else if (arg == "--help" || arg == "-h") {
-            std::puts("usage: melonds-frames --rom FILE.nds [--script FILE] --out DIR [--frames LIST] [--until N] [--hashes] [--rtc YYYY-MM-DDTHH:MM:SS] [--dump-ram ADDRESS,LENGTH]\n"
+            std::puts("usage: melonds-frames --rom FILE.nds [--script FILE] --out DIR [--frames LIST] [--until N] [--hashes] [--rtc YYYY-MM-DDTHH:MM:SS] [--save FILE.sav] [--dump-ram ADDRESS,LENGTH]\n"
+                      "  --save    the raw 256 KiB backup image the cartridge starts with (the file is never written)\n"
                       "  --frames  the frames to write as PNGs: a comma list of N, A-B or A-B/STEP (frame 1 is the first RunFrame), or @FILE holding the list\n"
                       "  --until   the last frame to run (default: the last frame listed or the script's last event plus 60)\n"
                       "  --hashes  write frames.tsv: a hash of both screens for every frame run");
@@ -259,7 +261,7 @@ int main(int argc, char** argv) {
     int year = 2000, month = 1, day = 1, hour = 0, minute = 0, second = 0;
     if (std::sscanf(o.rtc.c_str(), "%d-%d-%dT%d:%d:%d", &year, &month, &day, &hour, &minute, &second) < 3) die("--rtc wants YYYY-MM-DDTHH:MM:SS");
 
-    // The cartridge: a blank 2 Mbit flash save (what the ROM list gives this game code: 256 KiB, erased to FFh).
+    // The cartridge: a 2 Mbit flash save (what the ROM list gives this game code: 256 KiB), erased to FFh or as --save holds it.
     const std::vector<std::uint8_t> rom = read_file(o.rom);
     auto romdata = std::make_unique<std::uint8_t[]>(rom.size());
     std::memcpy(romdata.get(), rom.data(), rom.size());
@@ -267,6 +269,11 @@ int main(int argc, char** argv) {
     cartargs.SRAM = std::make_unique<std::uint8_t[]>(0x40000);
     std::memset(cartargs.SRAM.get(), 0xFF, 0x40000);
     cartargs.SRAMLength = 0x40000;
+    if (!o.save.empty()) {
+        const std::vector<std::uint8_t> save = read_file(o.save);
+        if (save.size() != 0x40000) die("--save wants a raw .sav of 262144 bytes (this game's 2 Mbit flash), not " + std::to_string(save.size()));
+        std::memcpy(cartargs.SRAM.get(), save.data(), save.size());
+    }
     auto cart = NDSCart::ParseROM(std::move(romdata), static_cast<std::uint32_t>(rom.size()), nullptr, std::move(cartargs));
     if (!cart) die("melonDS could not parse the ROM", 3);
     const NDSHeader& header = cart->GetHeader();

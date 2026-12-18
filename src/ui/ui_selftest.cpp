@@ -7,6 +7,8 @@
 #include <format>
 #include <thread>
 
+#include <imgui.h>
+
 #include "common/file.h"
 #include "common/selftest.h"
 #include "system/devices.h"
@@ -17,6 +19,7 @@
 #include "system/devices.h"
 #include "ui/layout.h"
 #include "ui/mic_capture.h"
+#include "ui/overlay.h"
 #include "ui/pen_track.h"
 #include "ui/pointer.h"
 #include "ui/settings.h"
@@ -441,6 +444,22 @@ void ui_selftests(const CheckFn& check) {
             rejects = true;
         }
         check("saves: a file that is not 256 KiB is refused with a message, a missing one gives an erased chip, and a good one loads", rejects && save_load(dir / "missing.sav", false) == std::vector<u8>(kSaveBytes, 0xFF) && save_load(dir / "a.sav", true) == image);
+        {
+            // The overlay's import: a good file replaces the save and the old one is kept as .bak; a bad one leaves the save alone.
+            std::vector<u8> incoming(kSaveBytes, 0x5A);
+            write_file(dir / "incoming.sav", incoming);
+            save_import(dir / "incoming.sav", dir / "a.sav");
+            const bool imported = read_file(dir / "a.sav") == incoming && read_file(dir / "a.sav.bak") == image;
+            bool refused = false;
+            try {
+                save_import(dir / "short.sav", dir / "a.sav");
+            } catch (const Failure&) {
+                refused = true;
+            }
+            check("saves: an import replaces the save, keeps the old one as .bak, and a file of the wrong size is refused without touching the save",
+                  imported && refused && read_file(dir / "a.sav") == incoming && read_file(dir / "a.sav.bak") == image);
+            save_write_atomic(dir / "a.sav", image);
+        }
         Machine m{MachineOptions{}};
         m.card->save.assign(kSaveBytes, 0xFF);
         {
@@ -631,6 +650,98 @@ void ui_selftests(const CheckFn& check) {
             check("microphone meter: it reports the largest sample since the last look, then resets", near(meter, 0.3f, 1e-4f) && cap->meter() == 0.0f);
             check("microphone diagnostic: the report writes counts and levels only (no samples)", j.text().find("input_samples_clipped") != std::string::npos && j.text().size() < 4000);
         }
+    }
+    // ---- the settings overlay, headless: every page draws, paging, a rebinding, the hand-off of the settings and closing (no window, no GPU: a pretend renderer)
+    {
+        ImGuiContext* context = ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(1024, 768);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        io.Fonts->AddFontDefault();
+        auto frame = [&](SettingsOverlay& o) {
+            ImGui::NewFrame();
+            o.draw(1.0f);
+            ImGui::Render();
+            for (ImTextureData* tex : ImGui::GetPlatformIO().Textures)   // the pretend renderer takes every texture as it comes
+                if (tex->Status == ImTextureStatus_WantCreate || tex->Status == ImTextureStatus_WantUpdates) tex->SetTexID(static_cast<ImTextureID>(1)), tex->SetStatus(ImTextureStatus_OK);
+                else if (tex->Status == ImTextureStatus_WantDestroy) tex->SetStatus(ImTextureStatus_Destroyed);
+            return ImGui::GetDrawData()->CmdListsCount;
+        };
+        Settings start;
+        SettingsOverlay o(start);
+        o.sync(start);
+        o.set_open(true);
+        int drawn = 0;
+        for (int page = 0; page < SettingsOverlay::kPages; ++page) {
+            o.open_page(page);
+            drawn += frame(o) > 0 && frame(o) > 0;
+        }
+        check(std::format("overlay: every one of the {} pages draws ({} did)", SettingsOverlay::kPages, drawn), drawn == SettingsOverlay::kPages);
+        Settings taken;
+        check("overlay: drawing the pages changes no setting", !o.take_settings(taken));
+        o.open_page(4);
+        frame(o);
+        o.begin_button_binding(0, false);   // DS A on the keyboard
+        check("overlay: choosing a binding's box asks the main thread for the next key", o.capturing());
+        o.deliver_capture("key:K");
+        frame(o);
+        const bool rebound = o.take_settings(taken);
+        check(std::format("overlay: the key delivered for a rebinding binds DS A to it (key_overrides A = '{}')", taken.key_overrides.contains("A") ? taken.key_overrides.at("A") : ""),
+              rebound && taken.key_overrides.contains("A") && taken.key_overrides.at("A") == "K" && !o.capturing());
+        o.sync(taken);
+        frame(o);
+        o.begin_button_binding(7, true);    // Select on the gamepad: a key is the wrong kind
+        o.deliver_capture("key:J");
+        frame(o);
+        check("overlay: a key delivered for a gamepad box changes nothing", !o.take_settings(taken));
+        o.begin_button_binding(7, true);
+        o.deliver_capture("pad:leftstick");
+        frame(o);
+        check("overlay: a gamepad button delivered for a gamepad box binds it", o.take_settings(taken) && taken.pad_overrides.contains("Select") && taken.pad_overrides.at("Select") == "leftstick");
+        o.begin_button_binding(1, false);
+        o.deliver_capture("");
+        frame(o);
+        check("overlay: an empty delivery (Escape) cancels the rebinding", !o.take_settings(taken) && !o.capturing());
+        // Paging with Page Down from the Controls page (4) lands on Profile and clock (5): its name field's text is the profile's.
+        io.AddKeyEvent(ImGuiKey_PageDown, true);
+        frame(o);
+        io.AddKeyEvent(ImGuiKey_PageDown, false);
+        frame(o);
+        o.request_back();
+        frame(o);
+        check("overlay: Escape (request_back) closes it when no popup is open", !o.is_open());
+        Settings profile = start;
+        profile.profile.nickname = "Rex";
+        check("overlay: a changed owner profile needs a restart, a changed layout does not", !restart_reason(start, profile).empty() && restart_reason(start, [&] { Settings s = start; s.layout.gap = 8; return s; }()).empty());
+        ImGui::DestroyContext(context);
+    }
+    // ---- the settings file: the fields phase 3 added survive a round trip; a bad one is refused
+    {
+        Settings s;
+        s.fullscreen_mode = FullscreenMode::exclusive;
+        s.display = 1;
+        s.pad_overrides["A"] = "a,rightstick";
+        s.lid_key = "L";
+        s.lid_pad = "misc1";
+        s.blow_pad = "paddle1";
+        s.push_to_talk_pad = "leftshoulder";
+        s.audio_device = "Speakers";
+        s.profile = {"Mária", 12, 31, 11, 2};
+        s.original = false;
+        const Settings back = settings_from_json(settings_to_json(s));
+        check("settings: the display, gamepad, action, audio device, owner profile and Original fields survive the file",
+              back.fullscreen_mode == FullscreenMode::exclusive && back.display == 1 && back.pad_overrides == s.pad_overrides && back.lid_key == "L" && back.lid_pad == "misc1" &&
+                  back.blow_pad == "paddle1" && back.push_to_talk_pad == "leftshoulder" && back.audio_device == "Speakers" && back.profile.nickname == "Mária" && back.profile.birth_month == 12 &&
+                  back.profile.birth_day == 31 && back.profile.colour == 11 && back.profile.language == 2 && !back.original);
+        bool refused_date = false, refused_name = false, refused_pad = false;
+        try { settings_from_json(R"({"profile":{"birth_month":2,"birth_day":30}})"); } catch (const Failure&) { refused_date = true; }
+        try { settings_from_json(R"({"profile":{"nickname":"ABCDEFGHIJK"}})"); } catch (const Failure&) { refused_name = true; }
+        try { settings_from_json(R"({"buttons":{"pad":{"Turbo":"a"}}})"); } catch (const Failure&) { refused_pad = true; }
+        check("settings: 30 February, an 11-character name and a gamepad binding for no DS button are refused", refused_date && refused_name && refused_pad);
+        check("settings: the firmware's name is UTF-16 (Mária is 5 characters) and longer names are cut at 10", utf16_nickname("Mária", 10) == u"Mária" && utf16_nickname("ABCDEFGHIJKL", 10).size() == 10);
     }
 }
 

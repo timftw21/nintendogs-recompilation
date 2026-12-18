@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include "common/bytes.h"
@@ -37,7 +38,11 @@ public:
     void play_blow(u64 start_cycle, u64 duration_cycles, float level);
 
     // The player's keys (any thread): the clips are loaded before the machine runs; a request plays one from the next conversion on; the blow lasts as long as it is held.
-    void set_clip_bank(std::vector<std::shared_ptr<const MicClip>> bank) { bank_ = std::move(bank); }
+    // Any thread: the overlay binds clips while the game runs (the lock is taken only when a clip is played).
+    void set_clip_bank(std::vector<std::shared_ptr<const MicClip>> bank) {
+        std::lock_guard lock(bank_lock_);
+        bank_ = std::move(bank);
+    }
     void request_clip(int index) { pending_clip_.store(index, std::memory_order_release); }
     void set_blow_held(bool held) { blow_held_.store(held, std::memory_order_release); }
     void set_blow_level(float level) { blow_level_.store(level, std::memory_order_relaxed); }
@@ -78,6 +83,7 @@ private:
 
     MicSource* source_ = nullptr;
     std::vector<Event> events_;
+    std::mutex bank_lock_;
     std::vector<std::shared_ptr<const MicClip>> bank_;
     std::atomic<int> pending_clip_{-1};
     std::atomic<bool> blow_held_{false};

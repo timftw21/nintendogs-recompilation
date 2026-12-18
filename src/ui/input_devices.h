@@ -27,7 +27,10 @@ private:
 // The open gamepads: their buttons as DS buttons, and the pointer's stick, press and centre.
 class Gamepads {
 public:
-    void configure(const Settings& settings) { settings_ = settings; }
+    // The layout and the overrides (settings.json, buttons.pad and the actions' pad buttons); a gamepad button name SDL does not know is an error naming it.
+    void configure(const Settings& settings);
+    // An extra action's gamepad button is held on any pad.
+    bool action_held(ExtraAction action) const;
     void open_all();
     void added(SDL_JoystickID id);
     void removed(SDL_JoystickID id);
@@ -43,6 +46,12 @@ public:
 private:
     std::vector<std::pair<SDL_JoystickID, SDL_Gamepad*>> pads_;
     Settings settings_;
+    struct Override {
+        u16 button;
+        std::vector<SDL_GamepadButton> buttons;
+    };
+    std::vector<Override> overrides_;
+    std::array<std::vector<SDL_GamepadButton>, static_cast<size_t>(ExtraAction::Count)> actions_;
     bool centre_ = false;
 };
 

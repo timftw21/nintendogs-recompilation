@@ -72,8 +72,14 @@ float Mic::held_blow(u64 cycle) {
 }
 
 float Mic::signal(u64 cycle) {
-    if (const int request = pending_clip_.exchange(-1, std::memory_order_acq_rel); request >= 0 && static_cast<size_t>(request) < bank_.size() && bank_[static_cast<size_t>(request)])
-        play_clip(cycle, bank_[static_cast<size_t>(request)], 1.0f);
+    if (const int request = pending_clip_.exchange(-1, std::memory_order_acq_rel); request >= 0) {
+        std::shared_ptr<const MicClip> clip;
+        {
+            std::lock_guard lock(bank_lock_);
+            if (static_cast<size_t>(request) < bank_.size()) clip = bank_[static_cast<size_t>(request)];
+        }
+        if (clip) play_clip(cycle, clip, 1.0f);
+    }
     float v = source_ ? source_->read(cycle) : 0.0f;
     for (size_t i = 0; i < events_.size();) {
         const Event& e = events_[i];

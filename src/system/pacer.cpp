@@ -50,6 +50,7 @@ void Pacer::start(bool paced) {
     horizon_ns_ = 0;
     started_.store(true, std::memory_order_release);
     lateness_us_.clear();
+    published_.store(0, std::memory_order_release);
     lateness_us_.reserve(1 << 20);
 }
 
@@ -104,6 +105,7 @@ void Pacer::note_vblank(u64 cycles) {
     if (!paced_ || lateness_us_.size() >= lateness_us_.capacity()) return;
     const float late = static_cast<float>(static_cast<double>(now_ns() - ns_from_virtual(cycles)) / 1e3);
     lateness_us_.push_back(late);
+    published_.store(lateness_us_.size(), std::memory_order_release);   // another thread (F10) may read the series up to here
     if (late > worst_[4].us) {
         worst_[4] = {vblanks_.load(std::memory_order_relaxed), late};
         for (int i = 4; i > 0 && worst_[i].us > worst_[i - 1].us; --i) std::swap(worst_[i], worst_[i - 1]);

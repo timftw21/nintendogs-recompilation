@@ -50,17 +50,26 @@ buttons by position (east is A, as on the DS) or, with `buttons.gamepad_layout` 
 the right stick moves a pointer over the bottom screen (faster the further you push), either trigger presses, a click of the right stick recentres it. The stylus is drawn over the screen and
 hides after three idle seconds.
 
+**The settings (F1).** F1, or a gamepad's Back and Start together (or its Guide button), opens the settings over the game and pauses it: display and screen layout, touch and the cursor,
+the microphone (device, gain with a live meter, noise gate, push-to-talk, recording voice clips), sound, the controls (every DS button, the lid, blow and push-to-talk on the keyboard
+and on a gamepad), your DS profile (name, birthday, favourite colour, language: used at the next start, with a Restart button) and the game's clock, importing and exporting the save,
+enhancements, and an advanced view. Use the mouse, or the arrow keys and Enter (a gamepad's D-pad and A); Page Up and Page Down (or the shoulder buttons) change the page; Escape (B)
+or F1 closes it. Changes apply at once and are saved.
+
 **Keys while playing.**
 
 | Key | What it does |
 |---|---|
+| F1 | the settings (above) |
 | F2 | pause the game's clock (the real-time clock keeps going) |
 | F3 | next layout: vertical, horizontal, focus, single, separate windows |
-| F4 | close or open the lid |
+| F4 | close or open the lid (rebind it in the settings) |
 | F5 | swap which screen is the large one (focus), the shown one (single) or the left one (horizontal) |
 | F6 | rotate the picture a quarter turn |
 | F7 | next filter: nearest, sharp bilinear, bilinear |
 | F8 | whole-number scaling on or off (Ctrl+F8: VSync on or off) |
+| F9 | debug: capture the next frame in `data\local\debug` (every line, layer and polygon; `nintendogs-tool frame <folder>` reads it) |
+| F10 | debug: capture 5 seconds of performance in `data\local\debug` |
 | F11 | full screen |
 | F12 | screenshot of both screens, 256x384, in `data\user\screenshots` |
 | [ and ] | gap between the screens, 2 pixels at a time |
@@ -69,8 +78,9 @@ hides after three idle seconds.
 
 Everything above is kept in `data\user\settings.json`, which you may edit while the game is closed (a wrong value is an error that names it; delete the file to start again).
 
-**Saves.** The game's save is a plain 256 KiB `.sav` in `data\user\save\nintendogs.sav`, the same format flash carts and emulators use, written as soon as the game finishes saving. **The clock.**
-The game sees your PC's clock; `clock.offset_seconds` in the settings shifts it.
+**Saves.** The game's save is a plain 256 KiB `.sav` in `data\user\save\nintendogs.sav`, the same format flash carts and emulators use, written as soon as the game finishes saving. The
+Saves page imports one (the current save is kept as `nintendogs.sav.bak` and the game restarts) or exports a copy. **The clock.** The game sees your PC's local time, as a DS shows the
+time where you are; the Profile and clock page (or `clock.offset_seconds` in the settings) shifts it, at once.
 
 **Sound.** The game's sound plays on your default output device; F2 mutes it with the pause. `audio.volume` (0 to 1), `audio.enabled` and `audio.latency_ms` (how much sound is kept ready, 60 by
 default; raise it if you hear gaps) are in the settings. `Play.cmd --no-audio` starts without a device.
@@ -117,6 +127,9 @@ the input is unsupported, 2 on a usage error and 3 on an internal error.
 | `touch --sweep` | puts the stylus on every pixel of the touch screen and checks that the game's own translated touch conversion gives the pixel back |
 | `sound --check` | replays the game's sound register writes through our mixer and through melonDS's and checks that the output is the same, sample for sample (`tests\sound-check.cmd`) |
 | `audio` | renders and analyses sound offline, makes synthetic test clips for the microphone (`--make-clip`), and writes what the game read from the microphone (`--mic`) |
+
+The tests in `tests\` play the game against melonDS 1.1 (`first-set.cmd`: the first 43 reference scenes; `shared-save.cmd`: both emulators started from one save with a dog), check
+saving (`saves.cmd`), the window's live input (`inject.cmd`) and the sound (`sound-check.cmd`).
 
 ## Legal
 

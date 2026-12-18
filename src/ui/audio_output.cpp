@@ -28,7 +28,18 @@ bool AudioOutput::open(const Settings& settings, std::string& why) {
     spec.format = SDL_AUDIO_S16;
     spec.channels = 2;
     spec.freq = kRate;
-    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &AudioOutput::callback, this);
+    SDL_AudioDeviceID device = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    if (!settings.device.empty()) {
+        int count = 0;
+        SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count);
+        for (int i = 0; ids && i < count; ++i)
+            if (const char* name = SDL_GetAudioDeviceName(ids[i]); name && std::string_view(name).find(settings.device) != std::string_view::npos) {
+                device = ids[i];
+                break;
+            }
+        SDL_free(ids);
+    }
+    stream_ = SDL_OpenAudioDeviceStream(device, &spec, &AudioOutput::callback, this);
     if (!stream_) {
         why = SDL_GetError();
         return false;
@@ -75,13 +86,13 @@ void AudioOutput::write_frame(u32 packed) {
 }
 
 void AudioOutput::push(u16 left, u16 right) {
-    if (!stream_ || paused_.load(std::memory_order_relaxed)) return;
+    if (paused_.load(std::memory_order_acquire) || !stream_) return;
     const u32 l = static_cast<u16>(audio_sample_from_10bit(left)), r = static_cast<u16>(audio_sample_from_10bit(right));
     write_frame(l | (r << 16));
 }
 
 void AudioOutput::idle(u64 steps, u16 left, u16 right) {
-    if (!stream_ || paused_.load(std::memory_order_relaxed)) return;
+    if (paused_.load(std::memory_order_acquire) || !stream_) return;
     const u32 l = static_cast<u16>(audio_sample_from_10bit(left)), r = static_cast<u16>(audio_sample_from_10bit(right));
     const u32 packed = l | (r << 16);
     for (u64 i = 0; i < steps && i < kRing; ++i) write_frame(packed);

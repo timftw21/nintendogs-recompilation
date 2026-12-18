@@ -9,6 +9,7 @@
 #include "system/devices.h"
 #include "system/mic.h"
 #include "system/firmware.h"
+#include "common/local_time.h"
 
 namespace ndogs {
 
@@ -219,12 +220,12 @@ u64 seconds_from_civil(u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s) {
 }
 
 // The current RTC time in seconds since 2000-01-01: the time at power on plus the virtual time, and what the game set.
-// In play the RTC is the host clock (UTC, seconds since 2000-01-01) plus the setting's offset, and stays host time while the virtual clock is paused; a headless run counts from its
+// In play the RTC is the host's local time (seconds since 2000-01-01, as a DS's clock is set where its owner is) plus the setting's offset, and stays host time while the virtual clock is paused; a headless run counts from its
 // --rtc time by the virtual clock, so that runs repeat.
 u64 rtc_base(Machine& m) {
     if (m.options.rtc_host_clock) {
-        const s64 host = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count() - 946684800ll;
-        return static_cast<u64>(host + m.options.rtc_host_offset_seconds);
+        const s64 offset = m.options.rtc_live_offset ? m.options.rtc_live_offset->load(std::memory_order_relaxed) : m.options.rtc_host_offset_seconds;
+        return static_cast<u64>(host_local_seconds_since_2000() + offset);
     }
     return m.options.rtc_start_seconds + m.now / kMasterClockHz;
 }

@@ -739,10 +739,39 @@ Yes/No) and "This dog's name is now ...". A synthetic voice clip (formant synthe
 name!" (from the home save, whistle at frame 2,800 of `home_from_save.txt`, the prompt came by frame 7,400, Begin Audio Input at about 9,800). The speech-start and blow detection thresholds were not found: the voice module's globals sit at 0x02154600-0x021546C4 (the module's init is
 0x02096ee0) and its code was not read. The scene also found a write-only read: the SDK reads POLYGON_ATTR back after writing it (0x020839bc): the geometry command ports now read 0 (`platform-bindings.tsv`).
 
+## Findings from step 5, phase 3: the settings overlay, captures and one save in both emulators (2026-12-17; the installer window is deferred)
+
+**The live-tap failure of the phase 2 review.** `tests\inject.cmd` failed once (both scripts missed a tap at the first kennel dialog) while the machine's owner was using it, and passed twice the
+next day with and without sound (the same build). The injected events went through the window's own event loop together with the host's real input: a focus change released the injected
+stylus and keys (`SDL_EVENT_WINDOW_FOCUS_LOST`), and the real mouse moving over the window moved it. An injected run now ignores the host's own mouse, keyboard, touch, pen and gamepad input
+and focus changes (the injected events carry their own device id) and counts what it ignored (`nintendogs.json` `inject_ignored`); the first run after the change counted one focus loss, and the review's full run (the machine in use) 343 host input events and 2 focus losses, and
+both passed. Not proven to be the only cause of the earlier failure, but the one that fits. The marks run's live save now differs from the scripted one (it matched in phase 1; the test expects but does not require it): the puppies are seeded from timing.
+
+**The overlay.** `src/ui/overlay.*` (pure Dear ImGui, in the core) runs on the presenter's thread inside its pass (`PresenterOverlay`, `src/graphics/overlay_layer.*` in the game executable:
+the SDL3 platform backend fed with events the main thread queues, the Vulkan backend drawing after the screens; ImGui's texture uploads take the queue lock). Opening it pauses the pacer
+and the sound (`--overlay-page 3 --overlay-hold 2000`: the game stayed at VBlank 1 for 2.0 s and resumed on time) and releases held input. Settings changes are applied by the main thread:
+a new audio device reopens the output while paused (the sink looks at its pause flag before its stream, so the emulation thread never touches a closing stream), the clip bank is swapped
+under a lock taken only when a clip plays, the clock offset is an atomic the RTC reads at each access. The owner profile goes into the synthesised firmware at boot (play only: test runs
+keep the defaults), so a change offers a restart (the process starts itself again with its own command line). A save import is checked, applied after the writer has finished, and keeps
+the old save as `.bak` (`save_import`, selftested). `selftest` draws all nine pages headless and drives the rebinding path (9 checks).
+
+**The RTC is local time.** Play's RTC was the host's UTC; a DS's clock is set to where its owner is, so it is now the host's local time (`common/local_time.h`) plus the offset. A save
+made before this change sees the clock move by the time zone once.
+
+**F9 and F10.** F9 arms the observer at the next VBlank and writes a snapshot-format capture three VBlanks later to `data/local/debug/frame_<n>_f9` (with `pixel.tsv`, the screen pixel
+under the mouse); `nintendogs-tool frame` reads it (frame 204 of a live run: 9 polygons, both engines). F10 samples the emulation thread's instruction pointer for 5 s (23,013 samples) and
+writes VBlank lateness, hitches, thread load and the top guest functions to `data/local/debug/perf_<time>.json`. The presenter's CPU time read 0 s over 5 s: GetThreadTimes charges at the
+clock tick and that thread runs in short bursts.
+
+**One save in both emulators** (`tests\shared-save.cmd`; `tools/melonds-frames --save`). The save `first_set.txt` makes (a Dachshund) loads in both: the dog, its coat and its portrait are
+the same, and the four shared-save scenes match on the touch screen (4 of 4). The top screen's 3D dog does not: melonDS shows the title 188 frames later (our frames 184-185 equal its
+372-373, the only identical top screens), and from then on the dog walks differently. Starting melonDS's RTC 3 s earlier changes nothing; the movements come from the same random number
+generator as the kennel's puppies, seeded with a time-dependent byte (0x021A28D8). The 3D dog is masked with that reason until the two runs' game states agree (card and CPU timing: step 6).
+
 ## Open items
 
 - Step 5 phase 2, not done (stopped early at the coordinator's request): the 10-minute paced run (`nintendogs --inject tests/scripts/first_set.txt --frames 36000 --exit --no-save-settings --save-file data/local/playtest/run10.sav --mic-diagnostic data/local/playtest/mic-diagnostic10.json --pacing-trace data/local/playtest/pacing10.tsv`, then read `data/local/reports/nintendogs.json` `audio`, `microphone` and `worst_vblanks`); the game's speech-start and blow thresholds (the voice module around 0x02096ee0 and its globals at 0x02154600-0x021546C4 were not read); the name-teaching scenario as a test and in the melonDS comparison (dropped from phase 2); the sequencer's first two notes differ between emulators (pitch and length: cause not found).
-- Step 5 phase 2 review: `tests\inject.cmd` fails. Both live runs (edges and marks) miss one tap on the first kennel dialog, the frame-1,890 screenshot is one dialog behind the scripted run, and everything after it differs. The scripted runs, the frame hashes (9,200 frames, window against headless), `tests\saves.cmd` and first-set 43/43 pass. The kennel is where the game starts sampling the microphone (frame 1,137), and AUX conversions now go through `Mic::convert`. A PS4 controller was connected to the host during the run. The cause is not found.
+- Step 5 phase 2 review (resolved in phase 3, see its findings): `tests\inject.cmd` fails. Both live runs (edges and marks) miss one tap on the first kennel dialog, the frame-1,890 screenshot is one dialog behind the scripted run, and everything after it differs. The scripted runs, the frame hashes (9,200 frames, window against headless), `tests\saves.cmd` and first-set 43/43 pass. The kennel is where the game starts sampling the microphone (frame 1,137), and AUX conversions now go through `Mic::convert`. A PS4 controller was connected to the host during the run. The cause is not found.
 - Display capture runs (427 captures in the first 9,150 frames);  `run --no-render` keeps the old stop at the first one.
 - Step 5 phase 1 left: the controller pointer, touch screen and pen are untested on real devices here; the first-tap failures of the earliest live runs have no proven cause (see the findings above). The review items (save failures shown and retried; the queue lock measured) are closed in phase 2.
 - Step 5's audio comparison against hardware captures can also overturn the GetVolumeTable fitted step (`bios_tables.tsv`).

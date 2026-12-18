@@ -65,7 +65,7 @@ SDL 3.4.14 (Simple DirectMedia Layer; the Windows x64 headers, import library an
 Dear ImGui 1.93.0 (core, the SDL3 platform backend and the Vulkan renderer backend; compiled in)
   Pin:      third_party/imgui/VERSION.txt (provenance, SHA-256 of every file)
   Licence:  MIT (third_party/imgui/LICENSE.txt)
-  Used by:  nintendogs only: the settings overlay (step 5 phase 3). The sources are pinned and built in phase 1; nothing draws with them yet.
+  Used by:  the core (imgui_core: the settings overlay's pages, which nintendogs-tool selftest draws headless) and nintendogs (with the SDL3 and Vulkan backends: the overlay in the window).
 
 No other third-party code is part of the project yet. Dependencies join this file, with
 their exact versions, sources and checksums, when they are added (DESIGN.txt section 9).

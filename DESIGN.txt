@@ -239,8 +239,9 @@ translated code.
   amplifiers and the microphone gain, LEDs, a battery that is always good),
   the firmware flash (the synthesised image above) and the touch-screen
   controller, whose AUX channel is the microphone (sections 14 and 15).
-- RTC: date and time from the host clock, with an optional offset (section
-  11). Nintendogs measures real time between sessions (the dogs get hungry,
+- RTC: date and time from the host's local time (a DS's clock is set where
+  its owner is), with an optional offset (section 11) that applies at once.
+  Nintendogs measures real time between sessions (the dogs get hungry,
   thirsty and dirty while the console is off), so the clock is gameplay state.
 - Sound: 16 channels and two capture units (section 5).
 - Wireless (ARM7): Nintendogs uses local wireless for Bark Mode. Emulate the
@@ -410,7 +411,11 @@ firmware with our user settings, the same RTC, save and input script) and
 writes frames. compare aligns scenes by identical frames rather than frame
 numbers, because translated code takes no time and loads finish sooner.
 Content seeded from timing (the kennel's puppies) cannot match another
-emulator exactly; it is masked, with the reason.
+emulator exactly; it is masked, with the reason. tests\shared-save.cmd starts
+both emulators from one save that holds a dog (made by playing the first
+set's script): the touch screen and the dog's portrait match, while the dog's
+3D movements follow the same timing-seeded generator and stay masked until
+the two runs' game states agree (step 6).
 
 Collect references in the order the recompilation reaches scenes. The first
 set covers what boot shows: the startup logos, the title screen, the kennel
@@ -662,7 +667,8 @@ Use Dear ImGui with its SDL3 and Vulkan backends. The installer
 ROM. It shows verification and progress, and explains every failure in plain
 words (including a trimmed, encrypted or different dump).
 
-In game, a settings overlay (F1 or a controller shortcut) provides:
+In game, a settings overlay (F1, or a controller's Back and Start together or
+its Guide button) provides:
 - display: window, borderless or fullscreen, monitor, VSync, the screen layout
   (section 13), 3D resolution scale (1x is the reference), integer scaling
   and filtering;
@@ -670,7 +676,8 @@ In game, a settings overlay (F1 or a controller shortcut) provides:
 - microphone: input device, gain with a live meter, noise gate, push-to-talk
   and voice clips (section 15);
 - owner profile: the synthesised firmware's name, birthday, favourite colour
-  and language;
+  and language (the game reads them at power on: a change offers a restart;
+  test runs keep the defaults so that they repeat);
 - clock: host time or host time with an offset. Nintendogs ties the dogs'
   needs to real time, so the setting shows the guest date and time and says
   so;
@@ -679,16 +686,29 @@ In game, a settings overlay (F1 or a controller shortcut) provides:
 - controller and keyboard remapping for the DS buttons, the lid, the stylus,
   the blow action and voice clips, with a choice between Nintendo label
   layout and positional layout;
-- save import and export (raw .sav) and game-file status.
+- save import and export (raw .sav) and game-file status. An import is checked
+  (256 KiB), applied once the game has stopped and its save writer finished,
+  keeps the save it replaces as nintendogs.sav.bak, and restarts the game.
 Support keyboard, mouse and controller navigation, persistent settings,
 restore-defaults and clear errors. Opening the overlay pauses the virtual
 clock and mutes audio; the RTC keeps host time, as it does while a DS sleeps.
+The game takes no input while it is open (what is held is released).
 Keep diagnostics in a separate advanced view, which can also record an input
-script from play. Two keys take debug captures for later analysis, in
-data/local/debug: F9 the next frame (graphics: every line, layer, polygon and
-texel owner, following the pixel under the mouse) and F10 five seconds of
-performance (frame times, zones, sampled stacks, GPU time, hitches). Until
-pressed they cost a load per zone.
+script from play (data/user/scripts). Two keys take debug captures for later
+analysis, in data/local/debug: F9 the next frame (a capture in the snapshot
+format that `frame` reads: every line, layer, polygon and texel owner, with
+the pixel under the mouse in pixel.tsv) and F10 five seconds of performance
+(VBlank timing, hitches, thread load and the emulation thread's instruction
+pointer sampled 5,000 times a second and mapped to guest functions; GPU time
+and per-zone timing in play come with step 6). Until pressed they cost a load
+per VBlank.
+
+The overlay's pages are pure Dear ImGui over the settings model (src/ui/
+overlay.*, in the shared core): they run on the presenter's thread inside its
+pass, edit a working copy and hand changes to the main thread, which applies
+and saves them; the ImGui backends are the game executable's alone
+(src/graphics/overlay_layer.*). selftest draws every page headless and
+exercises the rebinding path.
 
 12. Enhancements
 
@@ -762,11 +782,12 @@ the window layout.
 - Screenshots: F12 saves both screens stacked at native resolution (256x384)
   and, optionally, each screen alone and the window as shown.
 - Layout, gap, rotation, filter, window sizes and positions persist in
-  data/user/settings.json. Hotkeys: F2 pauses the virtual clock, F3 cycles
-  layouts, F4 closes or opens the lid, F5 swaps the focus or single screen, F6
-  rotates, F7 cycles filters, F8 toggles integer scaling (Ctrl+F8 VSync), F11
-  toggles full screen, F12 takes a screenshot (data/user/screenshots), and [
-  and ] change the gap.
+  data/user/settings.json. Hotkeys: F1 opens the settings overlay, F2 pauses
+  the virtual clock, F3 cycles layouts, F4 closes or opens the lid (a
+  bindable key), F5 swaps the focus or single screen, F6 rotates, F7 cycles
+  filters, F8 toggles integer scaling (Ctrl+F8 VSync), F9 and F10 take the
+  debug captures (section 11), F11 toggles full screen, F12 takes a
+  screenshot (data/user/screenshots), and [ and ] change the gap.
 
 14. Touch screen and mouse cursor
 

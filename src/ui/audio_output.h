@@ -23,13 +23,15 @@ public:
         bool enabled = true;
         float volume = 1.0f;          // 0..1
         u32 target_latency_ms = 60;   // the ring's fill the callback steers to
+        std::string device;           // a part of an output device's name; empty: the default device
     };
     AudioOutput() = default;
     ~AudioOutput() override;
     AudioOutput(const AudioOutput&) = delete;
     AudioOutput& operator=(const AudioOutput&) = delete;
 
-    // Opens the default playback device (SDL_INIT_AUDIO must be on). Returns false with `why` set when there is none; the sink then still accepts samples and drops them.
+    // Opens the playback device (the first whose name holds settings.device, else the default; SDL_INIT_AUDIO must be on). Returns false with `why` set when there is none; the
+    // sink then still accepts samples and drops them. The main thread may close and open it again while it is paused (the emulation thread then touches nothing but the pause).
     bool open(const Settings& settings, std::string& why);
     void close();
     bool is_open() const { return stream_ != nullptr; }

@@ -10,6 +10,7 @@ MicCapture::MicCapture(std::unique_ptr<MicBackend> backend) : backend_(std::move
 MicCapture::~MicCapture() { finish(last_sampling_seen_ > 0 ? last_sampling_seen_ : 0); }
 
 void MicCapture::configure(const Config& config) {
+    if (config.device != config_.device) reopen_ = true;   // the next update closes the open device; the one after opens the new one
     config_ = config;
     gain_.store(std::max(0.0f, config.gain), std::memory_order_relaxed);
     gate_.store(std::clamp(config.gate, 0.0f, 1.0f), std::memory_order_relaxed);
@@ -60,18 +61,38 @@ void MicCapture::update(double host_seconds, u64 game_conversions, bool ptt_held
     }
     game_sampling_ = host_seconds - last_sampling_seen_ <= kCloseGraceSeconds;
     ptt_held_ = ptt_held;
-    const bool want = config_.enabled && game_sampling_ && (!config_.push_to_talk || ptt_held);
+    if (reopen_ && open()) close_device(host_seconds, "the device was changed in the settings");
+    reopen_ = false;
+    const bool want = (config_.enabled && game_sampling_ && (!config_.push_to_talk || ptt_held)) || recording_.load(std::memory_order_relaxed);
     if (want && !open()) open_device(host_seconds);
     else if (!want && open()) close_device(host_seconds, !config_.enabled ? "the microphone was turned off in the settings" : !game_sampling_ ? "the game stopped sampling" : "the push-to-talk key was released");
 }
 
 void MicCapture::finish(double host_seconds) { close_device(host_seconds, "the run ended"); }
 
+void MicCapture::start_recording() {
+    rec_count_.store(0, std::memory_order_relaxed);
+    recording_.store(true, std::memory_order_release);
+}
+
+std::vector<float> MicCapture::stop_recording() {
+    recording_.store(false, std::memory_order_release);
+    const u32 n = rec_count_.load(std::memory_order_acquire);
+    return std::vector<float>(rec_.begin(), rec_.begin() + n);
+}
+
 // The recording thread: gain, a per-block noise gate with a short hold, the meter and the per-second record, then the ring.
 void MicCapture::deliver(const float* samples, size_t count) {
     const float gain = gain_.load(std::memory_order_relaxed), gate = gate_.load(std::memory_order_relaxed);
     for (size_t i = 0; i < count; ++i) {
         const float raw = samples[i];
+        if (recording_.load(std::memory_order_relaxed)) {
+            const u32 n = rec_count_.load(std::memory_order_relaxed);
+            if (n < rec_.size()) {
+                rec_[n] = std::clamp(raw * gain, -1.0f, 1.0f);
+                rec_count_.store(n + 1, std::memory_order_release);
+            }
+        }
         if (std::fabs(raw) >= 0.999f) input_clipped_.fetch_add(1, std::memory_order_relaxed);
         block_[block_fill_++] = raw * gain;
         if (block_fill_ < kBlockSamples) continue;

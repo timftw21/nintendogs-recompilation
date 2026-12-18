@@ -21,6 +21,9 @@ inline constexpr u32 kSaveBytes = 256 * 1024;
 std::vector<u8> save_load(const std::filesystem::path& file, bool must_exist);
 // Writes `image` to `file` atomically (a temporary file in the same folder, flushed, then moved over `file`).
 void save_write_atomic(const std::filesystem::path& file, const std::vector<u8>& image);
+// The overlay's import (run after the game has stopped and its writer has finished): `from` is checked as save_load does, the save in use is kept as `to`.bak, and `from` replaces it
+// atomically. Fails naming what is wrong, leaving `to` as it was.
+void save_import(const std::filesystem::path& from, const std::filesystem::path& to);
 
 class SaveWriter {
 public:

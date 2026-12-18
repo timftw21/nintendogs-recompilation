@@ -47,13 +47,16 @@ public:
     Stats stats() const;
     // The lateness of every VBlank so far, microseconds (host time minus due time), for a trace file.
     const std::vector<float>& series() const { return lateness_us_; }
+    // The same from another thread while the game runs: the count written so far and the (reserved, never moving) storage.
+    u64 lateness_published() const { return published_.load(std::memory_order_acquire); }
+    const float* lateness_data() const { return lateness_us_.data(); }
 
 private:
     std::atomic<s64> origin_ns_{0};   // the host time of virtual cycle 0
     bool paced_ = true;
     s64 horizon_ns_ = 0;   // events due before this host time fire without a wait (the batch)
     std::atomic<bool> paused_{false}, aborting_{false}, started_{false};
-    std::atomic<u64> vblanks_{0}, beats_{0};
+    std::atomic<u64> vblanks_{0}, beats_{0}, published_{0};
     s64 paused_at_ = 0;
     u64 resyncs_ = 0, waits_ = 0;
     std::vector<float> lateness_us_;

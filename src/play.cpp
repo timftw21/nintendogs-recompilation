@@ -44,6 +44,8 @@ options for tests (they run the game without a player):
   --screens list      frames whose two screens are saved as 256x192 PNGs, as the presenter received them (script mode; `nintendogs-tool compare` reads them)
   --cursor-at X,Y     draw the stylus at that screen pixel   --swap   the top screen is the large, shown or left one
   --rtc YYYY-MM-DDTHH:MM:SS   the RTC at power on (script mode)   --hidden   do not show the window   --no-save-settings   --no-audio   --no-mic   --mic-diagnostic [file]   --vk-validation
+  --overlay-page N   open the settings overlay (F1) on page N at the start: 0 Display, 1 Touch, 2 Microphone, 3 Audio, 4 Controls, 5 Profile and clock, 6 Saves, 7 Enhancements, 8 Advanced
+  --overlay-hold MS   close that overlay again after MS milliseconds (the report's "overlay" says which VBlanks it was open between: a test of the pause)
   --touch-trace file   a TSV of the touch controller's conversions and EXTKEYIN reads (with --touch-trace-frames A-B)
 )";
 
@@ -161,6 +163,8 @@ int main(int argc, char** argv) {
         else if (arg == "--settings") args.settings_file = value("--settings");
         else if (arg == "--no-save-settings") args.no_save_settings = true;
         else if (arg == "--hidden") args.hidden = true;
+        else if (arg == "--overlay-page") args.overlay_page = std::atoi(value("--overlay-page").c_str());
+        else if (arg == "--overlay-hold") args.overlay_hold_ms = std::atoi(value("--overlay-hold").c_str());
         else if (arg == "--no-audio") args.no_audio = true;
         else if (arg == "--no-mic") args.no_mic = true;
         else if (arg == "--mic-diagnostic") args.mic_diagnostic = (i + 1 < argc && argv[i + 1][0] != '-') ? argv[++i] : "data/user/mic-diagnostic.json";

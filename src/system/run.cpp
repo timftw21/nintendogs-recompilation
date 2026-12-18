@@ -644,6 +644,11 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         mo.present_ring = play->ring;
         mo.rtc_host_clock = play->rtc_host_clock;
         mo.rtc_host_offset_seconds = play->rtc_offset_seconds;
+        mo.rtc_live_offset = play->rtc_live_offset;
+        mo.owner_profile = play->owner_profile;
+        mo.frame_capture_request = play->frame_capture_request;
+        mo.debug_pixel = play->debug_pixel;
+        mo.debug_dir = play->debug_dir;
     }
     mo.state_hashes = options.state_hashes;
     mo.snapshot_spec = options.snapshot;
@@ -800,4 +805,74 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
     return ok ? 0 : 1;
 }
 
+
+// Play's F10 (DESIGN.txt section 11): the emulation thread's instruction pointer sampled for `seconds` from the calling thread, mapped to guest functions as `run --profile` does.
+std::string sample_emulation_thread(double seconds, size_t top, const std::atomic<bool>& abort) {
+    JsonWriter json;
+    json.begin_object();
+#ifdef _WIN32
+    HANDLE thread = nullptr;
+    if (RunState* rs = g_run; rs && rs->emulation_thread && !rs->finished.load())
+        DuplicateHandle(GetCurrentProcess(), static_cast<HANDLE>(rs->emulation_thread), GetCurrentProcess(), &thread, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    if (!thread) {
+        json.field("error", "the game is not running").end_object();
+        return json.text();
+    }
+    const u64 module_base = reinterpret_cast<u64>(GetModuleHandleW(nullptr));
+    std::unordered_map<u64, u64> guest, runtime;
+    std::map<std::string, u64> foreign;
+    u64 total = 0;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+    while (std::chrono::steady_clock::now() < end && !abort.load()) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(200);
+        while (std::chrono::steady_clock::now() < until) std::this_thread::yield();
+        if (SuspendThread(thread) == static_cast<DWORD>(-1)) break;   // the thread has ended
+        CONTEXT context{};
+        context.ContextFlags = CONTEXT_CONTROL;
+        if (GetThreadContext(thread, &context)) {
+            ++total;
+            DWORD64 image_base = 0;
+            PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
+            if (const Symbol* s = symbol_of(context.Rip)) ++guest[(static_cast<u64>(s->cpu) << 32) | s->guest];
+            else if (entry && image_base == module_base) ++runtime[entry->BeginAddress];
+            else {
+                HMODULE module = nullptr;
+                wchar_t name[MAX_PATH] = L"?";
+                if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(context.Rip), &module)) GetModuleFileNameW(module, name, MAX_PATH);
+                std::wstring w(name);
+                const size_t slash = w.find_last_of(L"\\/");
+                std::string narrow;
+                for (size_t i = slash == std::wstring::npos ? 0 : slash + 1; i < w.size(); ++i) narrow += static_cast<char>(w[i] < 128 ? w[i] : '?');
+                ++foreign[narrow];
+            }
+        }
+        ResumeThread(thread);
+    }
+    CloseHandle(thread);
+    auto sorted = [&](const auto& map) {
+        std::vector<std::pair<u64, u64>> v(map.begin(), map.end());
+        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
+        if (v.size() > top) v.resize(top);
+        return v;
+    };
+    json.field("samples", total).field("interval_us", 200);
+    json.key("guest_functions").begin_array();
+    for (const auto& [key, n] : sorted(guest))
+        json.begin_object().field("cpu", (key >> 32) == 9 ? "arm9" : "arm7").field("function", std::format("0x{:08x}", static_cast<u32>(key))).field("samples", n).field("share", total ? static_cast<double>(n) / static_cast<double>(total) : 0.0).end_object();
+    json.end_array();
+    json.key("runtime_functions").begin_array();
+    for (const auto& [rva, n] : sorted(runtime))
+        json.begin_object().field("rva", std::format("0x{:x}", rva)).field("samples", n).field("share", total ? static_cast<double>(n) / static_cast<double>(total) : 0.0).end_object();
+    json.end_array();
+    json.key("other_modules").begin_object();
+    for (const auto& [name, n] : foreign) json.field(name, n);
+    json.end_object();
+    json.field("note", "runtime_functions are relative to the executable: its map file (build/release/nintendogs.map) names them");
+#else
+    (void)seconds, (void)top, (void)abort;
+    json.field("error", "sampling is implemented on Windows only");
+#endif
+    json.end_object();
+    return json.text();
+}
 }  // namespace ndogs

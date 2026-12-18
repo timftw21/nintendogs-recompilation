@@ -2,12 +2,14 @@
 // nintendogs-tool run: headless, muted, deterministic runs of the translated game on the machine (DESIGN.txt section 8).
 
 #include "common/json.h"
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
 
 #include "install/install.h"
+#include "system/firmware.h"
 
 namespace ndogs {
 
@@ -24,8 +26,16 @@ struct PlayHooks {
     SaveWriter* save_writer = nullptr;
     PresentRing* ring = nullptr;
     std::vector<u8> save_image;        // the backup image the card starts with (256 KiB: save_load checks and makes the erased chip for a missing file)
-    bool rtc_host_clock = true;        // the RTC is the host clock plus `rtc_offset_seconds`; false: the fixed --rtc time on the virtual clock (a scripted run)
+    bool rtc_host_clock = true;        // the RTC is the host's local time plus `rtc_offset_seconds`; false: the fixed --rtc time on the virtual clock (a scripted run)
     s64 rtc_offset_seconds = 0;
+    const std::atomic<s64>* rtc_live_offset = nullptr;   // the offset as the overlay changes it while the game runs
+    OwnerProfile owner_profile;        // the firmware's user settings (play only: scripted and injected runs keep the defaults)
+    // The debug captures (DESIGN.txt section 11): F9 sets frame_capture_request (the emulation thread writes the capture to debug_dir), F10 perf_capture_request (5 s of samples).
+    std::atomic<u32>* frame_capture_request = nullptr;
+    std::atomic<s32>* debug_pixel = nullptr;
+    std::atomic<u32>* perf_capture_request = nullptr;
+    std::filesystem::path debug_dir;
+    std::function<void(const std::string& what, const std::string& path)> debug_written;   // from the thread that wrote a capture
     // On the emulation thread, after boot and before the first instruction.
     std::function<void(Machine&)> booted;
     // On the emulation thread when the machine has stopped running and before it is destroyed: the host must not touch it after this.
@@ -33,6 +43,9 @@ struct PlayHooks {
     // From the thread that stopped the run, with the stop report (JSON), before the process ends.
     std::function<void(const std::string& report)> stopped;
 };
+
+// Play's F10: samples the emulation thread's instruction pointer for `seconds` (5000 a second) and maps the samples to guest functions; JSON. Stops early when `abort` is set.
+std::string sample_emulation_thread(double seconds, size_t top, const std::atomic<bool>& abort);
 
 struct RunOptions {
     u64 frames = 0;                 // stop after this many VBlanks (0: until the run stops itself)

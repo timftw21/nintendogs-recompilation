@@ -21,6 +21,7 @@
 #include "cpu/runtime.h"
 #include "install/rom.h"
 #include "system/fiber.h"
+#include "system/firmware.h"
 #include "system/hostmem.h"
 #include "ui/pen_track.h"
 
@@ -151,8 +152,14 @@ struct MachineOptions {
     bool survey = false;            // record unimplemented registers and SWIs and go on, instead of stopping (a diagnostic run, never a result)
     u64 max_frames = 0;
     u64 rtc_start_seconds = 0;      // the RTC's time at power on, in seconds since 2000-01-01 00:00:00 (run --rtc)
-    bool rtc_host_clock = false;    // play: the RTC is the host clock (UTC) plus `rtc_host_offset_seconds`, not the virtual clock from rtc_start_seconds
+    bool rtc_host_clock = false;    // play: the RTC is the host's local time plus `rtc_host_offset_seconds`, not the virtual clock from rtc_start_seconds
     s64 rtc_host_offset_seconds = 0;
+    const std::atomic<s64>* rtc_live_offset = nullptr;   // play: the offset as the overlay sets it while the game runs (read at each RTC access; rtc_host_offset_seconds when null)
+    OwnerProfile owner_profile;     // the synthesised firmware's user settings (play: the player's profile; a headless run keeps the defaults, so that runs repeat)
+    // play: F9 asks for a frame capture (a snapshot, knowledge/snapshot_format.txt) of a frame shortly after, written to debug_dir with the pixel under the mouse (debug_pixel: -1 none, else screen << 16 | y << 8 | x)
+    std::atomic<u32>* frame_capture_request = nullptr;
+    std::atomic<s32>* debug_pixel = nullptr;
+    std::filesystem::path debug_dir;
     u64 max_cycles = 0;             // virtual time at which the run ends by itself (0: none), for runs with no frame target
     u64 host_memory_limit = 1ull << 30;
     // What the run records besides its report (system/observe.h).

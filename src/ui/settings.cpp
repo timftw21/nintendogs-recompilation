@@ -14,6 +14,7 @@ constexpr LayoutKind kKinds[] = {LayoutKind::vertical, LayoutKind::horizontal, L
 constexpr ScreenFilter kFilters[] = {ScreenFilter::nearest, ScreenFilter::sharp_bilinear, ScreenFilter::bilinear};
 constexpr CursorStyle kCursors[] = {CursorStyle::stylus, CursorStyle::crosshair, CursorStyle::arrow, CursorStyle::system, CursorStyle::none};
 constexpr Confine kConfines[] = {Confine::never, Confine::held, Confine::always};
+constexpr FullscreenMode kFullscreenModes[] = {FullscreenMode::borderless, FullscreenMode::exclusive};
 
 template <class E, size_t N>
 E parse_enum(const JsonValue& obj, std::string_view key, const E (&all)[N], const char* (*name)(E), E fallback, const char* what) {
@@ -58,6 +59,70 @@ const char* cursor_name(CursorStyle s) {
     }
 }
 const char* confine_name(Confine c) { return c == Confine::never ? "never" : c == Confine::held ? "held" : "always"; }
+const char* extra_action_name(ExtraAction a) { return a == ExtraAction::lid ? "lid" : a == ExtraAction::blow ? "blow" : "push_to_talk"; }
+
+const char* fullscreen_mode_name(FullscreenMode m) { return m == FullscreenMode::exclusive ? "exclusive" : "borderless"; }
+
+namespace {
+// The 16 favourite colours, named after GBATEK (DS Firmware User Settings, favourite colour 0..15); the swatch values approximate the DS settings screen, for the overlay only.
+constexpr struct {
+    const char* name;
+    u32 rgb;
+} kColours[16] = {{"Gray", 0x61829A}, {"Brown", 0xBA4900}, {"Red", 0xFB0018}, {"Pink", 0xFB8AFB}, {"Orange", 0xFB9200}, {"Yellow", 0xF3E300}, {"Lime", 0xAAFB00}, {"Green", 0x00FB00},
+                  {"Dark green", 0x00A238}, {"Sea green", 0x49DB8A}, {"Turquoise", 0x30BAF3}, {"Blue", 0x0059F3}, {"Dark blue", 0x000092}, {"Purple", 0x8A00D3}, {"Violet", 0xD300EB}, {"Magenta", 0xFB0092}};
+constexpr const char* kLanguages[6] = {"Japanese", "English", "French", "German", "Italian", "Spanish"};
+}  // namespace
+
+const char* profile_colour_name(int c) { return kColours[std::clamp(c, 0, 15)].name; }
+u32 profile_colour_rgb(int c) { return kColours[std::clamp(c, 0, 15)].rgb; }
+const char* profile_language_name(int l) { return kLanguages[std::clamp(l, 0, 5)]; }
+
+std::u16string utf16_nickname(const std::string& s, size_t limit) {
+    std::u16string out;
+    for (size_t i = 0; i < s.size() && out.size() < limit;) {
+        const u8 c = static_cast<u8>(s[i]);
+        u32 cp = '?';
+        size_t n = 1;
+        if (c < 0x80) cp = c;
+        else if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) cp = ((c & 0x1Fu) << 6) | (static_cast<u8>(s[i + 1]) & 0x3Fu), n = 2;
+        else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) cp = ((c & 0x0Fu) << 12) | ((static_cast<u8>(s[i + 1]) & 0x3Fu) << 6) | (static_cast<u8>(s[i + 2]) & 0x3Fu), n = 3;
+        else if ((c & 0xF8) == 0xF0) n = 4;   // outside the firmware's character set
+        out.push_back(cp < 0x10000 && cp >= 0x20 ? static_cast<char16_t>(cp) : u'?');
+        i += n;
+    }
+    return out;
+}
+
+std::string restart_reason(const Settings& a, const Settings& b) {
+    const ProfileSettings &p = a.profile, &q = b.profile;
+    if (p.nickname != q.nickname || p.birth_month != q.birth_month || p.birth_day != q.birth_day || p.colour != q.colour || p.language != q.language)
+        return "the owner profile is read when the game starts";
+    return {};
+}
+
+std::string default_pad_names(const std::string& layout, DsButton b) {
+    const bool labels = layout == "labels";
+    switch (b) {
+        case DsButton::A: return labels ? "label A" : "b";
+        case DsButton::B: return labels ? "label B" : "a";
+        case DsButton::X: return labels ? "label X" : "y";
+        case DsButton::Y: return labels ? "label Y" : "x";
+        case DsButton::L: return "leftshoulder";
+        case DsButton::R: return "rightshoulder";
+        case DsButton::Start: return "start";
+        case DsButton::Select: return "back";
+        case DsButton::Up: return "dpup";
+        case DsButton::Down: return "dpdown";
+        case DsButton::Left: return "dpleft";
+        case DsButton::Right: return "dpright";
+        default: return "";
+    }
+}
+
+std::string pad_names_for(const Settings& s, DsButton b) {
+    const auto it = s.pad_overrides.find(button_name(b));
+    return it != s.pad_overrides.end() ? it->second : default_pad_names(s.gamepad_layout, b);
+}
 
 std::string default_key_names(const std::string& layout, DsButton b) {
     const bool positional = layout == "positional";
@@ -92,15 +157,19 @@ std::string settings_to_json(const Settings& s) {
     j.field("integer_scale", s.layout.integer_scale).field("filter", filter_name(s.layout.filter));
     j.end_object();
     j.key("window").begin_object().field("width", s.window_width).field("height", s.window_height).field("second_width", s.second_window_width).field("second_height", s.second_window_height);
-    j.field("fullscreen", s.fullscreen).field("vsync", s.vsync).end_object();
+    j.field("fullscreen", s.fullscreen).field("fullscreen_mode", fullscreen_mode_name(s.fullscreen_mode)).field("display", s.display).field("vsync", s.vsync).end_object();
     j.key("buttons").begin_object().field("keyboard_layout", s.keyboard_layout).field("gamepad_layout", s.gamepad_layout).field("left_stick_dpad", s.left_stick_dpad);
     j.key("keys").begin_object();
     for (const auto& [name, keys] : s.key_overrides) j.field(name, keys);
-    j.end_object().end_object();
+    j.end_object();
+    j.key("pad").begin_object();
+    for (const auto& [name, buttons] : s.pad_overrides) j.field(name, buttons);
+    j.end_object();
+    j.field("lid_key", s.lid_key).field("lid_pad", s.lid_pad).field("blow_pad", s.blow_pad).field("push_to_talk_pad", s.push_to_talk_pad).end_object();
     j.key("touch").begin_object().field("cursor", cursor_name(s.cursor)).field("cursor_idle_hide_seconds", static_cast<double>(s.cursor_idle_hide_seconds)).field("confine", confine_name(s.confine));
     j.field("pointer_deadzone", static_cast<double>(s.pointer_deadzone)).field("pointer_base_speed", static_cast<double>(s.pointer_base_speed)).field("pointer_max_speed", static_cast<double>(s.pointer_max_speed));
     j.field("pointer_acceleration", static_cast<double>(s.pointer_acceleration)).end_object();
-    j.key("audio").begin_object().field("enabled", s.audio_enabled).field("volume", static_cast<double>(s.audio_volume)).field("latency_ms", static_cast<u64>(s.audio_latency_ms)).end_object();
+    j.key("audio").begin_object().field("enabled", s.audio_enabled).field("volume", static_cast<double>(s.audio_volume)).field("latency_ms", static_cast<u64>(s.audio_latency_ms)).field("device", s.audio_device).end_object();
     j.key("microphone").begin_object().field("enabled", s.mic_enabled).field("device", s.mic_device).field("gain", static_cast<double>(s.mic_gain)).field("gate", static_cast<double>(s.mic_gate));
     j.field("push_to_talk", s.mic_push_to_talk).field("push_to_talk_key", s.mic_push_to_talk_key).field("blow_key", s.mic_blow_key).field("blow_level", static_cast<double>(s.mic_blow_level)).field("diagnostic", s.mic_diagnostic);
     j.key("clips").begin_object();
@@ -108,6 +177,9 @@ std::string settings_to_json(const Settings& s) {
     j.end_object().end_object();
     j.key("clock").begin_object().field("offset_seconds", s.clock_offset_seconds).end_object();
     j.key("screenshots").begin_object().field("singles", s.screenshot_singles).end_object();
+    j.key("profile").begin_object().field("nickname", s.profile.nickname).field("birth_month", s.profile.birth_month).field("birth_day", s.profile.birth_day);
+    j.field("colour", s.profile.colour).field("language", s.profile.language).end_object();
+    j.key("enhancements").begin_object().field("original", s.original).end_object();
     j.end_object();
     return j.text() + "\n";
 }
@@ -136,6 +208,8 @@ Settings settings_from_json(std::string_view text) {
         s.second_window_width = static_cast<int>(get_num(*w, "second_width", 0, "window.second_width"));
         s.second_window_height = static_cast<int>(get_num(*w, "second_height", 0, "window.second_height"));
         s.fullscreen = get_bool(*w, "fullscreen", false, "window.fullscreen");
+        s.fullscreen_mode = parse_enum(*w, "fullscreen_mode", kFullscreenModes, fullscreen_mode_name, s.fullscreen_mode, "window.fullscreen_mode");
+        s.display = std::clamp(static_cast<int>(get_num(*w, "display", 0, "window.display")), 0, 15);
         s.vsync = get_bool(*w, "vsync", true, "window.vsync");
     }
     if (const JsonValue* b = root.find("buttons")) {
@@ -155,6 +229,20 @@ Settings settings_from_json(std::string_view text) {
                 s.key_overrides[name] = v.string;
             }
         }
+        if (const JsonValue* k = b->find("pad")) {
+            if (k->kind != JsonValue::Kind::object) fail("settings: buttons.pad must be an object");
+            for (const auto& [name, v] : k->object) {
+                bool known = false;
+                for (u8 i = 0; i < static_cast<u8>(DsButton::Count); ++i) known = known || name == button_name(static_cast<DsButton>(i));
+                if (!known) fail("settings: buttons.pad names '{}', which is not a DS button", name);
+                if (v.kind != JsonValue::Kind::string) fail("settings: buttons.pad.{} must be text (gamepad button names separated by commas)", name);
+                s.pad_overrides[name] = v.string;
+            }
+        }
+        s.lid_key = get_str(*b, "lid_key", s.lid_key, "buttons.lid_key");
+        s.lid_pad = get_str(*b, "lid_pad", "", "buttons.lid_pad");
+        s.blow_pad = get_str(*b, "blow_pad", "", "buttons.blow_pad");
+        s.push_to_talk_pad = get_str(*b, "push_to_talk_pad", "", "buttons.push_to_talk_pad");
     }
     if (const JsonValue* t = root.find("touch")) {
         if (t->kind != JsonValue::Kind::object) fail("settings: touch must be an object");
@@ -171,6 +259,7 @@ Settings settings_from_json(std::string_view text) {
         s.audio_enabled = get_bool(*a, "enabled", true, "audio.enabled");
         s.audio_volume = static_cast<float>(std::clamp(get_num(*a, "volume", 1.0, "audio.volume"), 0.0, 1.0));
         s.audio_latency_ms = static_cast<u32>(std::clamp(get_num(*a, "latency_ms", 60, "audio.latency_ms"), 20.0, 250.0));
+        s.audio_device = get_str(*a, "device", "", "audio.device");
     }
     if (const JsonValue* m = root.find("microphone")) {
         if (m->kind != JsonValue::Kind::object) fail("settings: microphone must be an object");
@@ -198,6 +287,24 @@ Settings settings_from_json(std::string_view text) {
     if (const JsonValue* c = root.find("screenshots")) {
         if (c->kind != JsonValue::Kind::object) fail("settings: screenshots must be an object");
         s.screenshot_singles = get_bool(*c, "singles", false, "screenshots.singles");
+    }
+    if (const JsonValue* p = root.find("profile")) {
+        if (p->kind != JsonValue::Kind::object) fail("settings: profile must be an object");
+        s.profile.nickname = get_str(*p, "nickname", s.profile.nickname, "profile.nickname");
+        if (s.profile.nickname.empty() || utf16_nickname(s.profile.nickname, 100).size() > 10) fail("settings: profile.nickname '{}' must have 1 to 10 characters", s.profile.nickname);
+        s.profile.birth_month = static_cast<int>(get_num(*p, "birth_month", 1, "profile.birth_month"));
+        s.profile.birth_day = static_cast<int>(get_num(*p, "birth_day", 1, "profile.birth_day"));
+        constexpr int kDays[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+        if (s.profile.birth_month < 1 || s.profile.birth_month > 12 || s.profile.birth_day < 1 || s.profile.birth_day > kDays[s.profile.birth_month - 1])
+            fail("settings: profile birthday {}/{} is not a date (month 1-12, then a day of that month)", s.profile.birth_month, s.profile.birth_day);
+        s.profile.colour = static_cast<int>(get_num(*p, "colour", 0, "profile.colour"));
+        if (s.profile.colour < 0 || s.profile.colour > 15) fail("settings: profile.colour is {}: 0 to 15", s.profile.colour);
+        s.profile.language = static_cast<int>(get_num(*p, "language", 1, "profile.language"));
+        if (s.profile.language < 0 || s.profile.language > 5) fail("settings: profile.language is {}: 0 Japanese, 1 English, 2 French, 3 German, 4 Italian, 5 Spanish", s.profile.language);
+    }
+    if (const JsonValue* e = root.find("enhancements")) {
+        if (e->kind != JsonValue::Kind::object) fail("settings: enhancements must be an object");
+        s.original = get_bool(*e, "original", true, "enhancements.original");
     }
     return s;
 }

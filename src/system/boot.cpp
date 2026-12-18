@@ -140,7 +140,7 @@ std::unique_ptr<Machine> boot_machine(const InstallPaths& paths, const MachineOp
     if (!tables_installed()) fail("the translated game is not built into this tool: run recompile --stage all and rebuild");
     data.rom = verify_rom(paths);
     data.images = load_images(paths.local);
-    data.firmware = synthesise_firmware(OwnerProfile{});
+    data.firmware = synthesise_firmware(options.owner_profile);
     if (const std::string why = check_firmware(data.firmware); !why.empty()) fail("the synthesised firmware is invalid: {}", why);
 
     auto machine_ptr = std::make_unique<Machine>(options);

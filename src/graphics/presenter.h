@@ -17,6 +17,16 @@
 
 namespace ndogs {
 
+// What the presenter draws last into a view that asks for it: the settings overlay (graphics/overlay_layer.h, in the game executable only). Both run on the presenter's thread.
+class PresenterOverlay {
+public:
+    virtual ~PresenterOverlay() = default;
+    // Before the pass records: true when there is something to draw into a swap chain of this format.
+    virtual bool frame(VkFormat format, u32 image_count) = 0;
+    // Inside the pass's rendering, after the screens, the cursor and the microphone's indicator.
+    virtual void record(VkCommandBuffer cmd) = 0;
+};
+
 struct CursorDraw {
     bool visible = false;
     int style = 0;   // 0 stylus, 1 crosshair, 2 arrow
@@ -58,7 +68,10 @@ public:
         PresentScene scene;
         int pixel_width = 0, pixel_height = 0;
         bool vsync = true;
+        bool overlay = false;   // the settings overlay (set_overlay) is drawn over this view while it is visible
     };
+    // The settings overlay's ImGui layer (graphics/overlay_layer.h), drawn last into the views that ask for it. Set before the thread starts.
+    void set_overlay(PresenterOverlay* overlay) { overlay_ = overlay; }
     struct Result {
         bool new_frame = false;
         u64 frame = 0;
@@ -143,6 +156,7 @@ private:
     std::function<bool(u64, int)> window_wanted_;
     std::function<void(u64, int, WindowCapture&&)> window_done_;
     Stats stats_;
+    PresenterOverlay* overlay_ = nullptr;
 };
 
 }  // namespace ndogs

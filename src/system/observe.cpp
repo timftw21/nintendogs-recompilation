@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
+#include <fstream>
 
 #include "common/file.h"
 #include "common/sha256.h"
@@ -272,6 +273,13 @@ void Machine::configure_observer() {
         }
     }
     o.snapshots = o.snapshot_first_display || o.snapshot_first_swap || !o.snapshot_frames.empty();
+    o.snapshots_asked = o.snapshots;
+    if (options.frame_capture_request && !o.snapshots) {
+        // play: room for one F9 capture's recording, made now so that the request allocates nothing on this thread
+        o.dma_log.reserve(1 << 14);
+        o.gx_since_swap.reserve(1 << 18);
+        o.gx_previous_frame.reserve(1 << 18);
+    }
     if (o.snapshots) {
         o.dma_log.reserve(1 << 14);
         o.gx_since_swap.reserve(1 << 20);
@@ -350,6 +358,36 @@ void observe_vblank(Machine& m) {
         for (u64 v : {row.now, row.main_ram, row.shared_wram, row.arm7_wram, row.vram, row.palette, row.oam, row.io}) all.word(v);
         row.all = all.h;
         o.hashes.push_back(row);
+    }
+
+    // Play's F9: start recording, and a few frames on write the capture where the window build keeps its debug files.
+    if (std::atomic<u32>* request = m.options.frame_capture_request) {
+        const u32 r = request->load(std::memory_order_acquire);
+        if (r == 1 && !o.debug_tracking) {
+            o.debug_tracking = true;
+            o.debug_capture_at = f + 3;   // the next frame's stream starts at a swap and ends at the next one: three VBlanks cover it whatever the game's rate
+            if (!o.snapshots) {
+                o.snapshots = true;
+                o.gx_since_swap.clear(), o.gx_previous_frame.clear(), o.dma_log.clear();
+                o.gx_overflow = o.dma_overflow = false;
+            }
+        } else if (o.debug_tracking && f >= o.debug_capture_at) {
+            video_sync_captures(m);   // a display capture the game has not read back yet is in VRAM as the capture made it
+            const std::filesystem::path saved = o.snapshot_dir;
+            o.snapshot_dir = m.options.debug_dir;
+            snapshot_write(m, "f9");
+            o.snapshot_dir = saved;
+            if (m.options.debug_pixel) {
+                const s32 px = m.options.debug_pixel->load(std::memory_order_relaxed);
+                if (px >= 0) {
+                    const std::string text = std::format("screen\tx\ty\n{}\t{}\t{}\n", (px >> 16) ? "bottom" : "top", px & 0xFF, (px >> 8) & 0xFF);
+                    std::ofstream(m.options.debug_dir / std::format("frame_{:06}_f9", f) / "pixel.tsv", std::ios::binary) << text;
+                }
+            }
+            o.debug_tracking = false;
+            if (!o.snapshots_asked) o.snapshots = false;
+            request->store(0x80000000u | static_cast<u32>(f & 0x7FFFFFFF), std::memory_order_release);   // done: the frame it was written for
+        }
     }
 
     // Snapshots.

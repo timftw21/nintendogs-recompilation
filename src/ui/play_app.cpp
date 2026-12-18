@@ -12,6 +12,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <condition_variable>
 #include <deque>
@@ -27,7 +28,9 @@
 #include "common/frame_list.h"
 #include "common/input_script.h"
 #include "common/json.h"
+#include "common/local_time.h"
 #include "cpu/dispatch.h"
+#include "graphics/overlay_layer.h"
 #include "graphics/png.h"
 #include "graphics/present_ring.h"
 #include "graphics/presenter.h"
@@ -44,6 +47,7 @@
 #include "system/audio_wav.h"
 #include "system/mic.h"
 #include "ui/layout.h"
+#include "ui/overlay.h"
 #include "ui/pointer.h"
 #include "ui/settings.h"
 
@@ -66,6 +70,41 @@ double thread_cpu_seconds() {
     return 0;
 #endif
 }
+
+// The same for another thread (F10's load figures).
+double thread_cpu_seconds_of(void* handle) {
+#ifdef _WIN32
+    FILETIME created, exited, kernel, user;
+    if (!handle || !GetThreadTimes(static_cast<HANDLE>(handle), &created, &exited, &kernel, &user)) return 0;
+    auto seconds = [](FILETIME f) { return static_cast<double>((static_cast<unsigned long long>(f.dwHighDateTime) << 32) | f.dwLowDateTime) * 1e-7; };
+    return seconds(kernel) + seconds(user);
+#else
+    (void)handle;
+    return 0;
+#endif
+}
+
+std::string time_stamp() {
+    const auto t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    char stamp[32];
+    std::strftime(stamp, sizeof stamp, "%Y%m%d_%H%M%S", &tm);
+    return stamp;
+}
+
+std::string civil_text(s64 seconds_since_2000) {
+    constexpr const char* kDays[7] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    const CivilTime c = civil_from_seconds_since_2000(seconds_since_2000);
+    return std::format("{} {:04}-{:02}-{:02} {:02}:{:02}:{:02}", kDays[c.weekday], c.year, c.month, c.day, c.hour, c.minute, c.second);
+}
+
+// The input script's names of the DS buttons (tests/README-input-script.txt).
+constexpr const char* kScriptButtons[12] = {"a", "b", "select", "start", "right", "left", "up", "down", "r", "l", "x", "y"};
 
 constexpr u64 kCyclesPerFrame = 263ull * 2130ull;
 
@@ -223,6 +262,11 @@ private:
         u64 count = 0;
         double sum = 0, min = 0, max = 0;   // master clock cycles, stamped minus scripted
     } jitter_;
+    // While a script is injected, the host's own input (a person using the machine: the mouse over the window, keys, a gamepad, a focus change) would mix with the script's events and
+    // could move or lift the injected stylus: it is ignored and counted. The injected events carry kInjectedId as their device.
+    static constexpr Uint32 kInjectedId = 0x4E44494Au;   // "NDIJ"
+    u64 ignored_host_input_ = 0, ignored_focus_losses_ = 0;
+    bool foreign_input(const SDL_Event& e) const;
     void note_injected(const LiveEvent& e);
     PlayHooks hooks_;
     AudioOutput audio_;
@@ -239,6 +283,68 @@ private:
     void write_mic_diagnostic();
     u64 game_aux_conversions_ = 0, game_aux_clipped_ = 0, game_aux_amp_off_ = 0;   // taken when the machine finishes
     void mic_key(const SDL_KeyboardEvent& k);
+    void rebuild_clip_bank();
+    void resolve_action_keys();
+    bool key_blow_ = false, key_ptt_ = false, pad_blow_ = false, pad_ptt_ = false, pad_lid_ = false;
+    SDL_Scancode lid_key_ = SDL_SCANCODE_UNKNOWN;
+
+    // ---- the settings overlay (DESIGN.txt section 11)
+    std::unique_ptr<SettingsOverlay> overlay_;
+    std::unique_ptr<OverlayLayer> overlay_layer_;
+    bool overlay_was_open_ = false, overlay_paused_ = false, overlay_page_opened_ = false;
+    struct {
+        s64 opened_ns = 0;
+        u64 opened_vblank = 0, last_open_vblank = 0;
+        double held_ms = 0;
+        bool closed = false;
+    } overlay_test_;   // --overlay-page with --overlay-hold
+    Settings running_settings_;   // as the game started: the owner profile needs a restart
+    s64 last_status_ns_ = 0, last_lists_ns_ = 0;
+    std::vector<std::string> audio_devices_, mic_devices_, displays_, clip_files_;
+    bool overlay_input(const SDL_Event& e);
+    bool overlay_open() const { return overlay_ && overlay_->is_open(); }
+    void open_overlay();
+    void close_overlay();
+    void overlay_tick(s64 now);
+    void publish_overlay_status(s64 now);
+    void apply_settings(const Settings& next);
+    void apply_window_mode();
+    void overlay_command(const OverlayCommand& c);
+    void notify(const std::string& message, bool error = false);
+    // Restart (the owner profile, an imported save) and the save dialogs. The file dialog answers on its own thread.
+    bool restart_ = false;
+    fs::path import_save_;
+    std::mutex dialog_lock_;
+    int dialog_kind_ = 0;   // 1 import, 2 export
+    bool dialog_done_ = false;
+    std::string dialog_path_;
+    void show_save_dialog(int kind);
+    void dialog_tick();
+    void finish_import_and_restart();
+    // The debug captures: F9 (the emulation thread writes it) and F10 (a thread of its own samples the emulation thread for 5 s).
+    fs::path debug_dir_;
+    std::atomic<s64> rtc_offset_live_{0};
+    std::atomic<u32> frame_capture_request_{0};
+    std::atomic<s32> debug_pixel_{-1};
+    std::thread perf_thread_;
+    std::atomic<bool> perf_running_{false}, perf_abort_{false};
+    bool perf_pending_ = false;
+    std::mutex perf_lock_;
+    std::string perf_done_;
+    void request_frame_capture();
+    void start_perf_capture();
+    void debug_tick();
+    // Recording the session's input as an input script (the Advanced view).
+    bool recording_script_ = false;
+    std::string script_text_;
+    fs::path script_file_;
+    u64 script_frame_ = 0;
+    u16 script_buttons_ = 0;
+    bool script_lid_ = false, script_pen_ = false;
+    int script_x_ = -1, script_y_ = -1;
+    void start_script();
+    void stop_script();
+    void script_line(s64 ns, const std::string& line);
 };
 
 int App::slot_of(SDL_WindowID id) const {
@@ -272,6 +378,10 @@ void App::init_settings() {
     pads_.configure(settings_);
     save_file_ = args_.save_file.empty() ? fs::path("data/user/save/nintendogs.sav") : utf8_path(args_.save_file);
     shot_dir_ = args_.shot_dir.empty() ? fs::path("data/user/screenshots") : utf8_path(args_.shot_dir);
+    running_settings_ = settings_;
+    rtc_offset_live_.store(settings_.clock_offset_seconds);
+    debug_dir_ = paths_.local / "debug";
+    overlay_ = std::make_unique<SettingsOverlay>(settings_);
 }
 
 void App::save_settings() {
@@ -308,7 +418,10 @@ void App::create_window(int slot) {
         SDL_GetWindowSize(wins_[0].window, &fw, &fh);
         SDL_SetWindowPosition(w.window, x + fw + 16, y);
     }
-    if (fullscreen_ && slot == 0) SDL_SetWindowFullscreen(w.window, true);
+    if (slot == 0) {   // the display and the full screen mode the settings ask for
+        fullscreen_ = false;
+        apply_window_mode();
+    }
 }
 
 void App::destroy_window(int slot) {
@@ -386,6 +499,7 @@ void App::publish_scene() {
             }
             c.style = static_cast<int>(settings_.cursor);
         }
+        if (overlay_open()) c = CursorDraw{};
         if (!args_.cursor_at.empty() && bottom.visible) {
             float cx = 0, cy = 0;
             if (std::sscanf(args_.cursor_at.c_str(), "%f,%f", &cx, &cy) == 2) {
@@ -423,6 +537,12 @@ void App::push_buttons(s64 ns) {
     e.lid_closed = lid_closed_;
     live_.push(e);
     note_injected(e);
+    if (recording_script_) {
+        for (int b = 0; b < 12; ++b)
+            if (((mask ^ script_buttons_) >> b) & 1) script_line(ns, std::format("key {} {}", (mask >> b) & 1 ? "down" : "up", kScriptButtons[b]));
+        if (lid_closed_ != script_lid_) script_line(ns, lid_closed_ ? "lid close" : "lid open");
+        script_buttons_ = mask, script_lid_ = lid_closed_;
+    }
     sent_buttons_ = mask;
     sent_lid_ = lid_closed_;
     buttons_sent_once_ = true;
@@ -446,6 +566,13 @@ void App::stylus_set(int source, bool down, float x, float y, s64 ns) {
     e.x = stylus_.x, e.y = stylus_.y;
     live_.push(e);
     note_injected(e);
+    if (recording_script_) {
+        const int px = static_cast<int>(stylus_.x), py = static_cast<int>(stylus_.y);
+        if (!down) script_line(ns, "touch up");
+        else if (!script_pen_) script_line(ns, std::format("touch down {} {}", px, py));
+        else if (px != script_x_ || py != script_y_) script_line(ns, std::format("touch move {} {}", px, py));
+        script_pen_ = down, script_x_ = px, script_y_ = py;
+    }
     stylus_.sent_down = down;
     stylus_.sent_x = stylus_.x, stylus_.sent_y = stylus_.y;
     // Confinement while the stylus is held: the pointer cannot leave the window.
@@ -491,6 +618,11 @@ void App::key_event(const SDL_KeyboardEvent& k) {
         push_buttons(static_cast<s64>(k.timestamp) + sdl_offset_);
     }
     mic_key(k);
+    if (k.scancode == lid_key_ && k.down && !k.repeat) {
+        lid_closed_ = !lid_closed_;
+        push_buttons(static_cast<s64>(k.timestamp) + sdl_offset_);
+        return;
+    }
     if (k.down && !k.repeat) hotkey(k.scancode, k.mod);
 }
 
@@ -506,16 +638,31 @@ void App::init_mic() {
     c.diagnostic = !mic_diagnostic_file_.empty();
     mic_ = std::make_unique<MicCapture>(make_sdl_mic_backend());
     mic_->configure(c);
-    auto scancode = [](const std::string& name, const char* what) {
-        if (name.empty()) return SDL_SCANCODE_UNKNOWN;
-        const SDL_Scancode s = SDL_GetScancodeFromName(name.c_str());
-        if (s == SDL_SCANCODE_UNKNOWN) std::println(stderr, "nintendogs: microphone: {} '{}' is not a key name (settings.json): ignored", what, name);
-        return s;
-    };
-    ptt_key_ = scancode(settings_.mic_push_to_talk_key, "push_to_talk_key");
-    blow_key_ = scancode(settings_.mic_blow_key, "blow_key");
+    rebuild_clip_bank();
+    std::println(stderr, "nintendogs: microphone: opens only while the game samples it{}; push-to-talk {} ({}), blow {}, {} clip key(s)", settings_.mic_push_to_talk ? " and the push-to-talk key is held" : "", settings_.mic_push_to_talk ? "on" : "off", settings_.mic_push_to_talk_key, settings_.mic_blow_key, clip_keys_.size());
+}
+
+namespace {
+SDL_Scancode scancode_named(const std::string& name, const char* what) {
+    if (name.empty()) return SDL_SCANCODE_UNKNOWN;
+    SDL_Scancode s = SDL_GetScancodeFromName(name.c_str());
+    if (s == SDL_SCANCODE_UNKNOWN) s = SDL_GetScancodeFromKey(SDL_GetKeyFromName(name.c_str()), nullptr);
+    if (s == SDL_SCANCODE_UNKNOWN) std::println(stderr, "nintendogs: {} '{}' is not a key name (settings.json): ignored", what, name);
+    return s;
+}
+}  // namespace
+
+void App::resolve_action_keys() {
+    ptt_key_ = scancode_named(settings_.mic_push_to_talk_key, "microphone.push_to_talk_key");
+    blow_key_ = scancode_named(settings_.mic_blow_key, "microphone.blow_key");
+    lid_key_ = scancode_named(settings_.lid_key, "buttons.lid_key");
+}
+
+void App::rebuild_clip_bank() {
+    clip_keys_.clear();
+    clip_bank_.clear();
     for (const auto& [key, file] : settings_.mic_clips) {
-        const SDL_Scancode s = scancode(key, "clips key");
+        const SDL_Scancode s = scancode_named(key, "microphone.clips key");
         if (s == SDL_SCANCODE_UNKNOWN) continue;
         auto clip = std::make_shared<MicClip>();
         const fs::path path = fs::path("data/user/mic") / utf8_path(file);
@@ -531,15 +678,14 @@ void App::init_mic() {
         clip_keys_.emplace_back(s, static_cast<int>(clip_bank_.size()));
         clip_bank_.push_back(std::move(clip));
     }
-    std::println(stderr, "nintendogs: microphone: opens only while the game samples it{}; push-to-talk {} ({}), blow {}, {} clip key(s)", settings_.mic_push_to_talk ? " and the push-to-talk key is held" : "", settings_.mic_push_to_talk ? "on" : "off", settings_.mic_push_to_talk_key, settings_.mic_blow_key, clip_keys_.size());
+    if (Mic* mm = mic_machine_.load(std::memory_order_acquire)) mm->set_clip_bank(clip_bank_);
 }
 
 void App::mic_key(const SDL_KeyboardEvent& k) {
-    if (!mic_) return;
-    if (k.scancode == ptt_key_) ptt_down_ = k.down;
+    if (k.scancode == ptt_key_) key_ptt_ = k.down, ptt_down_ = key_ptt_ || pad_ptt_;
     Mic* mm = mic_machine_.load(std::memory_order_acquire);
     if (!mm) return;
-    if (k.scancode == blow_key_) mm->set_blow_held(k.down);
+    if (k.scancode == blow_key_) key_blow_ = k.down, mm->set_blow_held(key_blow_ || pad_blow_);
     if (k.down && !k.repeat)
         for (const auto& [code, index] : clip_keys_)
             if (code == k.scancode) mm->request_clip(index);
@@ -574,10 +720,8 @@ void App::hotkey(SDL_Scancode code, SDL_Keymod mod) {
             update_title();
             break;
         case SDL_SCANCODE_F3: l.kind = next_layout(l.kind), changed = windows = true; break;
-        case SDL_SCANCODE_F4:
-            lid_closed_ = !lid_closed_;
-            push_buttons(Pacer::now_ns());
-            break;
+        case SDL_SCANCODE_F9: request_frame_capture(); break;
+        case SDL_SCANCODE_F10: start_perf_capture(); break;
         case SDL_SCANCODE_F5:
             if (l.kind == LayoutKind::focus) l.focus_top = !l.focus_top, changed = true;
             else if (l.kind == LayoutKind::single) l.single_top = !l.single_top, changed = true;
@@ -612,6 +756,554 @@ void App::hotkey(SDL_Scancode code, SDL_Keymod mod) {
         else relayout();
         save_settings();
         update_title();
+    }
+}
+
+// ---- the settings overlay (DESIGN.txt section 11; ui/overlay.h) ------------------------------------------------------------------------------
+
+bool App::overlay_input(const SDL_Event& e) {
+    if (!overlay_ || inject_mode_) return false;   // an injected run is a test of the game's input: no overlay
+    auto toggle = [&] {
+        if (overlay_->is_open()) close_overlay();
+        else open_overlay();
+    };
+    if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode == SDL_SCANCODE_F1 && !overlay_->capturing()) {
+        toggle();
+        return true;
+    }
+    if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && !overlay_->capturing()) {
+        SDL_Gamepad* pad = SDL_GetGamepadFromID(e.gbutton.which);
+        const bool chord = (e.gbutton.button == SDL_GAMEPAD_BUTTON_START && pad && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) ||
+                           (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && pad && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START));
+        if (chord || e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) {
+            toggle();
+            return true;
+        }
+    }
+    if (!overlay_->is_open()) return false;
+    switch (e.type) {
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP:
+        case SDL_EVENT_TEXT_INPUT:
+        case SDL_EVENT_TEXT_EDITING:
+        case SDL_EVENT_MOUSE_MOTION:
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+        case SDL_EVENT_MOUSE_WHEEL:
+        case SDL_EVENT_FINGER_DOWN:
+        case SDL_EVENT_FINGER_MOTION:
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED:
+        case SDL_EVENT_PEN_DOWN:
+        case SDL_EVENT_PEN_MOTION:
+        case SDL_EVENT_PEN_UP:
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION: break;
+        default: return false;   // window events, gamepads arriving and leaving: as always
+    }
+    if (overlay_->capturing()) {
+        // A rebinding waits for the next key or button: it goes to the overlay, not to ImGui.
+        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat)
+            overlay_->deliver_capture(e.key.scancode == SDL_SCANCODE_ESCAPE ? std::string() : std::string("key:") + SDL_GetScancodeName(e.key.scancode));
+        else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+            if (const char* name = SDL_GetGamepadStringForButton(static_cast<SDL_GamepadButton>(e.gbutton.button))) overlay_->deliver_capture(std::string("pad:") + name);
+        return true;
+    }
+    if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode == SDL_SCANCODE_ESCAPE) overlay_->request_back();
+    overlay_layer_->queue_event(e);
+    return true;
+}
+
+void App::open_overlay() {
+    if (!overlay_ || overlay_->is_open()) return;
+    overlay_->sync(settings_);
+    overlay_->set_running(running_settings_);
+    // The game takes no input while the window is open: what is held is let go.
+    const s64 now = Pacer::now_ns();
+    key_buttons_ = 0, pad_buttons_ = 0;
+    key_ptt_ = pad_ptt_ = ptt_down_ = false;
+    key_blow_ = pad_blow_ = false;
+    push_buttons(now);
+    if (stylus_.down) stylus_set(stylus_.source, false, 0, 0, now);
+    if (Mic* mm = mic_machine_.load(std::memory_order_acquire)) mm->set_blow_held(false);
+    if (!script_mode_ && !pacer_.paused()) {
+        pacer_.pause();
+        overlay_paused_ = true;
+    }
+    audio_.set_paused(true);
+    SDL_StartTextInput(wins_[0].window);
+    SDL_ShowCursor();
+    last_status_ns_ = 0, last_lists_ns_ = 0;
+    publish_overlay_status(now);
+    overlay_->set_open(true);
+    overlay_was_open_ = true;
+    publish_scene();
+    update_title();
+}
+
+void App::close_overlay() {
+    if (overlay_ && overlay_->is_open()) overlay_->set_open(false);
+    if (!overlay_was_open_) return;
+    overlay_was_open_ = false;
+    if (mic_ && mic_->recording()) mic_->stop_recording();   // an unfinished clip is dropped
+    if (overlay_paused_) {
+        pacer_.resume();
+        overlay_paused_ = false;
+    }
+    audio_.set_paused(pacer_.paused());
+    SDL_StopTextInput(wins_[0].window);
+    publish_scene();   // a last pass without the overlay
+    update_title();
+    if (perf_pending_) {
+        perf_pending_ = false;
+        start_perf_capture();
+    }
+}
+
+void App::notify(const std::string& message, bool error) {
+    std::println(stderr, "nintendogs: {}", message);
+    if (overlay_) overlay_->notify(message, error);
+}
+
+void App::overlay_tick(s64 now) {
+    Settings next;
+    if (overlay_->take_settings(next)) apply_settings(next);
+    for (const OverlayCommand& c : overlay_->take_commands()) overlay_command(c);
+    publish_overlay_status(now);
+}
+
+void App::apply_window_mode() {
+    SDL_Window* w = wins_[0].window;
+    if (!w) return;
+    int count = 0;
+    SDL_DisplayID* ids = SDL_GetDisplays(&count);
+    const SDL_DisplayID target = ids && settings_.display >= 0 && settings_.display < count ? ids[settings_.display] : SDL_GetPrimaryDisplay();
+    SDL_free(ids);
+    const bool want = settings_.fullscreen && !script_mode_;
+    if (fullscreen_ && (!want || SDL_GetDisplayForWindow(w) != target)) SDL_SetWindowFullscreen(w, false), fullscreen_ = false;
+    if (SDL_GetDisplayForWindow(w) != target) SDL_SetWindowPosition(w, static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(target)), static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(target)));
+    if (settings_.fullscreen_mode == FullscreenMode::exclusive) SDL_SetWindowFullscreenMode(w, SDL_GetDesktopDisplayMode(target));
+    else SDL_SetWindowFullscreenMode(w, nullptr);
+    if (want) SDL_SetWindowFullscreen(w, true);
+    fullscreen_ = want;
+}
+
+void App::apply_settings(const Settings& next) {
+    const Settings before = settings_;
+    settings_ = next;
+    std::string problem;
+    // Display.
+    vsync_ = settings_.vsync && !script_mode_;
+    if (next.fullscreen != before.fullscreen || next.fullscreen_mode != before.fullscreen_mode || next.display != before.display) apply_window_mode();
+    // Input. A name SDL does not know (a hand-edited file) leaves the bindings as they were.
+    try {
+        keymap_.configure(settings_);
+        pads_.configure(settings_);
+    } catch (const Failure& f) {
+        problem = f.what();
+        settings_.key_overrides = before.key_overrides, settings_.pad_overrides = before.pad_overrides;
+        settings_.lid_pad = before.lid_pad, settings_.blow_pad = before.blow_pad, settings_.push_to_talk_pad = before.push_to_talk_pad;
+        keymap_.configure(settings_);
+        pads_.configure(settings_);
+    }
+    resolve_action_keys();
+    pad_ptr_ = ControllerPointer(settings_);
+    // Audio: a new device or latency reopens the output; the game is paused meanwhile, so the emulation thread looks at nothing but the pause.
+    if (next.audio_volume != before.audio_volume) audio_.set_volume(next.audio_volume);
+    if ((next.audio_enabled != before.audio_enabled || next.audio_device != before.audio_device || next.audio_latency_ms != before.audio_latency_ms) && !script_mode_ && !args_.no_audio) {
+        audio_.set_paused(true);
+        audio_.close();
+        if (next.audio_enabled) {
+            AudioOutput::Settings as;
+            as.enabled = true;
+            as.volume = next.audio_volume;
+            as.target_latency_ms = next.audio_latency_ms;
+            as.device = next.audio_device;
+            std::string why;
+            if (!audio_.open(as, why)) problem = "No sound: " + why;
+        }
+        audio_.set_paused(true);   // until the overlay closes
+    }
+    // The microphone.
+    if (mic_) {
+        MicCapture::Config c;
+        c.enabled = settings_.mic_enabled;
+        c.device = settings_.mic_device;
+        c.gain = settings_.mic_gain;
+        c.gate = settings_.mic_gate;
+        c.push_to_talk = settings_.mic_push_to_talk;
+        c.diagnostic = !mic_diagnostic_file_.empty();
+        mic_->configure(c);
+    }
+    if (Mic* mm = mic_machine_.load(std::memory_order_acquire)) mm->set_blow_level(settings_.mic_blow_level);
+    if (next.mic_clips != before.mic_clips) rebuild_clip_bank();
+    // The clock: at once.
+    rtc_offset_live_.store(settings_.clock_offset_seconds, std::memory_order_relaxed);
+    // The windows last.
+    if (next.layout.kind != before.layout.kind) sync_windows();
+    else relayout();
+    save_settings();
+    update_title();
+    overlay_->sync(settings_);
+    if (!problem.empty()) notify(problem, true);
+}
+
+void App::publish_overlay_status(s64 now) {
+    if (now - last_status_ns_ < 100'000'000) return;
+    last_status_ns_ = now;
+    // The device lists change rarely: every 2 seconds.
+    if (now - last_lists_ns_ > 2'000'000'000) {
+        last_lists_ns_ = now;
+        auto names = [](SDL_AudioDeviceID* ids, int count) {
+            std::vector<std::string> out;
+            for (int i = 0; ids && i < count; ++i)
+                if (const char* n = SDL_GetAudioDeviceName(ids[i])) out.emplace_back(n);
+            SDL_free(ids);
+            return out;
+        };
+        int count = 0;
+        if (SDL_WasInit(SDL_INIT_AUDIO)) {
+            SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count);
+            audio_devices_ = names(ids, count);
+            ids = SDL_GetAudioRecordingDevices(&count);
+            mic_devices_ = names(ids, count);
+        }
+        displays_.clear();
+        SDL_DisplayID* displays = SDL_GetDisplays(&count);
+        for (int i = 0; displays && i < count; ++i) {
+            const char* n = SDL_GetDisplayName(displays[i]);
+            displays_.push_back(std::format("{}{}", n ? n : "A display", displays[i] == SDL_GetPrimaryDisplay() ? " (primary)" : ""));
+        }
+        SDL_free(displays);
+        clip_files_.clear();
+        std::error_code ec;
+        for (const auto& entry : fs::directory_iterator("data/user/mic", ec))
+            if (entry.is_regular_file(ec) && entry.path().extension() == ".wav") clip_files_.push_back(entry.path().filename().string());
+        std::sort(clip_files_.begin(), clip_files_.end());
+    }
+    OverlayStatus s;
+    const s64 host = host_local_seconds_since_2000();
+    s.host_time = civil_text(host);
+    s.guest_time = (script_mode_ || inject_mode_) ? std::string("a test run: the clock starts at --rtc and follows the virtual clock") : civil_text(host + settings_.clock_offset_seconds);
+    if (mic_) {
+        s.mic_level = mic_->meter();
+        s.mic_open = mic_->open();
+        s.mic_waiting_for_key = mic_->indicator() == 2;
+        s.mic_recording = mic_->recording();
+        s.mic_recorded_seconds = mic_->recorded_seconds();
+        s.mic_device_open = mic_->recording() ? "Recording a clip." : mic_->open() ? "Capturing." : !mic_->last_error().empty() ? "The recording device did not open: " + mic_->last_error() : "";
+    } else {
+        s.mic_device_open = "The microphone is off for this run (started with --no-mic, or a test run).";
+    }
+    s.audio_devices = audio_devices_, s.mic_devices = mic_devices_, s.displays = displays_, s.clip_files = clip_files_;
+    s.audio_device_open = audio_.is_open() ? "Playing on " + audio_.device_name() + "." : "No sound device is open.";
+    s.gamepads.push_back(pads_.describe());
+    s.save_file = display(save_file_);
+    if (saver_) {
+        const SaveWriter::Stats st = saver_->stats();
+        const std::string failure = saver_->failure_text();
+        s.save_state = !failure.empty() ? failure : st.writes ? std::format("Written {} time{} this session.", st.writes, st.writes == 1 ? "" : "s") : "Not written yet this session (the game saves on its own).";
+    }
+    s.game_files = std::format("The game folder: {}\nThe ROM is checked against the USA cartridge (game code AD5E) each time the game starts; the translated code is built into this program.",
+                               display(paths_.game));
+    const Presenter::Stats ps = presenter_ ? presenter_->stats() : Presenter::Stats{};
+    const PresentRing::Stats rs = ring_ ? ring_->stats() : PresentRing::Stats{};
+    s.diagnostics = std::format("VBlank {} of the game (59.83 Hz).\nPresenter: {} presents, {} new frames, {} dropped by the ring; a pass takes {:.2f} ms on average, {:.2f} ms at most ({}).\n"
+                                "Saves written {}; input events dropped {}; gamepads: {}.",
+                                pacer_.vblank_count(), ps.presented, ps.new_frames, rs.dropped, ps.passes ? ps.pass_ms_sum / static_cast<double>(ps.passes) : 0.0, ps.pass_ms_max,
+                                ps.present_mode, saver_ ? saver_->stats().writes : 0, live_.dropped(), pads_.describe());
+    s.recording_script = recording_script_;
+    s.script_file = script_file_.empty() ? std::string() : display(script_file_);
+    s.user_folder = display(fs::absolute("data/user"));
+    s.debug_folder = display(fs::absolute(debug_dir_));
+    overlay_->publish(std::move(s));
+}
+
+void App::overlay_command(const OverlayCommand& c) {
+    switch (c.action) {
+        case OverlayAction::quit: quit_ = true; break;
+        case OverlayAction::restart:
+            restart_ = true;
+            quit_ = true;
+            break;
+        case OverlayAction::import_save: show_save_dialog(1); break;
+        case OverlayAction::export_save: show_save_dialog(2); break;
+        case OverlayAction::start_script: start_script(); break;
+        case OverlayAction::stop_script: stop_script(); break;
+        case OverlayAction::frame_capture: request_frame_capture(); break;
+        case OverlayAction::perf_capture:
+            if (overlay_open()) {
+                perf_pending_ = true;
+                notify("The performance capture starts when this window closes (the game is paused while it is open).");
+            } else {
+                start_perf_capture();
+            }
+            break;
+        case OverlayAction::open_user_folder:
+        case OverlayAction::open_debug_folder: {
+            const fs::path folder = fs::absolute(c.action == OverlayAction::open_user_folder ? fs::path("data/user") : debug_dir_);
+            std::error_code ec;
+            fs::create_directories(folder, ec);
+            std::string url = "file:///" + folder.generic_string();
+            if (!SDL_OpenURL(url.c_str())) notify(std::format("The folder did not open: {}", SDL_GetError()), true);
+            break;
+        }
+        case OverlayAction::record_clip_start:
+            if (!mic_) {
+                notify("The microphone is off for this run (--no-mic or a test run): nothing can be recorded.", true);
+            } else {
+                mic_->start_recording();
+                notify(std::format("Recording for the key {}: speak, then choose Stop (4 s at most).", c.text));
+            }
+            break;
+        case OverlayAction::record_clip_stop: {
+            if (!mic_) break;
+            const std::vector<float> samples = mic_->stop_recording();
+            if (samples.size() < MicCapture::kRate / 10) {
+                notify("Nothing was recorded: is the microphone connected and on (the Microphone page)?", true);
+                break;
+            }
+            std::vector<s16> pcm(samples.size());
+            for (size_t i = 0; i < samples.size(); ++i) pcm[i] = static_cast<s16>(std::lround(std::clamp(samples[i], -1.0f, 1.0f) * 32767.0f));
+            std::string key = c.text;
+            std::string safe;
+            for (char ch : key) safe += std::isalnum(static_cast<unsigned char>(ch)) ? ch : '_';
+            const std::string file = std::format("clip_{}_{}.wav", safe, time_stamp());
+            try {
+                std::error_code ec;
+                fs::create_directories("data/user/mic", ec);
+                write_wav(fs::path("data/user/mic") / file, pcm, 1, MicCapture::kRate);
+            } catch (const std::exception& ex) {
+                notify(std::format("The clip was not written: {}", ex.what()), true);
+                break;
+            }
+            Settings next = settings_;
+            next.mic_clips[key] = file;
+            apply_settings(next);
+            last_lists_ns_ = 0;
+            notify(std::format("Recorded {:.1f} s as data\\user\\mic\\{} and bound it to {}.", static_cast<double>(samples.size()) / MicCapture::kRate, file, key));
+            break;
+        }
+    }
+}
+
+void App::show_save_dialog(int kind) {
+    {
+        std::lock_guard lock(dialog_lock_);
+        if (dialog_kind_) return;   // one at a time
+        dialog_kind_ = kind;
+        dialog_done_ = false;
+    }
+    static const SDL_DialogFileFilter filter{"A DS save (raw, 256 KiB)", "sav"};
+    auto done = +[](void* user, const char* const* files, int) {
+        App* app = static_cast<App*>(user);
+        std::lock_guard lock(app->dialog_lock_);
+        app->dialog_path_ = files && files[0] ? files[0] : "";
+        app->dialog_done_ = true;
+    };
+    if (kind == 1) SDL_ShowOpenFileDialog(done, this, wins_[0].window, &filter, 1, nullptr, false);
+    else SDL_ShowSaveFileDialog(done, this, wins_[0].window, &filter, 1, "nintendogs.sav");
+}
+
+void App::dialog_tick() {
+    int kind = 0;
+    std::string path;
+    {
+        std::lock_guard lock(dialog_lock_);
+        if (!dialog_done_) return;
+        kind = dialog_kind_, path = dialog_path_;
+        dialog_kind_ = 0, dialog_done_ = false;
+    }
+    if (path.empty()) return;   // cancelled
+    if (kind == 1) {
+        try {
+            save_load(utf8_path(path), true);   // the size and the kind of file are checked here
+        } catch (const std::exception& ex) {
+            notify(std::format("That save was not imported: {}", ex.what()), true);
+            return;
+        }
+        import_save_ = utf8_path(path);
+        notify("The game restarts with the imported save.");
+        restart_ = true;
+        quit_ = true;
+    } else {
+        std::error_code ec;
+        fs::copy_file(save_file_, utf8_path(path), fs::copy_options::overwrite_existing, ec);
+        if (ec) notify(std::format("The save was not exported: {}", ec.message()), true);
+        else notify(std::format("The save (as the game last wrote it) was exported to {}.", path));
+    }
+}
+
+// After everything has stopped and the save writer has finished: the imported save goes in place (the old one kept as .bak), and the game starts again with the same arguments.
+void App::finish_import_and_restart() {
+    if (!import_save_.empty()) {
+        try {
+            save_import(import_save_, save_file_);
+            std::println(stderr, "nintendogs: imported {} (the previous save is {}.bak)", display(import_save_), display(save_file_));
+        } catch (const std::exception& ex) {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "The save was not imported", ex.what(), nullptr);
+            return;
+        }
+    }
+#ifdef _WIN32
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    std::wstring command = GetCommandLineW();
+    if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+#endif
+}
+
+// ---- the debug captures (DESIGN.txt section 11: F9 and F10) ---------------------------------------------------------------------------------
+
+void App::request_frame_capture() {
+    u32 expected = 0;
+    if (!frame_capture_request_.compare_exchange_strong(expected, 1)) {
+        notify("A frame capture is already being taken.");
+        return;
+    }
+    // The pixel under the mouse, on the screen it is over.
+    s32 pixel = -1;
+    if (hover_slot_ >= 0 && wins_[hover_slot_].window)
+        for (int screen = 0; screen < 2; ++screen) {
+            float sx = 0, sy = 0;
+            if (window_to_screen(wins_[hover_slot_].layout.screen[screen], hover_wx_, hover_wy_, sx, sy)) pixel = (screen << 16) | (static_cast<int>(sy) << 8) | static_cast<int>(sx);
+        }
+    debug_pixel_.store(pixel);
+    std::error_code ec;
+    fs::create_directories(debug_dir_, ec);
+    notify(overlay_open() ? "The frame capture is taken when the game runs again (close this window)." : "Taking a frame capture...");
+}
+
+void App::start_perf_capture() {
+    if (perf_running_.exchange(true)) {
+        notify("A performance capture is already running.");
+        return;
+    }
+    if (perf_thread_.joinable()) perf_thread_.join();
+    perf_abort_ = false;
+    notify("Capturing 5 s of performance...");
+    perf_thread_ = std::thread([this] {
+        void* emu = nullptr;
+        void* presenter = nullptr;
+#ifdef _WIN32
+        emu = emu_thread_.native_handle();
+        presenter = presenter_thread_.native_handle();
+#endif
+        const u64 first = pacer_.lateness_published();
+        const double emu0 = thread_cpu_seconds_of(emu), presenter0 = thread_cpu_seconds_of(presenter);
+        const Presenter::Stats p0 = presenter_->stats();
+        const auto t0 = std::chrono::steady_clock::now();
+        const std::string samples = sample_emulation_thread(5.0, 40, perf_abort_);
+        const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const double emu1 = thread_cpu_seconds_of(emu), presenter1 = thread_cpu_seconds_of(presenter);
+        const Presenter::Stats p1 = presenter_->stats();
+        const u64 last = pacer_.lateness_published();
+        const float* late = pacer_.lateness_data();
+        std::vector<float> window(late + first, late + last);
+        JsonWriter j;
+        j.begin_object().field("command", "nintendogs F10").field("taken_at", time_stamp()).field("seconds", wall);
+        j.field("vblanks", static_cast<u64>(window.size())).field("vblanks_expected", wall * 59.8261);
+        j.key("vblank_lateness_us").begin_object();
+        if (!window.empty()) {
+            std::vector<float> sorted = window;
+            std::sort(sorted.begin(), sorted.end());
+            double sum = 0;
+            for (float v : window) sum += v;
+            j.field("mean", sum / static_cast<double>(window.size())).field("p50", sorted[sorted.size() / 2]).field("p99", sorted[std::min(sorted.size() - 1, sorted.size() * 99 / 100)]).field("max", sorted.back());
+        }
+        j.field("note", "how long after its due host time each VBlank was handled: the game's own frame times are the 16.715 ms period plus the change in this").end_object();
+        j.key("hitches").begin_array();   // VBlanks more than 2 ms late
+        int hitches = 0;
+        for (size_t i = 0; i < window.size() && hitches < 64; ++i)
+            if (window[i] > 2000.0f) {
+                j.begin_object().field("vblank", first + i + 1).field("late_us", window[i]).end_object();
+                ++hitches;
+            }
+        j.end_array();
+        j.key("threads").begin_object();
+        j.field("emulation_cpu_seconds", emu1 - emu0).field("emulation_load", wall > 0 ? (emu1 - emu0) / wall : 0.0);
+        j.field("presenter_cpu_seconds", presenter1 - presenter0).field("presenter_load", wall > 0 ? (presenter1 - presenter0) / wall : 0.0).end_object();
+        j.key("presenter").begin_object().field("presents", p1.presented - p0.presented).field("passes", p1.passes - p0.passes);
+        j.field("pass_ms_mean", p1.passes > p0.passes ? (p1.pass_ms_sum - p0.pass_ms_sum) / static_cast<double>(p1.passes - p0.passes) : 0.0).end_object();
+        j.key("emulation_thread_samples").json(samples);
+        j.field("not_measured", "GPU time and per-zone timings are not measured in play (run --profile times the scheduler, events and I/O handlers headless); step 6 adds them");
+        j.end_object();
+        const fs::path file = debug_dir_ / std::format("perf_{}.json", time_stamp());
+        try {
+            std::error_code ec;
+            fs::create_directories(debug_dir_, ec);
+            write_text(file, j.text());
+        } catch (...) {
+        }
+        {
+            std::lock_guard lock(perf_lock_);
+            perf_done_ = display(file);
+        }
+        perf_running_ = false;
+    });
+}
+
+void App::debug_tick() {
+    const u32 r = frame_capture_request_.load(std::memory_order_acquire);
+    if (r & 0x80000000u) {
+        frame_capture_request_.store(0);
+        const fs::path dir = debug_dir_ / std::format("frame_{:06}_f9", r & 0x7FFFFFFFu);
+        notify(std::format("Frame capture: {} (read it with nintendogs-tool frame {}{})", display(dir), display(dir),
+                           debug_pixel_.load() >= 0 ? std::format(" --pixel {},{},{}", (debug_pixel_.load() >> 16) ? "bottom" : "top", debug_pixel_.load() & 0xFF, (debug_pixel_.load() >> 8) & 0xFF) : std::string()));
+    }
+    std::string done;
+    {
+        std::lock_guard lock(perf_lock_);
+        done.swap(perf_done_);
+    }
+    if (!done.empty()) notify("Performance capture: " + done);
+}
+
+// ---- recording the session's input as an input script --------------------------------------------------------------------------------------
+
+void App::start_script() {
+    if (recording_script_) return;
+    recording_script_ = true;
+    script_frame_ = 0;
+    script_text_ = std::format("ndogs-input-script 1\n# Recorded by nintendogs on {} from {}: the buttons, the stylus and the lid at the frames they reached the game. The frames count from\n"
+                               "# this session's start: played back from power on (nintendogs-tool run --script) it follows the same frames only from the same save.\n",
+                               time_stamp(), display(save_file_));
+    script_buttons_ = 0, script_lid_ = false, script_pen_ = false, script_x_ = script_y_ = -1;
+    const s64 now = Pacer::now_ns();
+    for (int b = 0; b < 12; ++b)
+        if ((sent_buttons_ >> b) & 1) script_line(now, std::format("key down {}", kScriptButtons[b]));
+    script_buttons_ = sent_buttons_;
+    if (sent_lid_) script_line(now, "lid close"), script_lid_ = true;
+    if (stylus_.sent_down) script_line(now, std::format("touch down {} {}", static_cast<int>(stylus_.sent_x), static_cast<int>(stylus_.sent_y))), script_pen_ = true;
+    script_file_.clear();
+    notify("Recording the input as a script.");
+}
+
+void App::script_line(s64 ns, const std::string& line) {
+    const u64 frame = pacer_.virtual_from_ns(ns) / kCyclesPerFrame + 1;
+    if (frame > script_frame_) {
+        script_text_ += std::format("at {}\n", frame);
+        script_frame_ = frame;
+    }
+    script_text_ += line + "\n";
+}
+
+void App::stop_script() {
+    if (!recording_script_) return;
+    recording_script_ = false;
+    script_file_ = fs::path("data/user/scripts") / std::format("session_{}.txt", time_stamp());
+    try {
+        std::error_code ec;
+        fs::create_directories(script_file_.parent_path(), ec);
+        write_text(script_file_, script_text_);
+        notify(std::format("The input script is {}.", display(script_file_)));
+    } catch (const std::exception& ex) {
+        notify(std::format("The input script was not written: {}", ex.what()), true);
     }
 }
 
@@ -653,11 +1345,44 @@ void App::update_title() {
     if (last_title_ns_ && now > last_title_ns_) hz = static_cast<double>(v - last_title_vblanks_) * 1e9 / static_cast<double>(now - last_title_ns_);
     last_title_ns_ = now, last_title_vblanks_ = v;
     const std::string save_problem = saver_ ? saver_->failure_text() : std::string();
-    const std::string text = std::format("Nintendogs: Best Friends  [{}{}]  {:.2f} Hz{}{}{}", layout_name(settings_.layout.kind), pads_.any() ? ", gamepad" : "", hz, pacer_.paused() ? "  PAUSED" : "", save_problem.empty() ? "" : "  ", save_problem);
+    const std::string text = std::format("Nintendogs: Best Friends  [{}{}]  {:.2f} Hz{}{}{}", layout_name(settings_.layout.kind), pads_.any() ? ", gamepad" : "", hz, overlay_open() ? "  SETTINGS (paused)" : pacer_.paused() ? "  PAUSED" : "", save_problem.empty() ? "" : "  ", save_problem);
     SDL_SetWindowTitle(wins_[0].window, text.c_str());
 }
 
+bool App::foreign_input(const SDL_Event& e) const {
+    switch (e.type) {
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP: return e.key.which != kInjectedId;
+        case SDL_EVENT_MOUSE_MOTION: return e.motion.which != kInjectedId;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP: return e.button.which != kInjectedId;
+        case SDL_EVENT_MOUSE_WHEEL:
+        case SDL_EVENT_FINGER_DOWN:
+        case SDL_EVENT_FINGER_MOTION:
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED:
+        case SDL_EVENT_PEN_DOWN:
+        case SDL_EVENT_PEN_MOTION:
+        case SDL_EVENT_PEN_UP:
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION: return true;
+        default: return false;
+    }
+}
+
 void App::handle(const SDL_Event& e) {
+    if (overlay_input(e)) return;
+    if (inject_mode_) {
+        if (foreign_input(e)) {
+            ++ignored_host_input_;
+            return;
+        }
+        if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {   // the injected keys and stylus stay as the script holds them
+            ++ignored_focus_losses_;
+            return;
+        }
+    }
     switch (e.type) {
         case SDL_EVENT_QUIT: quit_ = true; break;
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED: {
@@ -767,6 +1492,24 @@ void App::handle(const SDL_Event& e) {
 
 void App::tick() {
     const s64 now = Pacer::now_ns();
+    if (overlay_) {
+        if (overlay_was_open_ && !overlay_->is_open()) close_overlay();   // it closed itself (Close, Escape, B)
+        if (overlay_->is_open()) overlay_tick(now);
+    }
+    dialog_tick();
+    debug_tick();
+    if (args_.overlay_page >= 0 && !overlay_page_opened_ && pacer_.vblank_count() > 0) {   // --overlay-page: after the first VBlank, so that the pause comes after the pacer has started
+        overlay_page_opened_ = true;
+        open_overlay();
+        overlay_test_.opened_ns = now;
+        overlay_test_.opened_vblank = pacer_.vblank_count();
+    }
+    if (args_.overlay_hold_ms > 0 && overlay_page_opened_ && !overlay_test_.closed && overlay_open() && now - overlay_test_.opened_ns >= static_cast<s64>(args_.overlay_hold_ms) * 1'000'000) {
+        overlay_test_.last_open_vblank = pacer_.vblank_count();
+        close_overlay();
+        overlay_test_.closed = true;
+        overlay_test_.held_ms = static_cast<double>(now - overlay_test_.opened_ns) / 1e6;
+    }
     if (mic_) {
         Mic* mm = mic_machine_.load(std::memory_order_acquire);
         mic_->update(static_cast<double>(now - run_start_ns_) / 1e9, mm ? mm->conversions() : 0, ptt_down_);
@@ -779,8 +1522,17 @@ void App::tick() {
     last_tick_ns_ = now;
     sdl_offset_ = now - static_cast<s64>(SDL_GetTicksNS());
     // Gamepad: buttons, and the pointer.
-    if (pads_.any()) {
+    if (pads_.any() && !inject_mode_ && !overlay_open()) {   // an injected script ignores the host's own input (foreign_input); the overlay takes it while open
         pad_buttons_ = pads_.buttons();
+        if (const bool lid = pads_.action_held(ExtraAction::lid); lid != pad_lid_) {
+            pad_lid_ = lid;
+            if (lid) lid_closed_ = !lid_closed_;
+        }
+        if (const bool blow = pads_.action_held(ExtraAction::blow); blow != pad_blow_) {
+            pad_blow_ = blow;
+            if (Mic* mm = mic_machine_.load(std::memory_order_acquire)) mm->set_blow_held(key_blow_ || pad_blow_);
+        }
+        if (const bool ptt = pads_.action_held(ExtraAction::push_to_talk); ptt != pad_ptt_) pad_ptt_ = ptt, ptt_down_ = key_ptt_ || pad_ptt_;
         float px, py;
         bool press;
         pads_.pointer(px, py, press);
@@ -819,7 +1571,7 @@ void App::tick() {
         last_publish_ns_ = now;
         publish_scene();
         const bool over = hover_slot_ >= 0 && hover_over_bottom_;
-        if (over && settings_.cursor != CursorStyle::system) SDL_HideCursor();
+        if (over && settings_.cursor != CursorStyle::system && !overlay_open()) SDL_HideCursor();
     }
     if (!press_keys_.empty() && pacer_.started() && pacer_.vblank_count() >= press_keys_.front().first) {
         const SDL_Scancode sc = SDL_GetScancodeFromName(press_key_names_.front().c_str());
@@ -829,6 +1581,7 @@ void App::tick() {
             k.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
             k.key.timestamp = SDL_GetTicksNS();
             k.key.windowID = wins_[0].id;
+            k.key.which = kInjectedId;
             k.key.scancode = sc;
             k.key.down = down;
             SDL_PushEvent(&k);
@@ -866,6 +1619,7 @@ void App::inject_step() {
             k.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
             k.key.timestamp = SDL_GetTicksNS();
             k.key.windowID = wins_[0].id;
+            k.key.which = kInjectedId;
             k.key.scancode = sc;
             k.key.down = down;
             SDL_PushEvent(&k);
@@ -884,6 +1638,7 @@ void App::inject_step() {
             m.type = SDL_EVENT_MOUSE_MOTION;
             m.motion.timestamp = SDL_GetTicksNS();
             m.motion.windowID = wins_[slot].id;
+            m.motion.which = kInjectedId;
             m.motion.x = wx / wins_[slot].sx, m.motion.y = wy / wins_[slot].sy;
             SDL_PushEvent(&m);
             if (!inject_pen_) {
@@ -892,6 +1647,7 @@ void App::inject_step() {
                 b.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
                 b.button.timestamp = SDL_GetTicksNS();
                 b.button.windowID = wins_[slot].id;
+                b.button.which = kInjectedId;
                 b.button.button = SDL_BUTTON_LEFT;
                 b.button.down = true;
                 b.button.x = m.motion.x, b.button.y = m.motion.y;
@@ -906,6 +1662,7 @@ void App::inject_step() {
             b.type = SDL_EVENT_MOUSE_BUTTON_UP;
             b.button.timestamp = SDL_GetTicksNS();
             b.button.windowID = wins_[slot].id;
+            b.button.which = kInjectedId;
             b.button.button = SDL_BUTTON_LEFT;
             SDL_PushEvent(&b);
             inject_pen_ = false;
@@ -932,6 +1689,8 @@ void App::init_video() {
     wins_[0].surface = vk().surface;
     ring_ = std::make_unique<PresentRing>(script_mode_);
     presenter_ = std::make_unique<Presenter>(*ring_);
+    overlay_layer_ = std::make_unique<OverlayLayer>(wins_[0].window, [this](float scale) { overlay_->draw(scale); }, [this] { return overlay_->is_open(); });
+    presenter_->set_overlay(overlay_layer_.get());
     {
         std::lock_guard lock(shared_lock_);
         shared_[0].surface = wins_[0].surface;
@@ -967,12 +1726,13 @@ void App::start_threads() {
                         v.scene = sw.scene;
                         v.pixel_width = sw.pw, v.pixel_height = sw.ph;
                         v.vsync = sw.vsync;
+                        v.overlay = s == 0;
                         views.push_back(v);
                     }
                 }
             }
             const u64 version = scene_version_.load();
-            const bool redraw = version != drawn;
+            const bool redraw = version != drawn || overlay_->is_open();   // the overlay animates and answers input while the game is paused
             drawn = version;
             if (screenshot_requested_.exchange(false))
                 presenter_->capture_screens([this](ScreenCapture&& c) {
@@ -991,6 +1751,12 @@ void App::start_threads() {
             }
         }
         presenter_cpu_s_ = thread_cpu_seconds();
+        // The overlay's Vulkan objects go with this thread, once the GPU is done with what it drew.
+        {
+            QueueGuard guard(QueueUser::presenter);
+            vkQueueWaitIdle(vk().queue);
+        }
+        overlay_layer_->shutdown();
     });
     // The emulation thread: boots the machine and runs it.
     hooks_.live = (script_mode_ || !args_.script.empty()) ? nullptr : &live_;
@@ -999,12 +1765,23 @@ void App::start_threads() {
     hooks_.save_writer = saver_.get();
     hooks_.rtc_host_clock = !(script_mode_ || inject_mode_);
     hooks_.rtc_offset_seconds = settings_.clock_offset_seconds;
+    hooks_.rtc_live_offset = &rtc_offset_live_;
+    hooks_.frame_capture_request = &frame_capture_request_;
+    hooks_.debug_pixel = &debug_pixel_;
+    hooks_.debug_dir = debug_dir_;
+    if (!script_mode_ && !inject_mode_) {   // the player's profile; tests keep the defaults so that they repeat
+        hooks_.owner_profile.nickname = utf16_nickname(settings_.profile.nickname, 10);
+        hooks_.owner_profile.birth_month = static_cast<u8>(settings_.profile.birth_month);
+        hooks_.owner_profile.birth_day = static_cast<u8>(settings_.profile.birth_day);
+        hooks_.owner_profile.colour = static_cast<u8>(settings_.profile.colour);
+        hooks_.owner_profile.language = static_cast<u8>(settings_.profile.language);
+    }
     hooks_.booted = [this](Machine& m) {
         {
             std::lock_guard lock(machine_lock_);
             machine_ = &m;
         }
-        if (audio_.is_open()) sound_set_sink(m, &audio_);
+        if (!script_mode_ && !args_.no_audio) sound_set_sink(m, &audio_);   // also when no device is open now: the overlay may open one (the sink drops samples meanwhile)
         if (mic_) {
             m.mic->set_source(mic_.get());
             m.mic->set_clip_bank(clip_bank_);
@@ -1063,6 +1840,8 @@ void App::start_threads() {
 }
 
 void App::stop_threads() {
+    perf_abort_ = true;
+    if (perf_thread_.joinable()) perf_thread_.join();
     pacer_.abort();
     {
         std::lock_guard lock(machine_lock_);
@@ -1117,6 +1896,8 @@ void App::write_report(int code) {
         const double us = 1e6 / static_cast<double>(kMasterClockHz);
         j.key("inject_stamping_jitter").begin_object().field("events", jitter_.count).field("mean_us", jitter_.count ? jitter_.sum / static_cast<double>(jitter_.count) * us : 0.0).field("min_us", jitter_.min * us).field("max_us", jitter_.max * us);
         j.field("note", "virtual time the live event was stamped with minus the scripted time of the event it was made from").end_object();
+        j.key("inject_ignored").begin_object().field("host_input_events", ignored_host_input_).field("focus_losses", ignored_focus_losses_);
+        j.field("note", "the machine's own mouse, keyboard, touch, pen and gamepad input, and focus changes, ignored while the script is injected").end_object();
     }
     if (vk_ready()) {
         vk_report(j);
@@ -1129,6 +1910,8 @@ void App::write_report(int code) {
         mic_->report(m);
         j.json(m.text());
     }
+    if (args_.overlay_page >= 0)
+        j.key("overlay").begin_object().field("opened_at_vblank", overlay_test_.opened_vblank).field("vblank_when_closed", overlay_test_.last_open_vblank).field("held_ms", overlay_test_.held_ms).field("closed", overlay_test_.closed).field("paused", !script_mode_).end_object();
     j.field("input_events_dropped", live_.dropped());
     j.field("gamepads", pads_.describe());
     j.end_object();
@@ -1197,8 +1980,10 @@ int App::run() {
         else std::println(stderr, "nintendogs: sound on {}", audio_.device_name());
     }
     init_mic();
+    resolve_action_keys();
     run_start_ns_ = Pacer::now_ns();
     start_threads();
+    if (args_.overlay_page >= 0) overlay_->open_page(std::clamp(args_.overlay_page, 0, SettingsOverlay::kPages - 1));   // opened once the game runs (tick)
     std::println(stderr, "nintendogs: {} layout, {}, gamepads: {}; save {}", layout_name(settings_.layout.kind), vsync_ ? "vsync" : "no vsync", pads_.describe(), display(save_file_));
     try {
         while (!quit_.load()) {
@@ -1219,6 +2004,8 @@ int App::run() {
     // Wind down: the machine stops, the presenter stops, the save is flushed, the files are written.
     main_cpu_s_ = thread_cpu_seconds();
     wall_s_ = static_cast<double>(Pacer::now_ns() - run_start_ns_) / 1e9;
+    if (recording_script_) stop_script();
+    if (mic_ && mic_->recording()) mic_->stop_recording();
     stop_threads();
     audio_.close();
     if (mic_) {
@@ -1277,6 +2064,7 @@ int App::run() {
     SDL_Quit();
     std::fflush(stdout);
     std::fflush(stderr);
+    if (restart_) finish_import_and_restart();
     return code;
 }
 

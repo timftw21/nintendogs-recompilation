@@ -95,20 +95,57 @@ void Gamepads::removed(SDL_JoystickID id) {
         }
 }
 
-u16 Gamepads::buttons() const {
-    u16 mask = 0;
+void Gamepads::configure(const Settings& settings) {
+    settings_ = settings;
+    overrides_.clear();
+    auto parse = [](const std::string& list, const char* what) {
+        std::vector<SDL_GamepadButton> out;
+        for (const std::string& name : split_names(list)) {
+            const SDL_GamepadButton b = SDL_GetGamepadButtonFromString(name.c_str());
+            if (b == SDL_GAMEPAD_BUTTON_INVALID) fail("the gamepad button '{}' ({}) is not a name SDL knows (settings.json, buttons: a, b, x, y for south, east, west, north; back, start, leftshoulder, rightshoulder, leftstick, rightstick, dpup, dpdown, dpleft, dpright, misc1, paddle1-4)", name, what);
+            out.push_back(b);
+        }
+        return out;
+    };
+    for (const auto& [name, list] : settings.pad_overrides)
+        for (u8 i = 0; i < static_cast<u8>(DsButton::Count); ++i)
+            if (name == button_name(static_cast<DsButton>(i))) overrides_.push_back({button_bit(static_cast<DsButton>(i)), parse(list, name.c_str())});
+    actions_[static_cast<int>(ExtraAction::lid)] = parse(settings.lid_pad, "lid_pad");
+    actions_[static_cast<int>(ExtraAction::blow)] = parse(settings.blow_pad, "blow_pad");
+    actions_[static_cast<int>(ExtraAction::push_to_talk)] = parse(settings.push_to_talk_pad, "push_to_talk_pad");
+}
+
+bool Gamepads::action_held(ExtraAction a) const {
     for (const auto& [id, pad] : pads_) {
         (void)id;
+        for (SDL_GamepadButton b : actions_[static_cast<int>(a)])
+            if (SDL_GetGamepadButton(pad, b)) return true;
+    }
+    return false;
+}
+
+u16 Gamepads::buttons() const {
+    u16 mask = 0;
+    u16 overridden = 0;
+    for (const Override& o : overrides_) overridden |= o.button;
+    for (const auto& [id, pad] : pads_) {
+        (void)id;
+        u16 pad_mask = 0;
+        for (const Override& o : overrides_)
+            for (SDL_GamepadButton b : o.buttons)
+                if (SDL_GetGamepadButton(pad, b)) pad_mask |= o.button;
+        u16 defaults = 0;
         for (SDL_GamepadButton b : {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH})
-            if (SDL_GetGamepadButton(pad, b)) mask |= face_button_for(pad, b, settings_.gamepad_layout);
-        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START)) mask |= button_bit(DsButton::Start);
-        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) mask |= button_bit(DsButton::Select);
-        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) mask |= button_bit(DsButton::L);
-        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) mask |= button_bit(DsButton::R);
-        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP)) mask |= button_bit(DsButton::Up);
-        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) mask |= button_bit(DsButton::Down);
-        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT)) mask |= button_bit(DsButton::Left);
-        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) mask |= button_bit(DsButton::Right);
+            if (SDL_GetGamepadButton(pad, b)) defaults |= face_button_for(pad, b, settings_.gamepad_layout);
+        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START)) defaults |= button_bit(DsButton::Start);
+        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) defaults |= button_bit(DsButton::Select);
+        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) defaults |= button_bit(DsButton::L);
+        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) defaults |= button_bit(DsButton::R);
+        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP)) defaults |= button_bit(DsButton::Up);
+        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) defaults |= button_bit(DsButton::Down);
+        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT)) defaults |= button_bit(DsButton::Left);
+        if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) defaults |= button_bit(DsButton::Right);
+        mask |= pad_mask | (defaults & static_cast<u16>(~overridden));   // an overridden button is on its own buttons only
         if (settings_.left_stick_dpad) {
             const float lx = static_cast<float>(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX)) / 32767.0f, ly = static_cast<float>(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY)) / 32767.0f;
             if (std::sqrt(lx * lx + ly * ly) > 0.55f) {

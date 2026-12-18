@@ -28,6 +28,16 @@ std::vector<u8> save_load(const fs::path& file, bool must_exist) {
     return bytes;
 }
 
+void save_import(const fs::path& from, const fs::path& to) {
+    const std::vector<u8> image = save_load(from, true);
+    std::error_code ec;
+    if (fs::exists(to, ec)) {
+        fs::copy_file(to, fs::path(to).concat(".bak"), fs::copy_options::overwrite_existing, ec);
+        if (ec) fail("the save in use ({}) could not be kept as .bak: {}", display(to), ec.message());
+    }
+    save_write_atomic(to, image);
+}
+
 void save_write_atomic(const fs::path& file, const std::vector<u8>& image) {
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);

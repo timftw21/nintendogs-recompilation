@@ -61,6 +61,15 @@ public:
     void deliver(const float* samples, size_t count);   // the backend's thread
     float read(u64 cycle) override;                      // the emulation thread
 
+    // The overlay's clip recorder (main thread): while it records the device is open whatever the game does, and the samples after the input gain (before the gate) are kept,
+    // up to kRecordSeconds at kRate. stop_recording returns them.
+    static constexpr u32 kRecordSeconds = 4;
+    void start_recording();
+    std::vector<float> stop_recording();
+    bool recording() const { return recording_.load(std::memory_order_relaxed); }
+    float recorded_seconds() const { return static_cast<float>(rec_count_.load(std::memory_order_relaxed)) / static_cast<float>(kRate); }
+    std::string last_error() const { return last_error_; }
+
     void finish(double host_seconds);                   // closes the device (main thread)
     void report(JsonWriter& json) const;                // main thread, after finish: the diagnostic report
 
@@ -101,6 +110,10 @@ private:
     u32 sec_n_ = 0, sec_gated_ = 0;
     std::atomic<u64> delivered_{0}, input_clipped_{0}, blocks_{0}, gated_blocks_{0};
     std::atomic<float> meter_{0.0f};
+    std::atomic<bool> recording_{false};
+    std::vector<float> rec_ = std::vector<float>(static_cast<size_t>(kRecordSeconds) * kRate, 0.0f);
+    std::atomic<u32> rec_count_{0};
+    bool reopen_ = false;
     static constexpr size_t kMaxSeconds = 4096;
     std::vector<Second> seconds_ = std::vector<Second>(kMaxSeconds);
     std::atomic<u32> seconds_written_{0};

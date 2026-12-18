@@ -45,6 +45,8 @@ struct PlayArgs {
     std::string mic_diagnostic;         // --mic-diagnostic [file]: write the microphone diagnostic (no audio) there at exit; default data/user/mic-diagnostic.json (also settings microphone.diagnostic)
     bool vk_validation = false;         // --vk-validation: the Khronos validation layer on the whole Vulkan device (composer, ring and presenter), counted in data/local/reports/nintendogs.json
     bool hidden = false;                // --hidden: the window is not shown (tests that only record)
+    int overlay_page = -1;              // --overlay-page N: open the settings overlay on page N (0-8) at the start (screenshots and tests)
+    int overlay_hold_ms = 0;            // --overlay-hold MS: close it again after MS host milliseconds (a test of the pause: the report says which VBlanks it was open between)
 };
 
 int play_main(const InstallPaths& paths, const PlayArgs& args);
