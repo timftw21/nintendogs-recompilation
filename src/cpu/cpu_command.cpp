@@ -1,7 +1,6 @@
 #include "cpu/cpu_command.h"
 
 #include <mutex>
-#include <print>
 #include <set>
 
 #include "cpu/arena.h"
@@ -36,12 +35,13 @@ namespace {
 bool check_exceptions_file(const InstallPaths& paths, JsonWriter& result) {
     const fs::path file = paths.knowledge / "hints" / "cpu_reference_exceptions.tsv";
     std::set<std::string> rules, notes;
-    u64 rows = 0, without_evidence = 0;
+    u64 rows = 0, without_evidence = 0, malformed = 0;
     bool readable = fs::exists(file);
     if (readable) {
         const std::vector<u8> bytes = read_file(file);
         const std::string text(bytes.begin(), bytes.end());
-        size_t at = text.find('\n') + 1;  // the header
+        const size_t header = text.find('\n');
+        size_t at = header == std::string::npos ? text.size() : header + 1;
         while (at < text.size()) {
             size_t end = text.find('\n', at);
             if (end == std::string::npos) end = text.size();
@@ -54,9 +54,14 @@ bool check_exceptions_file(const InstallPaths& paths, JsonWriter& result) {
                 cell = stop + 1;
             }
             at = end + 1;
-            if (cells.size() < 8) continue;
+            if (cells.size() == 1 && cells[0].find_first_not_of(" \r") == std::string::npos) continue;
             ++rows;
-            if (cells[7].empty()) ++without_evidence;
+            if (cells.size() != 8 || cells[0].empty() || (cells[1] != "rule" && cells[1] != "note") ||
+                rules.contains(cells[0]) || notes.contains(cells[0])) {
+                ++malformed;
+                continue;
+            }
+            if (cells[7].find_first_not_of(" \r") == std::string::npos) ++without_evidence;
             (cells[1] == "rule" ? rules : notes).insert(cells[0]);
         }
     }
@@ -66,8 +71,9 @@ bool check_exceptions_file(const InstallPaths& paths, JsonWriter& result) {
         if (!rules.contains(id)) missing_in_file.push_back(id);
     for (const std::string& id : rules)
         if (!in_code.contains(id)) missing_in_code.push_back(id);
-    const bool ok = readable && without_evidence == 0 && missing_in_file.empty() && missing_in_code.empty();
+    const bool ok = readable && malformed == 0 && without_evidence == 0 && missing_in_file.empty() && missing_in_code.empty();
     result.key("reference_exceptions_file").begin_object().field("file", display(file)).field("rows", rows).field("rules", rules.size()).field("notes", notes.size()).field("rows_without_evidence", without_evidence);
+    result.field("malformed_or_duplicate_rows", malformed);
     result.key("rules_in_the_code_but_not_the_file").begin_array();
     for (const std::string& id : missing_in_file) result.value(id);
     result.end_array().key("rules_in_the_file_but_not_the_code").begin_array();
@@ -87,24 +93,21 @@ int command_cpu(const InstallPaths& paths, const CpuOptions& options, JsonWriter
     const ImageSet images = load_images(paths.local);
     const fs::path library = uc::library_path(paths.local);
     bool ok = true;
-    watchdog_start(120.0);
-    if (options.smoke) {
-        const bool r = run_smoke_checks(images, options.game, filter, result);
-        ok = ok && r;
-    }
+    const auto watchdog = watchdog_start(120.0, paths.local / "reports" / "cpu.json");
+    // The checks use different mappings at the same addresses. A larger scratch
+    // window left by one suite can hide an out-of-bounds access in the next.
+    auto finish = [&](bool passed) {
+        arena_release(Cpu::arm9);
+        arena_release(Cpu::arm7);
+        ok = ok && passed;
+    };
+    if (options.smoke) finish(run_smoke_checks(images, options.game, filter, result));
     if (options.unicorn || options.unicorn_functions) {
         if (!options.tests) fail("the CPU tests are not built: run nintendogs-tool recompile --stage tests, then rebuild");
         ok = check_exceptions_file(paths, result) && ok;
-        if (options.unicorn) {
-            const bool r = run_instruction_checks(images, library, *options.tests, filter, result);
-            ok = ok && r;
-        }
-        if (options.unicorn_functions) {
-            const bool r = run_function_checks(images, library, *options.tests, options.game, filter, result);
-            ok = ok && r;
-        }
+        if (options.unicorn) finish(run_instruction_checks(images, library, *options.tests, filter, result));
+        if (options.unicorn_functions) finish(run_function_checks(images, library, *options.tests, options.game, filter, result));
     }
-    watchdog_stop();
     result.field("ok", ok);
     return ok ? 0 : 1;
 }

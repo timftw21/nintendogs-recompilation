@@ -48,6 +48,11 @@ constexpr int bank_index(u32 mode) {
 }
 inline constexpr int kBankCount = 6;
 
+constexpr bool valid_mode(u32 mode) {
+    mode &= kModeMask;
+    return mode == kModeUsr || mode == kModeSys || bank_index(mode) != 0;
+}
+
 // The ARM946E-S control state MCR p15 records (cpu/runtime.cpp). Step 3's memory views follow it.
 struct Cp15State {
     u32 control = 0x00000078;  // c1, c0, 0 (reset value)

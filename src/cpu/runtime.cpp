@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "cpu/arena.h"
 #include "cpu/dispatch.h"
 #include "system/bios.h"
 #include "system/machine.h"
@@ -31,6 +32,18 @@ void io_unhandled(Context& c, u32 address, u32 width, bool write, u32 value, u32
 }
 
 // io_read and io_write, the dispatch to the machine's register table, live in system/io.cpp.
+
+u32 block_read(Context& c, u32 address, u32 pc) {
+    if (layout::is_io(address)) return io_read(c, address, 4, pc);
+    u32 value;
+    std::memcpy(&value, arena_ptr(c.cpu == 7 ? Cpu::arm7 : Cpu::arm9, address), 4);
+    return value;
+}
+
+void block_write(Context& c, u32 address, u32 value, u32 pc) {
+    if (layout::is_io(address)) return io_write(c, address, 4, value, pc);
+    std::memcpy(arena_ptr(c.cpu == 7 ? Cpu::arm7 : Cpu::arm9, address), &value, 4);
+}
 
 // ---------------------------------------------------------------------------------------------
 // Interrupts and SWI
@@ -93,10 +106,18 @@ constexpr u32 kMainId = 0x41059461;      // ARM946E-S
 constexpr u32 kCacheType = 0x0F0D2112;   // as the DS reports it (GBATEK, ARM CP15)
 constexpr u32 kTcmSize = 0x00140180;     // ITCM 32 KiB, DTCM 16 KiB
 
-[[noreturn]] void unknown_cp15(Context& c, u32 op, u32 pc, bool read) {
+void check_cp15_access(Context& c, u32 op, u32 pc, u32 value = 0) {
+    // ARM DDI 0201D, section 2.3. User-mode transfers trap even for cache maintenance.
+    if (c.cpu != 9 || (c.cpsr & kModeMask) == kModeUsr)
+        guest_stop(c, StopReason::UndefinedInstruction, {pc, op, 4, value, 0, "CP15 requires privileged ARM9 execution"});
+}
+
+[[noreturn]] void unknown_cp15(Context& c, u32 op, u32 pc, bool read, u32 value = 0) {
     StopDetail d;
     d.pc = pc;
     d.address = op;
+    d.width = 4;
+    d.value = value;
     d.text = read ? "MRC p15 operation (opc1 << 16 | crn << 12 | crm << 8 | opc2 << 4)" : "MCR p15 operation (opc1 << 16 | crn << 12 | crm << 8 | opc2 << 4)";
     guest_stop(c, StopReason::UnimplementedCp15, d);
 }
@@ -111,8 +132,8 @@ u32* cp15_register(Cp15State& s, u32 op) {
         case 3: return crm == 0 && opc2 == 0 ? &s.data_write_buffer : nullptr;
         case 5:
             if (crm != 0) return nullptr;
-            if (opc2 == 2) return &s.data_access;
-            if (opc2 == 3) return &s.inst_access;
+            if (opc2 == 0 || opc2 == 2) return &s.data_access;
+            if (opc2 == 1 || opc2 == 3) return &s.inst_access;
             return nullptr;
         case 6: return crm < 8 && opc2 == 0 ? &s.region[crm] : nullptr;
         case 9:
@@ -124,33 +145,84 @@ u32* cp15_register(Cp15State& s, u32 op) {
     }
 }
 
+// GBATEK, ARM CP15 Control Register, PU and TCM. The two c5 formats alias the same
+// permissions. A standard write clears the upper two bits of each extended field.
+u32 cp15_write_value(u32 op, u32 value) {
+    switch (op) {
+        case cp15_op(0, 1, 0, 0): return (value & 0x000FF085u) | 0x78;
+        case cp15_op(0, 2, 0, 0):
+        case cp15_op(0, 2, 0, 1):
+        case cp15_op(0, 3, 0, 0): return value & 0xFF;
+        case cp15_op(0, 5, 0, 0):
+        case cp15_op(0, 5, 0, 1): {
+            u32 expanded = 0;
+            for (int i = 0; i < 8; ++i) expanded |= ((value >> (2 * i)) & 3) << (4 * i);
+            return expanded;
+        }
+        case cp15_op(0, 9, 0, 0):
+        case cp15_op(0, 9, 0, 1): return value & 0x80000003u;
+        case cp15_op(0, 9, 1, 0): return value & 0xFFFFF03Eu;
+        case cp15_op(0, 9, 1, 1): return value & 0x3E;  // fixed ITCM base at zero
+        default: return (op >> 12) == 6 ? value & 0xFFFFF03Fu : value;
+    }
+}
+
 }  // namespace
 
 void cp15_mcr(Context& c, u32 op, u32 value, u32 pc) {
+    check_cp15_access(c, op, pc, value);
+    // ARM946E-S cache commands and write buffer drain. Only these are no-ops on coherent
+    // host memory. The SDK also invalidates by index (c7,c6,2, knowledge/cp15_operations.tsv).
+    switch (op) {
+        case cp15_op(0, 7, 0, 4):
+        case cp15_op(0, 7, 8, 2): return cp15_wait(c, pc);
+        case cp15_op(0, 7, 5, 0):
+        case cp15_op(0, 7, 5, 1):
+        case cp15_op(0, 7, 6, 0):
+        case cp15_op(0, 7, 6, 1):
+        case cp15_op(0, 7, 6, 2):
+        case cp15_op(0, 7, 10, 1):
+        case cp15_op(0, 7, 10, 2):
+        case cp15_op(0, 7, 10, 4):
+        case cp15_op(0, 7, 13, 1):
+        case cp15_op(0, 7, 14, 1):
+        case cp15_op(0, 7, 14, 2): return;
+    }
     if (u32* reg = cp15_register(c.cp15, op)) {
-        *reg = value;
+        Machine* m = machine();
+        if (m && reg == &c.cp15.control && (value & 0xA8080u))
+            guest_stop(c, StopReason::UnimplementedRegisterBit, {pc, op, 4, value, 0, "CP15 big endian, pre-v5 interworking or TCM load mode"});
+        *reg = cp15_write_value(op, value);
         // The control register and the TCM region registers decide where ITCM and DTCM show in the ARM9's space.
-        const u32 crn = (op >> 12) & 15;
-        if (Machine* m = machine(); m && (crn == 1 || crn == 9)) {
-            if (const std::string e = m->remap_arm9(); !e.empty()) m->remap_failed(e);
+        if (m && (reg == &c.cp15.control || reg == &c.cp15.dtcm || reg == &c.cp15.itcm)) {
+            if (const std::string e = m->remap_arm9(); !e.empty())
+                guest_stop(c, StopReason::UnimplementedRegisterBit, {pc, op, 4, value, 0, e.c_str()});
         }
         return;
     }
-    unknown_cp15(c, op, pc, false);
+    unknown_cp15(c, op, pc, false, value);
 }
 
 u32 cp15_mrc(Context& c, u32 op, u32 pc) {
+    check_cp15_access(c, op, pc);
     const u32 opc1 = (op >> 16) & 7, crn = (op >> 12) & 15, crm = (op >> 8) & 15, opc2 = (op >> 4) & 15;
     if (opc1 == 0 && crn == 0 && crm == 0) {
-        if (opc2 == 0) return kMainId;
+        if (opc2 == 0 || (opc2 >= 3 && opc2 <= 7)) return kMainId;
         if (opc2 == 1) return kCacheType;
         if (opc2 == 2) return kTcmSize;
     }
-    if (const u32* reg = cp15_register(c.cp15, op)) return *reg;
+    if (op == cp15_op(0, 13, 0, 0)) return 0;  // NDS has no FCSE
+    if (const u32* reg = cp15_register(c.cp15, op)) {
+        if (crn != 5 || opc2 >= 2) return *reg;
+        u32 packed = 0;
+        for (int i = 0; i < 8; ++i) packed |= ((*reg >> (4 * i)) & 3) << (2 * i);
+        return packed;
+    }
     unknown_cp15(c, op, pc, true);
 }
 
 void cp15_wait(Context& c, u32 pc) {
+    check_cp15_access(c, cp15_op(0, 7, 0, 4), pc);
     if (Machine* m = machine()) {
         m->cpu[0].wait_pc = pc;
         m->cpu_halt(0);
@@ -197,30 +269,20 @@ static u32 flags_of(const Context& c, u32 value) { return value & (c.cpu == 7 ? 
 void msr_cpsr(Context& c, u32 mask, u32 value, u32 pc) {
     // User mode writes the flags only: the control fields (interrupt masks and mode) are privileged and the write leaves them alone.
     if ((c.cpsr & kModeMask) == kModeUsr) mask &= 8;
-    if (mask & 8) c.flags = flags_of(c, value);
     if (mask & 1) {
         const u32 mode = value & kModeMask;
-        if (bank_index(mode) == 0 && mode != kModeUsr && mode != kModeSys) {
-            const u32 valid[] = {kModeFiq, kModeIrq, kModeSvc, kModeAbt, kModeUnd};
-            bool ok = false;
-            for (u32 m : valid) ok |= m == mode;
-            if (!ok) {
-                StopDetail d;
-                d.pc = pc;
-                d.value = value;
-                d.text = "MSR selects an invalid processor mode";
-                guest_stop(c, StopReason::UnsupportedInstruction, d);
-            }
-        }
+        if (!valid_mode(mode)) guest_stop(c, StopReason::InvalidMsrMode, {pc, 0, 4, value});
         bank_switch(c, mode);
         c.cpsr = (c.cpsr & ~(kCpsrI | kCpsrF)) | (value & (kCpsrI | kCpsrF));  // T is the running function's state; a write to it is unpredictable
     }
+    if (mask & 8) c.flags = flags_of(c, value);
     if (Machine* m = machine()) m->irq_recompute(Machine::index_of(c));  // the I bit may have changed
 }
 
 u32 exception_return(Context& c, u32 target, u32 pc) {
-    (void)pc;
     const u32 saved = c.spsr;
+    if (bank_index(c.cpsr) == 0 || !valid_mode(saved))
+        guest_stop(c, StopReason::UnsupportedInstruction, {pc, target, 4, saved, 0, "exception return with missing or invalid SPSR"});
     bank_switch(c, saved & kModeMask);
     c.flags = flags_of(c, saved);
     c.cpsr = (c.cpsr & ~(kCpsrI | kCpsrF)) | (saved & (kCpsrI | kCpsrF));

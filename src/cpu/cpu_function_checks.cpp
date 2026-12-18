@@ -53,8 +53,11 @@ struct World {
 
 void commit_run(World& w, u32 base, u32 size) {
     // Merge into the page runs already there.
-    const u32 first = base & ~0xFFFu, last = (base + size + 0xFFF) & ~0xFFFu;
-    for (u32 page = first; page < last; page += 0x1000)
+    if (!size) return;
+    const u64 last = static_cast<u64>(base) + size;
+    if (last > layout::kSpace) fail("CPU check range at 0x{:08x} exceeds guest memory", base);
+    for (u64 at = base & ~0xFFFu; at < last; at += 0x1000) {
+        const u32 page = static_cast<u32>(at);
         if (!w.run_at(page)) {
             Run r;
             r.base = page;
@@ -67,6 +70,7 @@ void commit_run(World& w, u32 base, u32 size) {
                 w.runs.push_back(std::move(r));
             }
         }
+    }
 }
 
 void load_image(World& w, const Image& image) {
@@ -76,7 +80,8 @@ void load_image(World& w, const Image& image) {
     std::memcpy(bytes.data(), image.bytes.data(), image.size);
     for (u32 done = 0; done < span;) {
         Run* r = w.run_at(image.base + done);
-        const u32 n = std::min(span - done, r->base + r->size - (image.base + done));
+        if (!r) fail("CPU check has no memory for {} at 0x{:08x}", image.name, image.base + done);
+        const u32 n = std::min(span - done, r->size - (image.base + done - r->base));
         std::memcpy(r->pristine.data() + (image.base + done - r->base), bytes.data() + done, n);
         done += n;
     }
@@ -101,6 +106,7 @@ void build_world(World& w, const ImageSet& images, const fs::path& library) {
     // Zeroed memory at the bottom of the address space: a null object pointer plus a field offset reads zeros on both sides, so the
     // function goes on instead of ending the case.
     spans.emplace_back(0u, kLowMemory);
+    spans.emplace_back(kSentinel, 0x1000);  // stores through LR must also be checked and reversed
     std::sort(spans.begin(), spans.end());
     for (const auto& [base, size] : spans) commit_run(w, base, size);
     for (const Run& r : w.runs) {
@@ -110,8 +116,6 @@ void build_world(World& w, const ImageSet& images, const fs::path& library) {
     }
     arena_commit(w.cpu, kFnWindowBase, kFnWindowSize);
     w.oracle->map(kFnWindowBase, kFnWindowSize);
-    arena_commit(w.cpu, kSentinel, 0x1000);
-    w.oracle->map(kSentinel, 0x1000);
     for (const Image& im : images.images)
         if (im.cpu == w.cpu && im.overlay < 0) load_image(w, im);
 }
@@ -135,6 +139,7 @@ void select_overlay(World& w, const ImageSet& images, int overlay) {
             w.overlay = overlay;
             return;
         }
+    fail("the CPU checks refer to missing ARM9 overlay {}", overlay);
 }
 
 struct Example {
@@ -196,8 +201,8 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
     // Run in memory order so an overlay is loaded once.
     std::sort(order.begin(), order.end(), [](const FunctionTest* a, const FunctionTest* b) { return std::tuple(a->cpu == 9 ? 0 : 1, a->overlay, a->address) < std::tuple(b->cpu == 9 ? 0 : 1, b->overlay, b->address); });
 
-    std::map<std::string, u64> skipped_by, translated_stop_reasons, exception_cases;
-    u64 cases = 0, mismatches = 0, skipped = 0, functions_run = 0, functions_with_mismatch = 0, excepted = 0;
+    std::map<std::string, u64> skipped_by, translated_stop_reasons;
+    u64 cases = 0, mismatches = 0, skipped = 0, functions_run = 0, functions_with_mismatch = 0;
     std::map<std::string, std::array<u64, 4>> by_group;  // functions, functions run, cases, mismatches
     std::vector<FunctionStats> failing;
     std::vector<u8> ref_window(kFnWindowSize);
@@ -220,11 +225,7 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
         FunctionStats stats;
         stats.name = std::format("arm{} {}0x{:08x}{}", f->cpu, f->overlay >= 0 ? std::format("overlay {} ", f->overlay) : std::string(), f->address, f->thumb ? " thumb" : "");
         check_progress_set(std::format("function {}", stats.name));
-        if (!fn) {
-            ++skipped, ++stats.skipped;
-            ++skipped_by["no generated function at the address"];
-            continue;
-        }
+        if (!fn) fail("CPU check has no generated function at {}. Regenerate the game and CPU tests and rebuild", stats.name);
         Rng rng;
         rng.state = (u64{f->address} * 0xBF58476D1CE4E5B9ull) ^ (u64(f->cpu) << 56) ^ (u64(static_cast<u32>(f->overlay + 1)) << 40) ^ 0x9E3779B97F4A7C15ull;
         if (!rng.state) rng.state = 1;
@@ -263,12 +264,22 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
             oracle.write_state(in, true);
             oracle.write(kFnWindowBase, window.data(), kFnWindowSize);
             const int error = oracle.run(f->address, f->thumb != 0, kSentinel, kInstructionLimit);
+            oracle.watch_accesses(nullptr, nullptr);
             auto restore_reference = [&]() {
                 for (const Oracle::Range& r : stores) {
                     if (r.address >= kFnWindowBase && r.address < kFnWindowBase + kFnWindowSize) continue;
-                    if (Run* run = world.run_at(r.address)) {
-                        const u32 n = std::min<u32>(r.size, run->base + run->size - r.address);
-                        oracle.write(r.address, run->pristine.data() + (r.address - run->base), n);
+                    // A hook can fire even for a store that faulted partway through.
+                    for (u32 done = 0; done < r.size;) {
+                        const u32 address = r.address + done;
+                        const Run* run = world.run_at(address);
+                        if (!run) {
+                            ++done;
+                            continue;
+                        }
+                        const u32 offset = address - run->base;
+                        const u32 n = std::min(r.size - done, run->size - offset);
+                        oracle.write(address, run->pristine.data() + offset, n);
+                        done += n;
                     }
                 }
             };
@@ -301,8 +312,7 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
             const GuardOutcome out = guarded_call(fn, c);
             std::vector<std::string> differences;
             ArchState got;
-            const bool jump_table_miss = out.kind == GuardOutcome::Kind::stopped && (out.reason == StopReason::JumpTableRange || out.reason == StopReason::UnsupportedInstruction);
-            if (jump_table_miss) {
+            if (out.kind == GuardOutcome::Kind::stopped && (out.reason == StopReason::JumpTableRange || out.reason == StopReason::InvalidMsrMode)) {
                 // An index outside the recovered table: the hardware runs into whatever follows. Not a case to compare.
                 restore_reference();
                 for (Run& run : world.runs)
@@ -345,7 +355,7 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
                         if (now[at] == run.pristine[at]) continue;
                         const u32 address = run.base + at;
                         bool covered = false;
-                        for (const Oracle::Range& r : stores) covered |= address >= r.address && address < r.address + r.size;
+                        for (const Oracle::Range& r : stores) covered |= address >= r.address && address - r.address < r.size;
                         if (!covered) differences.push_back(std::format("the translated code stored at 0x{:08x}, the reference did not", address));
                     }
                 }
@@ -380,8 +390,6 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
         }
     }
     watchdog_tick();
-    (void)excepted;
-    (void)exception_cases;
 
     const bool ok = mismatches == 0 && functions_run > 0;
     result.key("functions").begin_object();

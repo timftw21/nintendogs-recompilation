@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "cpu/cpu_cases.h"
-#include "cpu/cpu_guard.h"
 
 namespace ndogs {
 
@@ -36,22 +35,8 @@ struct ReferencePlan {
 void plan_reference(const TestDesc& d, const Case& k, ReferencePlan& plan);
 void finish_reference(const TestDesc& d, const Case& k, const ReferencePlan& plan, ArchState& reference, u8* reference_window);
 
-// The state a core ends in where Unicorn cannot run the instruction at all and its documented effect is nothing (a CP15 cache
-// operation: the translated code emits none, host memory is coherent). Returns the exception's id or null.
-const char* reference_without_oracle(const TestDesc& d, const Case& k, ArchState& reference);
-
-// Everything a rule may look at once both sides have run.
-struct ReferenceCase {
-    const TestDesc& desc;
-    const Case& input;
-    const ArchState& reference;
-    const ArchState& actual;
-    const GuardOutcome& outcome;
-    std::vector<std::string>& differences;
-};
-
-// Clears the differences of a case a rule explains. Returns the id of the rule, or null.
-const char* apply_reference_exceptions(ReferenceCase& c);
+// A privileged MSR control write to a nonexistent processor mode must stop.
+bool invalid_msr_mode(const TestDesc& d, const Case& k);
 
 // The ids this build knows, for the check that the hand-written file and the code agree.
 const std::vector<std::string>& reference_exception_ids();

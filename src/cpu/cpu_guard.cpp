@@ -17,7 +17,7 @@ namespace ndogs {
 
 namespace {
 
-std::jmp_buf g_jump;
+thread_local std::jmp_buf g_jump;
 
 struct Fault {
     u32 code = 0;
@@ -61,8 +61,6 @@ bool seh_call(GuestFn fn, Context* c, u32* ret, bool* stopped, Fault*) {
 #endif
 
 std::atomic<u64> g_tick{0};
-std::atomic<bool> g_watching{false};
-std::thread g_watchdog;
 
 u64 now_ms() { return static_cast<u64>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
 
@@ -89,15 +87,24 @@ GuardOutcome guarded_call(GuestFn fn, Context& c) {
     return out;
 }
 
-void watchdog_start(double seconds) {
-    if (g_watching.exchange(true)) return;
+std::jthread watchdog_start(double seconds, const fs::path& report) {
     g_tick = now_ms();
-    g_watchdog = std::thread([seconds]() {
-        while (g_watching.load()) {
+    return std::jthread([seconds, report](std::stop_token stop) {
+        while (!stop.stop_requested()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
-            if (g_watching.load() && now_ms() - g_tick.load() > static_cast<u64>(seconds * 1000)) {
-                std::fprintf(stderr, "cpu check: no progress for %.0f s while running %s\n", seconds, check_progress().c_str());
-                std::fflush(stderr);
+            // A tick sampled after the clock could make an unsigned elapsed time wrap.
+            const u64 last = g_tick.load();
+            if (!stop.stop_requested() && now_ms() - last > static_cast<u64>(seconds * 1000)) {
+                JsonWriter json;
+                json.begin_object().field("command", "cpu").field("ok", false).field("error", "CPU check timed out")
+                    .field("progress", check_progress()).field("timeout_seconds", seconds).end_object();
+                std::fputs(json.text().c_str(), stdout);
+                std::fflush(stdout);
+                try {
+                    write_text(report, json.text());
+                } catch (const std::exception&) {
+                    // The console still has the report.
+                }
                 std::_Exit(1);
             }
         }
@@ -105,10 +112,5 @@ void watchdog_start(double seconds) {
 }
 
 void watchdog_tick() { g_tick = now_ms(); }
-
-void watchdog_stop() {
-    if (!g_watching.exchange(false)) return;
-    if (g_watchdog.joinable()) g_watchdog.join();
-}
 
 }  // namespace ndogs

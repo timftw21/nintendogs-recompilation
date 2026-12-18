@@ -408,8 +408,11 @@ void write_report(JsonWriter& json, const RunState& rs, const char* outcome, con
 
     json.field("dispatch_targets_dropped", dispatch_trace_dropped());
     json.key("dispatch_targets_taken").begin_array();
-    for (const DispatchTrace& t : dispatch_trace_collect())
-        json.begin_object().field("cpu", t.cpu == 9 ? "arm9" : "arm7").field("target", hex32(t.target)).field("first_site", hex32(t.site)).field("count", t.count).end_object();
+    for (const DispatchTrace& t : dispatch_trace_collect()) {
+        json.begin_object().field("cpu", t.cpu == 9 ? "arm9" : "arm7").field("target", hex32(t.target));
+        if (t.overlay != kNoOverlay) json.field("overlay", t.overlay);
+        json.field("first_site", hex32(t.site)).field("count", t.count).end_object();
+    }
     json.end_array();
 }
 

@@ -20,6 +20,7 @@ inline constexpr int kModeArm = 0;
 // ARM7 is an ARM7TDMI (ARMv4T), which Unicorn has no model of; UC_CPU_ARM_TI925T is its ARMv4T model.
 inline constexpr int kCpuArm946 = 1;
 inline constexpr int kCpuTi925t = 18;
+inline constexpr int kQueryPageSize = 2;  // UC_QUERY_PAGE_SIZE
 
 // Memory permissions.
 inline constexpr uint32_t kProtRead = 1, kProtWrite = 2, kProtExec = 4, kProtAll = 7;
@@ -54,6 +55,7 @@ struct Api {
     unsigned (*version)(unsigned* major, unsigned* minor);
     int (*open)(int arch, int mode, void** engine);
     int (*close)(void* engine);
+    int (*query)(void* engine, int type, size_t* result);
     int (*ctl)(void* engine, int control, ...);
     const char* (*strerror)(int error);
     int (*reg_write_batch)(void* engine, const int* regs, void* const* values, int count);

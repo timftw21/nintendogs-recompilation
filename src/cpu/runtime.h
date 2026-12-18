@@ -18,21 +18,24 @@ void context_init(Context& c, u32 cpu);
 
 // ---- I/O (0x04000000-0x04FFFFFF on both CPUs) --------------------------------------------------
 // Sites whose address the generator could not prove constant call these after an inline range check;
-// constant sites call the per-register stubs in the generated io_stubs.cpp, which end here too until
-// the register is implemented (step 3). Phase 2 stops with a structured report: never a faked value.
+// constant sites call the per-register stubs in the generated io_stubs.cpp.
 u32 io_read(Context& c, u32 address, u32 width, u32 pc);
 void io_write(Context& c, u32 address, u32 width, u32 value, u32 pc);
 [[noreturn]] void io_unhandled(Context& c, u32 address, u32 width, bool write, u32 value, u32 pc);
 
+// A block can straddle the I/O boundary. Its slow path classifies each aligned word separately.
+u32 block_read(Context& c, u32 address, u32 pc);
+void block_write(Context& c, u32 address, u32 value, u32 pc);
+
 // ---- Interrupts --------------------------------------------------------------------------------
 // Called at a safe point (a function entry, a loop back-edge) when Context::pending is nonzero.
-// The registers are in the context. Takes the pending interrupt as the BIOS would (step 3); a no-op now.
+// The registers are in the context. Takes the pending interrupt as the BIOS would.
 void irq_service(Context& c, u32 pc);
 
 // ---- Polling loops (DESIGN.txt section 3, "Virtual time") --------------------------------------
 // A loop whose only exit depends on a status register or on memory the other CPU writes calls this at its back-edge, so the
 // scheduler can jump the virtual clock to the next event or run the other CPU instead of spinning. `kind` is a PollKind,
-// `address` the polled address (0: computed). A no-op until step 3.
+// `address` the polled address (0: computed).
 enum class PollKind : u32 { memory, vcount, dispstat, timer, ipcsync, ipcfifo, gxstat, card, spi, divsqrt, io };
 const char* poll_kind_name(PollKind kind);
 void poll_wait(Context& c, u32 kind, u32 address, u32 pc);
@@ -48,7 +51,7 @@ void guest_swi(Context& c, u32 number, u32 comment, u32 pc);
 constexpr u32 cp15_op(u32 opc1, u32 crn, u32 crm, u32 opc2) { return opc1 << 16 | crn << 12 | crm << 8 | opc2 << 4; }
 void cp15_mcr(Context& c, u32 op, u32 value, u32 pc);
 u32 cp15_mrc(Context& c, u32 op, u32 pc);
-// Wait for interrupt (c7, c0, 4 and c7, c8, 2): the halt hook. Stops until the scheduler exists (step 3).
+// Wait for interrupt (c7, c0, 4 and c7, c8, 2): the halt hook.
 void cp15_wait(Context& c, u32 pc);
 
 // ---- Modes -------------------------------------------------------------------------------------

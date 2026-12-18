@@ -75,7 +75,7 @@ straight-line instructions after it (the unrolled loops of the ARM9 and ARM7 div
   trimmed copy is accepted by the used area's hash. Header CRC 0x0451 and logo
   CRC 0xCF56 check out. The secure area is stored decrypted, so no BIOS key
   table is needed. All 30 overlays unpack to the sizes their table gives.
-- **ARM9:** 730,324 bytes, BLZ-packed to its end, unpacking to 1,393,368. The
+- **ARM9:** 731,348 bytes, BLZ-packed to its end, unpacking to 1,393,368. The
   module parameters (+0xB00) give SDK version word 0x02017530 (major 2, minor
   1, release step 30000). Its static part is 0x02000000-0x0214CBE0, followed by
   BSS up to 0x0215A0C0. Autoloads: 27,392 bytes of code to ITCM at 0x01FF8000
@@ -256,6 +256,55 @@ straight-line instructions after it (the unrolled loops of the ARM9 and ARM7 div
 - **The generated folders** are cleaned of every earlier output at any depth (the old cleanup looked at the top level only),
   files that are not ours are listed and left alone, and `recompile.json` and `recompile_summary.json` carry a fingerprint of
   the output (name and SHA-256 of every file): clean regenerations, in-place reruns and the tests agree.
+
+## CPU correctness audit (Windows x64)
+
+Reviewed all 30 files in `src/cpu` and the code that generates and invokes their helpers.
+The AD5E cartridge header and the compressed end address in the ARM9 module parameters
+both give 731,348 bytes for the stored ARM9 program. Checked both entry points and all
+30 overlay records. The overlays share 0x0215A0C0. Targeted inspection of the extracted
+images covered ARM9 startup at 0x02000A14–0x02000AC4, the IRQ transfers at 0x01FFDE20
+and 0x037FB5B0, and the ARM9 halt at 0x02080C90.
+
+| Files reviewed (both source and header where present) | Findings and fixes |
+| --- | --- |
+| `arena`, `layout`, `guest` | Checked both address maps and the inline memory helpers. Preserved the exclusive 4 GiB endpoint, checked write lengths before narrowing and removed a second Windows release pass that could free reused addresses. |
+| `context`, `runtime`, `selftest` | Enforced CP15 privilege and writable bits, handled the two permission register formats and checked cache commands. Invalid mode writes and invalid exception returns stop before switching banks. Fixed a test that tried to enter Supervisor mode from User mode with MSR. |
+| `dispatch`, `stop`, `cpu_guard` | Kept shared overlay addresses distinct in traces, reset residency on table installation and handled empty lookups. Isolated guarded stops by thread and fixed watchdog shutdown, time comparisons and timeout reporting. |
+| `cpu_cases`, `cpu_state`, `cpu_exceptions`, `unicorn_api`, `unicorn_oracle` | Corrected PC-relative test inputs and reference results, ARM7 flags and page-boundary stepping of paired Thumb branches. Invalid MSR checks require the specific stop and operand. |
+| `cpu_command`, `cpu_checks`, `cpu_smoke`, `cpu_insn_checks`, `cpu_function_checks`, `insn_tests` | Isolated memory between suites, restored stores including the return page, checked for stale instructions and missing functions, and tightened coverage and exception accounting. Filters selecting only CP15 or SWI checks now work. |
+
+The emitter now routes each word of a block crossing the I/O boundary separately and
+rotates unaligned SWP reads from I/O. The test generator distinguishes CP15 operations
+and SWI numbers that share a disassembly form. It propagates reference limitations to
+callers. Cache operations now reach the runtime for validation, so functions that use
+them directly or indirectly leave the hardware-independent comparison set.
+
+The register rules come from the [ARM946E-S manual, section 2.3](https://documentation-service.arm.com/static/5e8e3ee588295d1e18d3aa82)
+and [GBATEK's DS control register description](https://mgba-emu.github.io/gbatek/#arm-cp15-control-register).
+For memory accesses see GBATEK on [alignment](https://problemkaputt.de/gbatek-arm-cpu-memory-alignments.htm)
+and [block transfers](https://problemkaputt.de/gbatek-arm-opcodes-memory-block-data-transfer-ldm-stm.htm).
+The [Unicorn 2.1.4 API](https://github.com/unicorn-engine/unicorn/blob/2.1.4/include/unicorn/unicorn.h)
+provides the target page size. On both models a Thumb BL pair required two steps when
+the halfwords crossed a target page and one step elsewhere. The boundary check also
+verified that the first instruction at the destination had not executed.
+
+After regenerating the game and CPU tests, the Windows release build passed all 577
+self-checks. Running `cpu --smoke --unicorn --unicorn-functions` gave zero mismatches.
+
+- All 993 reached instruction forms had coverage. 969 ran against Unicorn in 3,020,000
+  cases including 301,000 probes. The remaining 24 forms covered 29 distinct CP15
+  operations and 11 BIOS call variants in 8,000 checks of the documented effects.
+  The BIOS checks end at the handoff to the BIOS routine.
+  No instruction cases were skipped. The 16 reference rules accounted for 206,746 cases.
+- The six SDK copy and fill routines passed 18,000 cases. Whole-function checks compared
+  113,690 cases across 4,656 of the 4,922 selected functions. The other 83,190 inputs
+  were skipped, mainly for unmapped memory and unaligned accesses where the reference
+  differs. 266 functions had no comparable input.
+- With `tests/scripts/first_set.txt` and the RTC set to `2000-01-01T00:00:00`, both
+  screen hashes matched the pre-audit build on every one of 9,200 frames. The rebuilt
+  run also passed `--check-video`. This checks the scripted route against the earlier
+  build and the CPU renderer. Physical DS output was not measured.
 
 ## Findings from step 3, phase 1: the machine (2026-12-15)
 

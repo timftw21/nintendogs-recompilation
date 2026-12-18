@@ -41,6 +41,7 @@ enum class StopReason : u32 {
     UnsupportedVideo,       // a frame uses a video feature the pipeline does not implement (the report names it)
     VideoMismatch,          // the GPU composer and the CPU reference disagree on a frame
     GpuFault,               // a Vulkan call failed or a GPU wait timed out (the report names the last dispatches)
+    InvalidMsrMode,         // a privileged MSR CPSR_c tried to select a nonexistent bank
 };
 
 const char* stop_reason_name(StopReason reason);

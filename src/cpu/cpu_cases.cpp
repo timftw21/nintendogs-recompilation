@@ -19,6 +19,7 @@ bool describe_test(const ImageSet& images, const InsnTest& t, TestDesc& d) {
     const int index = find_image(images, t.cpu, t.overlay, t.address);
     if (index < 0) return false;
     const Image& im = images.images[index];
+    if ((t.size != 4 && !(t.thumb && t.size == 2)) || t.size > im.size - (t.address - im.base)) return false;
     d.test = &t;
     d.image = index;
     d.cpu = t.cpu;
@@ -27,7 +28,7 @@ bool describe_test(const ImageSet& images, const InsnTest& t, TestDesc& d) {
     u8 bytes[4];
     std::memcpy(bytes, &t.word, 4);
     d.insn = decode(std::span<const u8>(bytes, t.size), t.address, t.address, d.thumb ? Mode::thumb : Mode::arm, im.isa());
-    if (d.insn.flow == Flow::undefined) return false;
+    if (d.insn.flow == Flow::undefined || d.insn.size != t.size) return false;
     d.op = decode_op(d.insn, im.isa());
     const Op& op = d.op;
     d.code_base = (t.address & ~0xFFFu) - 0x1000;
@@ -131,8 +132,8 @@ bool condition_passes(u32 cond, u32 cpsr) {
 }
 
 u32 effective_address(const Op& op, const ArchState& s) {
-    const u32 base = arch_reg(s, op.rn);
-    const u32 off = op.offset_register ? shifted(arch_reg(s, op.rm), op.shift, op.shift_amount, op.rrx, (s.cpsr & kFlagC) != 0) : op.imm;
+    const u32 base = op.rn == 15 ? op.pc_base : arch_reg(s, op.rn);
+    const u32 off = op.offset_register ? shifted(op.rm == 15 ? op.pc : arch_reg(s, op.rm), op.shift, op.shift_amount, op.rrx, (s.cpsr & kFlagC) != 0) : op.imm;
     return op.pre ? (op.up ? base + off : base - off) : base;
 }
 
@@ -202,7 +203,8 @@ bool make_case(Rng& rng, const TestDesc& d, Case& k) {
             if (may_misalign(op) && rng.chance(30)) target += 1 + rng.below(3);
         }
         if (op.rn == 15) {
-            if (op.offset_register && !op.rrx && op.shift_amount == 0 && op.up && op.pre) arch_set_reg(s, op.rm, target - op.pc_base);
+            if (op.offset_register && !op.rrx && op.shift_amount == 0 && op.pre)
+                arch_set_reg(s, op.rm, op.up ? target - op.pc_base : op.pc_base - target);
             return true;
         }
         const bool same = op.offset_register && op.rm == op.rn;
@@ -213,8 +215,8 @@ bool make_case(Rng& rng, const TestDesc& d, Case& k) {
             base = op.pre ? (op.up ? target - off : target + off) : target;
             placed = true;
         } else if (!same) {
-            u32 m = random_word(rng);
-            if (rng.chance(60)) m &= 0xFFF;  // keep the index small so the base is a window address
+            u32 m = op.rm == 15 ? op.pc : random_word(rng);
+            if (op.rm != 15 && rng.chance(60)) m &= 0xFFF;  // keep the index small so the base is a window address
             off = shifted(m, op.shift, op.shift_amount, op.rrx, carry);
             arch_set_reg(s, op.rm, m);
             base = op.pre ? (op.up ? target - off : target + off) : target;
@@ -229,7 +231,8 @@ bool make_case(Rng& rng, const TestDesc& d, Case& k) {
                     const u32 m = guess + static_cast<u32>(delta);
                     const u32 o = shifted(m, op.shift, op.shift_amount, op.rrx, carry);
                     const u32 ea = op.pre ? (op.up ? m + o : m - o) : m;
-                    if (ea >= lo && ea <= hi) {
+                    if (ea >= lo && ea <= hi && !(ea & (std::min(width, 4u) - 1))) {
+                        target = ea;
                         base = m;
                         placed = true;
                     }

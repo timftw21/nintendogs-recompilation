@@ -6,13 +6,6 @@
 
 namespace ndogs {
 
-bool valid_mode(u32 mode) {
-    switch (mode & kModeMask) {
-        case kModeUsr: case kModeFiq: case kModeIrq: case kModeSvc: case kModeAbt: case kModeUnd: case kModeSys: return true;
-        default: return false;
-    }
-}
-
 void arch_to_context(const ArchState& s, Context& c, u32 cpu) {
     context_init(c, cpu);
     const u32 mode = s.cpsr & kModeMask;
@@ -32,7 +25,7 @@ void arch_to_context(const ArchState& s, Context& c, u32 cpu) {
     c.r[13] = s.sp[bank];
     c.r[14] = s.lr[bank];
     c.spsr = s.spsr[bank];
-    c.flags = s.cpsr & kFlagsMask;
+    c.flags = s.cpsr & (cpu == 7 ? kFlagsMask & ~kFlagQ : kFlagsMask);
     c.cpsr = s.cpsr & (kCpsrI | kCpsrF | kModeMask);
 }
 

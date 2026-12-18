@@ -7,9 +7,8 @@
 // way (mirrors, shared WRAM, VRAM banks). POSIX: mmap(PROT_NONE, MAP_FIXED_NOREPLACE) and mprotect;
 // step 3 maps memfd pages with MAP_FIXED. Both fail with a clear message when the range is taken.
 //
-// What exists now: the reservation, committing zeroed plain regions, copying bytes in, and the
-// default regions of cpu/layout.h that the CPU checks of phase 3 need. Not built yet, by design:
-// views of shared pages (arena_map_view), CP15-driven TCM placement, VRAM bank remapping.
+// The CPU checks commit plain regions here. The running machine maps shared pages,
+// TCM and VRAM banks through system/hostmem.cpp and system/memory_map.cpp.
 
 #include <span>
 

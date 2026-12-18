@@ -2,6 +2,9 @@
 // Running generated code under the CPU checks: a stop (guest_stop) and a host fault (an access outside the committed memory)
 // come back as results instead of ending the process, and a watchdog ends a run that hangs with a report of what it was doing.
 
+#include <thread>
+
+#include "common/file.h"
 #include "cpu/context.h"
 #include "cpu/stop.h"
 
@@ -18,9 +21,8 @@ struct GuardOutcome {
 // Calls `fn` on `c`. The context is whatever the function left in it.
 GuardOutcome guarded_call(GuestFn fn, Context& c);
 
-// A run that makes no progress for `seconds` ends the process after printing `progress`. Tick before every case.
-void watchdog_start(double seconds);
+// The command owns the thread. Destruction cancels and joins it even on an error exit.
+[[nodiscard]] std::jthread watchdog_start(double seconds, const fs::path& report);
 void watchdog_tick();
-void watchdog_stop();
 
 }  // namespace ndogs

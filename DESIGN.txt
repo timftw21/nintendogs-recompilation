@@ -30,7 +30,7 @@ secure area, or any other hash, is refused with the mismatch named.
 
 The cartridge holds two programs and a NitroFS file system:
 
-- ARM9 (main CPU, the game): 730,324 bytes at ROM 0x4000, loaded at
+- ARM9 (main CPU, the game): 731,348 bytes at ROM 0x4000, loaded at
   0x02000000, entry 0x02000800. It is BLZ-compressed and unpacks to 1,393,368
   bytes. Its module parameters (at +0xB00) give SDK version word 0x02017530
   (major 2, minor 1). Two autoload blocks are copied at start: 27,392 bytes of

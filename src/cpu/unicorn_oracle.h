@@ -36,6 +36,7 @@ public:
     // Runs from `begin` (Thumb state when `thumb`) until the pc reaches `until` (0: none) or `count` instructions have run (0: no
     // limit). Returns the Unicorn error code (0 when the run ended normally, whatever the reason).
     int run(u32 begin, bool thumb, u32 until, u64 count);
+    int run_instruction(u32 address, bool thumb, u32 size);
     std::string version_text() const;
     std::string error_text(int code) const;
 
@@ -51,7 +52,7 @@ private:
 
     const uc::Api& api_;
     void* engine_ = nullptr;
-    std::vector<std::pair<u32, u32>> mapped_;  // page ranges
+    std::vector<std::pair<u64, u64>> mapped_;  // exclusive end may be 4 GiB
     std::vector<Range>* sink_ = nullptr;
     bool* unaligned_ = nullptr;
     size_t hook_ = 0;

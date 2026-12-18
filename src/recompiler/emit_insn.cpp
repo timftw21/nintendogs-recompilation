@@ -572,8 +572,8 @@ void FunctionEmitter::emit_swp() {
     } else {
         if (!harvesting_) ++stats_.io_checked_sites;
         const std::string aligned = op.width == 4 ? "a & ~3u" : "a";
-        line(std::format("if (G_UNLIKELY(io_range(a))) {{ {}t = io_read(c, {}, {}, {}); io_write(c, {}, {}, v, {}); }} else {{ t = {}::{}(a, v); }}", spill(false, false), aligned, op.width,
-                         site(), aligned, op.width, site(), mem_, op.width == 1 ? "swpb" : "swp"));
+        line(std::format("if (G_UNLIKELY(io_range(a))) {{ {}t = {}; io_write(c, {}, {}, v, {}); }} else {{ t = {}::{}(a, v); }}", spill(false, false),
+                         io_load_text(op.width, false, "a", false), aligned, op.width, site(), mem_, op.width == 1 ? "swpb" : "swp"));
     }
     W(op.rd, "t");
     line("}");
@@ -647,7 +647,7 @@ void FunctionEmitter::emit_ldm() {
         auto load_word = [&](int reg, u32 k, bool checked_slow) {
             const std::string dest = reg == 15 ? "pcv" : user_bank ? std::format("t{}", k) : std::format("r{}", reg);
             if (checked_slow) {
-                set_dest(dest, std::format("io_read(c, {}, 4, {})", word_addr(k), site()));
+                set_dest(dest, std::format("block_read(c, {}, {})", word_addr(k), site()));
             } else if (const auto ca = const_addr(k)) {
                 mem_load(dest, 4, false, word_addr(k), ca);
             } else {
@@ -706,7 +706,7 @@ void FunctionEmitter::emit_ldm() {
             line(std::format("u32 v{} = {};", i, v));
         }
         auto store_word = [&](u32 k, bool slow) {
-            if (slow) line(std::format("io_write(c, {}, 4, v{}, {});", word_addr(k), k, site()));
+            if (slow) line(std::format("block_write(c, {}, v{}, {});", word_addr(k), k, site()));
             else if (const auto ca = const_addr(k)) mem_store(4, word_addr(k), ca, std::format("v{}", k));
             else line(std::format("{}::st32({}, v{});", mem_, word_addr(k), k));
         };
@@ -1251,9 +1251,8 @@ void FunctionEmitter::emit_cop() {
                 after_reload();
                 return;
             }
-            // Cache maintenance and the write-buffer drain: host memory is coherent, so they do nothing (DESIGN.txt section 2).
+            // Host memory is coherent, but the runtime still checks privilege and the cache command.
             if (!harvesting_) ++stats_.cp15_noops;
-            return;
         }
         line("{");
         line(std::format("u32 v = {};", R(op.rd)));

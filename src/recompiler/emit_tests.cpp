@@ -105,6 +105,13 @@ std::string signature_of(const Op& op) {
         case Kind::bl:
             s += std::format("x{}", bit(op.target_mode != op.mode));
             break;
+        case Kind::cop:
+            // The disassembly form hides the operation numbers, including which cache or TCM is selected.
+            s += std::format("p{}r{}o{}n{}m{}o{}d{}", op.cp, bit(op.cop_read), op.opc1, op.crn, op.crm, op.opc2, reg_class(op.rd));
+            break;
+        case Kind::swi:
+            s += std::format("c{}", op.comment);
+            break;
         default:
             break;
     }
@@ -258,6 +265,7 @@ std::vector<ProbeWord> thumb_probes(bool arm9) {
 struct Node {
     std::string reason;
     std::vector<u32> callees;
+    bool model_differs = false;
 };
 
 std::string function_reason(const emit::FunctionOut& out) {
@@ -466,18 +474,39 @@ bool generate_tests(const Program& program, const TestsOptions& options, JsonWri
                 nodes[k].callees.push_back(it->second);
             }
         }
+        const FnBody& f = program.functions[k];
+        const Image& image = set.images[f.image];
+        if (!nodes[k].reason.empty()) continue;
+        // An instruction under a documented reference exception (cpu_exceptions.h) has no trustworthy reference inside a whole function.
+        bool differs = false;
+        for (const u32 a : f.addresses) {
+            const Insn& insn = program.x->code[f.image].at(a);
+            const Op op = decode_op(insn, image.isa());
+            const bool store_of_pc = (op.kind == Kind::ldst && !op.load && op.rd == 15) || (op.kind == Kind::ldm && !op.load && ((op.reglist >> 15) & 1));
+            const bool base_in_list = op.kind == Kind::ldm && op.writeback && ((op.reglist >> op.rn) & 1);
+            const bool pc_with_register_shift = op.kind == Kind::dp && op.reg_shift && (op.rm == 15 || op.rn == 15);
+            const bool user_bank_writeback = op.kind == Kind::ldm && op.s_bit && op.writeback;
+            const bool cache_operation = op.kind == Kind::cop && op.cp == 15 && op.crn == 7;
+            differs = differs || store_of_pc || base_in_list || pc_with_register_shift || user_bank_writeback || cache_operation;
+        }
+        nodes[k].model_differs = differs;
     }
-    // A function is fit when it and everything it calls is: propagate the first reason up the call graph.
+    // Both hardware dependencies and reference limitations propagate through the entire call graph.
     for (bool changed = true; changed;) {
         changed = false;
-        for (size_t k = 0; k < nodes.size(); ++k) {
-            if (!nodes[k].reason.empty()) continue;
-            for (const u32 callee : nodes[k].callees)
+        for (Node& node : nodes) {
+            if (!node.reason.empty()) continue;
+            for (const u32 callee : node.callees) {
                 if (!nodes[callee].reason.empty()) {
-                    nodes[k].reason = "calls a function that is not fit";
+                    node.reason = "calls a function that is not fit";
                     changed = true;
                     break;
                 }
+                if (nodes[callee].model_differs && !node.model_differs) {
+                    node.model_differs = true;
+                    changed = true;
+                }
+            }
         }
     }
     struct Fit {
@@ -491,25 +520,13 @@ bool generate_tests(const Program& program, const TestsOptions& options, JsonWri
     std::vector<Fit> fit;
     std::map<std::string, u64> reasons;
     for (size_t k = 0; k < nodes.size(); ++k) {
-        const FnBody& f = program.functions[k];
-        const Image& image = set.images[f.image];
         if (!nodes[k].reason.empty()) {
             ++reasons[nodes[k].reason];
             continue;
         }
-        // An instruction under a documented reference exception (cpu_exceptions.h) has no trustworthy reference inside a whole function.
-        bool differs = false;
-        for (const u32 a : f.addresses) {
-            const Insn& insn = program.x->code[f.image].at(a);
-            const Op op = decode_op(insn, image.isa());
-            const bool store_of_pc = (op.kind == Kind::ldst && !op.load && op.rd == 15) || (op.kind == Kind::ldm && !op.load && ((op.reglist >> 15) & 1));
-            const bool base_in_list = op.kind == Kind::ldm && op.writeback && ((op.reglist >> op.rn) & 1);
-            const bool pc_with_register_shift = op.kind == Kind::dp && op.reg_shift && (op.rm == 15 || op.rn == 15);
-            const bool user_bank_writeback = op.kind == Kind::ldm && op.s_bit && op.writeback;
-            const bool cache_operation = op.kind == Kind::cop && op.cp == 15 && op.crn == 7;
-            differs = differs || store_of_pc || base_in_list || pc_with_register_shift || user_bank_writeback || cache_operation;
-        }
-        fit.push_back({f.entry, image.cpu == Cpu::arm9 ? 9 : 7, f.mode == Mode::thumb, image.overlay, static_cast<u32>(f.addresses.size()), differs});
+        const FnBody& f = program.functions[k];
+        const Image& image = set.images[f.image];
+        fit.push_back({f.entry, image.cpu == Cpu::arm9 ? 9 : 7, f.mode == Mode::thumb, image.overlay, static_cast<u32>(f.addresses.size()), nodes[k].model_differs});
     }
     std::sort(fit.begin(), fit.end(), [](const Fit& a, const Fit& b) { return std::tuple(a.cpu == 9 ? 0 : 1, a.overlay, a.address) < std::tuple(b.cpu == 9 ? 0 : 1, b.overlay, b.address); });
 

@@ -64,6 +64,7 @@ const Api& load_api(const fs::path& path) {
     }
     api.open = symbol<decltype(api.open)>(library, "uc_open");
     api.close = symbol<decltype(api.close)>(library, "uc_close");
+    api.query = symbol<decltype(api.query)>(library, "uc_query");
     api.ctl = symbol<decltype(api.ctl)>(library, "uc_ctl");
     api.strerror = symbol<decltype(api.strerror)>(library, "uc_strerror");
     api.reg_write_batch = symbol<decltype(api.reg_write_batch)>(library, "uc_reg_write_batch");
@@ -87,7 +88,10 @@ Oracle::Oracle(const fs::path& library, u32 cpu) : api_(uc::load_api(library)) {
     if (error != uc::kErrOk) fail("Unicorn: uc_open failed: {}", api_.strerror(error));
     // The CPU model has to be chosen before the engine starts.
     error = api_.ctl(engine_, uc::kCtlWriteCpuModel, cpu == 9 ? uc::kCpuArm946 : uc::kCpuTi925t);
-    if (error != uc::kErrOk) fail("Unicorn: cannot select the {} model: {}", cpu == 9 ? "ARM946" : "TI925T", api_.strerror(error));
+    if (error != uc::kErrOk) {
+        api_.close(engine_);
+        fail("Unicorn: cannot select the {} model: {}", cpu == 9 ? "ARM946" : "TI925T", api_.strerror(error));
+    }
 }
 
 Oracle::~Oracle() {
@@ -95,6 +99,8 @@ Oracle::~Oracle() {
 }
 
 void Oracle::map(u32 address, u32 size) {
+    if (!size) return;
+    if (static_cast<u64>(address) + size > (1ull << 32)) fail("Unicorn: mapping 0x{:x}+0x{:x} exceeds 4 GiB", address, size);
     const u64 begin = address & ~0xFFFull, end = (static_cast<u64>(address) + size + 0xFFF) & ~0xFFFull;
     // Page by page, skipping what is mapped: the ranges the checks ask for overlap (a code window beside a data window).
     for (u64 page = begin; page < end; page += 0x1000) {
@@ -103,8 +109,8 @@ void Oracle::map(u32 address, u32 size) {
         if (have) continue;
         const int error = api_.mem_map(engine_, page, 0x1000, uc::kProtAll);
         if (error != uc::kErrOk) fail("Unicorn: cannot map 0x{:x}: {}", page, api_.strerror(error));
-        if (!mapped_.empty() && mapped_.back().second == page) mapped_.back().second = static_cast<u32>(page + 0x1000);
-        else mapped_.emplace_back(static_cast<u32>(page), static_cast<u32>(page + 0x1000));
+        if (!mapped_.empty() && mapped_.back().second == page) mapped_.back().second = page + 0x1000;
+        else mapped_.emplace_back(page, page + 0x1000);
     }
 }
 
@@ -251,6 +257,19 @@ void Oracle::read_state(ArchState& s, bool full) {
 
 int Oracle::run(u32 begin, bool thumb, u32 until, u64 count) {
     return api_.emu_start(engine_, static_cast<uint64_t>(begin) | (thumb ? 1u : 0u), until ? until : ~0ull, 0, count);
+}
+
+int Oracle::run_instruction(u32 address, bool thumb, u32 size) {
+    // Unicorn 2.1.4 decodes a Thumb BL/BLX pair as one instruction unless its
+    // halfwords straddle a target page (translate.c, thumb_insn_is_16bit).
+    size_t count = 1;
+    if (thumb && size == 4) {
+        size_t page = 0;
+        const int error = api_.query(engine_, uc::kQueryPageSize, &page);
+        if (error != uc::kErrOk || !page) fail("Unicorn: cannot query the target page size");
+        if (address % page == page - 2) count = 2;
+    }
+    return run(address, thumb, 0, count);
 }
 
 std::string Oracle::version_text() const { return std::format("{}.{}.{}", api_.release >> 24, (api_.release >> 16) & 255, (api_.release >> 8) & 255); }

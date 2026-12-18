@@ -1,5 +1,6 @@
 #include "cpu/cpu_exceptions.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 
@@ -148,7 +149,7 @@ void plan_reference(const TestDesc& d, const Case& k, ReferencePlan& plan) {
 
 void finish_reference(const TestDesc& d, const Case& k, const ReferencePlan& plan, ArchState& ref, u8* window) {
     if (!plan.id) return;
-    ref.pc -= plan.run_offset;
+    if (d.insn.flow == Flow::normal) ref.pc -= plan.run_offset;
     if (plan.patched) {
         const auto& p = plan.patch;
         if (p.address >= kWindowBase && p.address - kWindowBase + p.bytes <= kWindowSize) std::memcpy(window + (p.address - kWindowBase), &p.value, p.bytes);
@@ -160,29 +161,13 @@ void finish_reference(const TestDesc& d, const Case& k, const ReferencePlan& pla
         if (plan.set_base) arch_set_reg(ref, plan.base, plan.new_base);
         else arch_set_reg(ref, plan.base, arch_reg(ref, plan.base) + plan.delta);
     }
-    (void)d;
 }
 
-const char* reference_without_oracle(const TestDesc& d, const Case& k, ArchState& ref) {
+bool invalid_msr_mode(const TestDesc& d, const Case& k) {
     const Op& op = d.op;
-    // MCR p15 cache maintenance (c7): the ARM946E-S model has no such register and raises UNDEFINED; the core runs it, and the
-    // translated code does nothing (host memory is coherent), so the state after is the state before with the pc advanced.
-    if (op.kind == Kind::cop && op.cp == 15 && op.cop_transfer && !op.cop_read && op.crn == 7 && d.cpu == 9) {
-        ref = k.in;
-        ref.pc = d.test->address + d.test->size + (d.thumb ? 1u : 0u);
-        return "cp15-cache-operations";
-    }
-    return nullptr;
-}
-
-const char* apply_reference_exceptions(ReferenceCase& c) {
-    const Op& op = c.desc.op;
-    // MSR with a mode no core defines: the translated code stops by design (never fake success), Unicorn ignores the write.
-    if (c.outcome.kind == GuardOutcome::Kind::stopped && c.outcome.reason == StopReason::UnsupportedInstruction && op.kind == Kind::msr) {
-        c.differences.clear();
-        return "msr-invalid-mode";
-    }
-    return nullptr;
+    if (op.kind != Kind::msr || op.spsr || !(op.mask & 1) || (k.in.cpsr & kModeMask) == kModeUsr || !condition_passes(op.cond, k.in.cpsr)) return false;
+    const u32 mode = (op.imm_operand ? op.imm : arch_reg(k.in, op.rm)) & kModeMask;
+    return mode != kModeUsr && std::ranges::find(kBankModes, mode) == std::end(kBankModes);
 }
 
 }  // namespace ndogs

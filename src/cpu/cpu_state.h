@@ -23,8 +23,6 @@ struct ArchState {
 // The mode each bank is read and written through.
 inline constexpr u32 kBankModes[kBankCount] = {kModeSys, kModeFiq, kModeIrq, kModeSvc, kModeAbt, kModeUnd};
 
-bool valid_mode(u32 mode);
-
 // The Context a state describes: the running mode's registers in r[], the other banks parked, T not stored.
 void arch_to_context(const ArchState& s, Context& c, u32 cpu);
 // The state a Context describes, with `pc` as the address control continues at (bit 0 gives T).

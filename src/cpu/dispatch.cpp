@@ -17,16 +17,21 @@ constexpr u32 kTraceSlots = 8192;  // open addressing; a full table drops new ta
 DispatchTrace g_trace_table[kTraceSlots];
 u64 g_trace_dropped = 0;
 
+bool in_overlay(const GuestTables& t, u32 address) {
+    return (address & ~1u) >= t.overlay_base && (address & ~1u) < t.overlay_end;
+}
+
 void trace_note(Cpu cpu, u32 target, u32 site) {
     const u32 cpu_index = cpu == Cpu::arm7 ? 7 : 9;
-    u32 slot = ((target * 2654435761u) ^ cpu_index) & (kTraceSlots - 1);
+    const u32 overlay = cpu == Cpu::arm9 && g_tables && in_overlay(*g_tables, target) ? resident_overlay() : kNoOverlay;
+    u32 slot = ((target * 2654435761u) ^ cpu_index ^ (overlay * 0x85ebca6bu)) & (kTraceSlots - 1);
     for (u32 probe = 0; probe < 64; ++probe, slot = (slot + 1) & (kTraceSlots - 1)) {
         DispatchTrace& t = g_trace_table[slot];
         if (t.count == 0) {
-            t = {cpu_index, target, site, 1};
+            t = {cpu_index, target, site, overlay, 1};
             return;
         }
-        if (t.cpu == cpu_index && t.target == target) {
+        if (t.cpu == cpu_index && t.target == target && t.overlay == overlay) {
             ++t.count;
             return;
         }
@@ -35,21 +40,33 @@ void trace_note(Cpu cpu, u32 target, u32 site) {
 }
 }  // namespace
 
-void dispatch_trace_enable() { g_trace = true; }
+void dispatch_trace_enable() {
+    std::fill_n(g_trace_table, kTraceSlots, DispatchTrace{});
+    g_trace_dropped = 0;
+    g_trace = true;
+}
 u64 dispatch_trace_dropped() { return g_trace_dropped; }
 
 std::vector<DispatchTrace> dispatch_trace_collect() {
     std::vector<DispatchTrace> out;
     for (const DispatchTrace& t : g_trace_table)
         if (t.count) out.push_back(t);
-    std::sort(out.begin(), out.end(), [](const DispatchTrace& a, const DispatchTrace& b) { return a.cpu != b.cpu ? a.cpu > b.cpu : a.target < b.target; });
+    std::sort(out.begin(), out.end(), [](const DispatchTrace& a, const DispatchTrace& b) {
+        if (a.cpu != b.cpu) return a.cpu > b.cpu;
+        return a.target != b.target ? a.target < b.target : a.overlay < b.overlay;
+    });
     return out;
 }
 
-void tables_install(const GuestTables* tables) { g_tables = tables; }
+void tables_install(const GuestTables* tables) {
+    g_tables = tables;
+    set_resident_overlay(kNoOverlay);
+    g_trace = false;
+}
 const GuestTables* tables_installed() { return g_tables; }
 
 GuestFn dispatch_lookup(const DispatchTable& table, u32 address) {
+    if (!table.count) return nullptr;
     const DispatchEntry* begin = table.entries;
     const DispatchEntry* end = begin + table.count;
     const DispatchEntry* it = std::lower_bound(begin, end, address, [](const DispatchEntry& e, u32 v) { return e.address < v; });
@@ -60,9 +77,9 @@ GuestFn dispatch_find(Cpu cpu, u32 address) {
     const GuestTables* t = g_tables;
     if (!t) return nullptr;
     if (cpu == Cpu::arm7) return dispatch_lookup(t->arm7, address);
-    if ((address & ~1u) >= t->overlay_base && (address & ~1u) < t->overlay_end) {
+    if (in_overlay(*t, address)) {
         const u32 overlay = g_resident_overlay;
-        return overlay < 30 ? dispatch_lookup(t->overlays[overlay], address) : nullptr;
+        return overlay < layout::kOverlayCount ? dispatch_lookup(t->overlays[overlay], address) : nullptr;
     }
     return dispatch_lookup(t->arm9, address);
 }

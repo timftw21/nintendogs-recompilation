@@ -118,7 +118,7 @@ void cpu_selftests(const CheckFn& check) {
         c.spsr = 0x60000010u;  // User, ARM, Z and C set
         const u32 arm_target = exception_return(c, 0x02000007u, 0);
         check("exception return restores CPSR from SPSR and aligns an ARM target", arm_target == 0x02000004u && c.flags == 0x60000000u && (c.cpsr & kModeMask) == kModeUsr);
-        msr_cpsr(c, 1, kModeSvc, 0);
+        bank_switch(c, kModeSvc);  // Enter an exception mode again. User mode cannot select SVC by MSR.
         c.spsr = 0x00000030u;  // User, Thumb
         check("exception return to a Thumb context sets bit 0 of the target", exception_return(c, 0x02000006u, 0) == 0x02000007u);
         bank_switch(c, kModeSvc);  // the exception return above left User mode, which a write to the mode cannot leave
@@ -140,7 +140,7 @@ void cpu_selftests(const CheckFn& check) {
         Context a;
         context_init(a, 7);
         msr_cpsr(a, 8, 0xF8000000u, 0);
-        check("the ARM7TDMI has no Q flag: MSR CPSR_f drops bit 27 there and the ARM9 keeps it", a.flags == 0xF0000000u && (msr_cpsr(c, 1, kModeSvc, 0), msr_cpsr(c, 8, 0xF8000000u, 0), c.flags == 0xF8000000u));
+        check("the ARM7TDMI has no Q flag: MSR CPSR_f drops bit 27 there and the ARM9 keeps it", a.flags == 0xF0000000u && (msr_cpsr(c, 8, 0xF8000000u, 0), c.flags == 0xF8000000u));
         a.spsr = 0xF8000010u;
         exception_return(a, 0x02000000u, 0);
         check("an exception return on the ARM7 restores the flags without Q", a.flags == 0xF0000000u);

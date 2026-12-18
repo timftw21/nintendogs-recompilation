@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "cpu/context.h"
+#include "cpu/layout.h"
 #include "install/rom.h"
 
 namespace ndogs {
@@ -41,7 +42,7 @@ struct GuestImageInfo {
 
 struct GuestTables {
     DispatchTable arm9;                       // ARM9 static, ITCM and anything outside the overlay region
-    DispatchTable overlays[30];               // one per overlay, for addresses in the overlay region
+    DispatchTable overlays[layout::kOverlayCount];
     DispatchTable arm7;
     const GuestImageInfo* images;
     u32 image_count;
@@ -82,9 +83,9 @@ u32 dispatch_call(Context& c, u32 target, u32 site);
 u32 dispatch_jump(Context& c);
 
 // What a diagnostic run records about the indirect calls and branches that were dispatched at run time (knowledge/transfer_classes.tsv lists the sites):
-// each distinct (CPU, target) with the first calling site and a count. Off until dispatch_trace_enable; the table is preallocated.
+// each distinct (CPU, overlay, target) with the first calling site and a count. Off until dispatch_trace_enable; the table is preallocated.
 struct DispatchTrace {
-    u32 cpu = 0, target = 0, site = 0;
+    u32 cpu = 0, target = 0, site = 0, overlay = kNoOverlay;
     u64 count = 0;
 };
 void dispatch_trace_enable();

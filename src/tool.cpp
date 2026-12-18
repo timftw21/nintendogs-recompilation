@@ -509,8 +509,15 @@ int main(int argc, char** argv) {
         else if (arg == "--theirs") g_sound_options.theirs = value;
         else if (arg == "--their-writes") g_sound_options.their_writes = value;
         else if (arg == "--only") g_cpu_options.only = value;
-        else if (arg == "--cases") g_cpu_options.cases = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
-        else if (arg == "--functions") g_cpu_options.functions = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
+        else if (arg == "--cases" || arg == "--functions") {
+            u32& count = arg == "--cases" ? g_cpu_options.cases : g_cpu_options.functions;
+            const bool hex = value.starts_with("0x") || value.starts_with("0X");
+            const auto [end, error] = std::from_chars(value.data() + (hex ? 2 : 0), value.data() + value.size(), count, hex ? 16 : 10);
+            if (error != std::errc{} || end != value.data() + value.size() || !count) {
+                std::print(stderr, "{} needs a positive 32-bit count\n", arg);
+                return 2;
+            }
+        }
         else {
             std::print(stderr, "unknown option {}\n{}", arg, kUsage);
             return 2;
@@ -605,6 +612,10 @@ int main(int argc, char** argv) {
             code = command_boot_plan(paths, result);
         }
         else if (command == "cpu") {
+            if (!g_cpu_options.smoke && !g_cpu_options.unicorn && !g_cpu_options.unicorn_functions) {
+                std::print(stderr, "cpu needs --smoke, --unicorn or --unicorn-functions\n");
+                return 2;
+            }
 #ifdef NDOGS_HAVE_GUEST_TESTS
             g_cpu_options.tests = &guest_test_tables();
 #endif

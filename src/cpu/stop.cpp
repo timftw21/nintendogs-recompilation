@@ -19,8 +19,8 @@ std::string g_report_file;
 StopHook g_hook = nullptr;
 BacktraceProvider g_backtrace = nullptr;
 PcHint g_pc_hint = nullptr;
-void* g_escape = nullptr;  // a std::jmp_buf*: see stop_set_escape
-StopInfo g_info;
+thread_local void* g_escape = nullptr;  // a std::jmp_buf* on the calling thread
+thread_local StopInfo g_info;
 std::atomic<bool> g_stopping{false};
 
 std::string hex32(u32 v) { return std::format("0x{:08x}", v); }
@@ -62,6 +62,7 @@ const char* stop_reason_name(StopReason reason) {
         case StopReason::UnsupportedVideo: return "unsupported_video";
         case StopReason::VideoMismatch: return "video_mismatch";
         case StopReason::GpuFault: return "gpu_fault";
+        case StopReason::InvalidMsrMode: return "invalid_msr_mode";
     }
     return "?";
 }
@@ -86,7 +87,7 @@ const char* stop_reason_text(StopReason reason) {
         case StopReason::Internal: return "a runtime invariant failed";
         case StopReason::Hang: return "the run cannot make progress: nothing can wake the CPUs, or the watchdog saw no progress";
         case StopReason::UnmappedAccess: return "the guest loaded from or stored to an address that no memory is mapped at";
-        case StopReason::UnimplementedRegisterBit: return "the guest accessed an I/O register in a width, or with a value, that nothing implements yet";
+        case StopReason::UnimplementedRegisterBit: return "the guest accessed a register using an unsupported width or value";
         case StopReason::ThreadFault: return "a guest thread switch does not match the contexts the SDK saved and loaded";
         case StopReason::OverlayMismatch: return "the bytes of a loaded overlay differ from the extracted overlay image";
         case StopReason::ImageMismatch: return "RAM after the start-up code differs from the extracted images";
@@ -94,6 +95,7 @@ const char* stop_reason_text(StopReason reason) {
         case StopReason::UnsupportedVideo: return "a frame uses a video feature the pipeline does not implement";
         case StopReason::VideoMismatch: return "the GPU composer and the CPU reference differ on a frame";
         case StopReason::GpuFault: return "a Vulkan call failed or a GPU wait timed out";
+        case StopReason::InvalidMsrMode: return "MSR selects an invalid processor mode";
     }
     return "";
 }
@@ -107,7 +109,8 @@ std::string stop_report_json(const Context& c, StopReason reason, const StopDeta
     if (d.width) json.field("width", d.width);
     json.field("value", hex32(d.value));
     if (d.extra) json.field("extra", hex32(d.extra));
-    if (reason == StopReason::UnimplementedIo) json.field("register", io_register_label(cpu, d.address));
+    if (reason == StopReason::UnimplementedIo || (reason == StopReason::UnimplementedRegisterBit && layout::is_io(d.address)))
+        json.field("register", io_register_label(cpu, d.address));
     if (reason == StopReason::UnboundSwi) json.field("bios_function", std::string(swi_name(cpu, d.value)));
     if (d.text) json.field("text", d.text);
     json.field("image", std::string(guest_image_at(cpu, d.pc)));

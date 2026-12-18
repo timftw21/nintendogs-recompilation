@@ -46,8 +46,8 @@ std::string culprit(u64 base, u64 size) {
 }
 #endif
 
-void check_inside(u32 address, u32 size, const char* what) {
-    if (size == 0 || static_cast<u64>(address) + size > layout::kSpace) fail("{}: range 0x{:x}+0x{:x} is outside the 4 GiB address space", what, address, size);
+void check_inside(u32 address, u64 size, const char* what) {
+    if (size == 0 || size > layout::kSpace - address) fail("{}: range 0x{:x}+0x{:x} is outside the 4 GiB address space", what, address, size);
 }
 
 }  // namespace
@@ -78,23 +78,14 @@ void arena_release(Cpu cpu) {
     if (!g_reserved[index_of(cpu)]) return;
     const u64 base = base_of(cpu);
 #ifdef _WIN32
-    // Every piece is its own allocation after commits: free them one by one.
+    // Each replaced placeholder is a separate allocation. Never sweep a range
+    // twice: another thread can reuse released space immediately.
     for (u64 at = base; at < base + layout::kSpace;) {
         MEMORY_BASIC_INFORMATION info{};
         if (VirtualQuery(reinterpret_cast<void*>(at), &info, sizeof info) == 0) break;
         const u64 next = reinterpret_cast<u64>(info.BaseAddress) + info.RegionSize;
-        if (info.State != MEM_FREE && reinterpret_cast<u64>(info.AllocationBase) == reinterpret_cast<u64>(info.BaseAddress)) {
-            if (info.State == MEM_COMMIT) VirtualFree(info.BaseAddress, 0, MEM_RELEASE);
-            else VirtualFree(info.BaseAddress, 0, MEM_RELEASE);
-        }
-        at = next;
-    }
-    // A placeholder remainder is released the same way; sweep again for what the first pass left.
-    for (u64 at = base; at < base + layout::kSpace;) {
-        MEMORY_BASIC_INFORMATION info{};
-        if (VirtualQuery(reinterpret_cast<void*>(at), &info, sizeof info) == 0) break;
-        const u64 next = reinterpret_cast<u64>(info.BaseAddress) + info.RegionSize;
-        if (info.State != MEM_FREE) VirtualFree(info.BaseAddress, 0, MEM_RELEASE);
+        if (info.State != MEM_FREE && info.AllocationBase == reinterpret_cast<void*>(at))
+            VirtualFree(info.AllocationBase, 0, MEM_RELEASE);
         at = next;
     }
 #else
@@ -112,12 +103,12 @@ void arena_commit(Cpu cpu, u32 address, u32 size) {
         MEMORY_BASIC_INFORMATION info{};
         if (!VirtualQuery(reinterpret_cast<void*>(at), &info, sizeof info)) fail("cannot query guest memory at 0x{:x}", at);
         const u64 bytes = std::min(end, reinterpret_cast<u64>(info.BaseAddress) + info.RegionSize) - at;
-        if (info.State == MEM_RESERVE && info.AllocationProtect == PAGE_NOACCESS) {
-            if (!isolate_placeholder(at, bytes) ||
-                !VirtualAlloc2(GetCurrentProcess(), reinterpret_cast<void*>(at), bytes, MEM_RESERVE | MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0))
+        if (info.State == MEM_RESERVE) {
+            if (info.AllocationProtect == PAGE_NOACCESS && (!isolate_placeholder(at, bytes) ||
+                !VirtualAlloc2(GetCurrentProcess(), reinterpret_cast<void*>(at), bytes, MEM_RESERVE | MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0)))
                 fail("cannot reserve guest storage at 0x{:x} (Windows error {})", at, GetLastError());
             if (!VirtualAlloc(reinterpret_cast<void*>(at), bytes, MEM_COMMIT, PAGE_READWRITE)) fail("cannot commit guest storage at 0x{:x} (Windows error {})", at, GetLastError());
-        }  // else: already committed (or a view), which is what the caller wants
+        } else if (info.State != MEM_COMMIT) fail("guest storage at 0x{:x} is not reserved", at);
         at += bytes;
     }
 #else
@@ -133,7 +124,8 @@ void arena_commit_defaults(Cpu cpu) {
 
 void arena_write(Cpu cpu, u32 address, std::span<const u8> bytes) {
     if (bytes.empty()) return;
-    check_inside(address, static_cast<u32>(bytes.size()), "arena_write");
+    check_inside(address, bytes.size(), "arena_write");
+    if (!arena_reserved(cpu)) fail("arena_write: the {} address space is not reserved", cpu_name(cpu));
     std::memcpy(arena_ptr(cpu, address), bytes.data(), bytes.size());
 }
 

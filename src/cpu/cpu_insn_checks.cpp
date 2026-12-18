@@ -69,7 +69,7 @@ struct Side {
 //
 // A SWI hands the BIOS function number and the comment field to the runtime, which stops until the BIOS routine is bound. A CP15
 // operation reads or writes one register of the ARM946E-S's coprocessor (GBATEK, "ARM CP15 System Control Coprocessor"); the
-// runtime keeps what was written. The table below is written from that page, not from the runtime's own.
+// expectation below is independent of the runtime's own table.
 
 u32* cp15_field(Cp15State& s, u32 crn, u32 crm, u32 opc2) {
     switch (crn) {
@@ -90,14 +90,27 @@ u32* cp15_field(Cp15State& s, u32 crn, u32 crm, u32 opc2) {
 // The constants GBATEK gives the ID registers.
 std::optional<u32> cp15_constant(u32 crn, u32 crm, u32 opc2) {
     if (crn != 0 || crm != 0) return std::nullopt;
-    if (opc2 == 0) return 0x41059461u;  // ARM946E-S main ID
+    if (opc2 == 0 || (opc2 >= 3 && opc2 <= 7)) return 0x41059461u;  // ARM946E-S main ID
     if (opc2 == 1) return 0x0F0D2112u;  // cache type as the DS reports it
     if (opc2 == 2) return 0x00140180u;  // TCM size: ITCM 32 KiB, DTCM 16 KiB
     return std::nullopt;
 }
 
+// ARM DDI 0201D section 2.3 and GBATEK's NDS-specific fixed bits.
+u32 documented_write(const Op& op, u32 value) {
+    switch (op.crn) {
+        case 1: return (value & ((0xFFu << 12) | 0x85)) | 0x78;
+        case 2: case 3: return value & 255;
+        case 6: return value & ~0xFC0u;
+        case 9:
+            if (op.crm == 0) return value & 0x80000003u;
+            return value & (op.opc2 == 0 ? 0xFFFFF03Eu : 0x3Eu);
+        default: return value;
+    }
+}
+
 struct RuntimeResult {
-    u64 cases = 0, mismatches = 0;
+    u64 cases = 0, mismatches = 0, cache_cases = 0;
     std::string first;
 };
 
@@ -108,59 +121,70 @@ void check_runtime_test(const TestDesc& d, const InsnTest& test, u32 count, Runt
     for (u32 n = 0; n < count; ++n) {
         watchdog_tick();
         Case k;
-        if (!make_case(rng, d, k)) continue;
+        if (!make_case(rng, d, k)) fail("cannot generate a runtime instruction case at 0x{:08x}", test.address);
         Context c;
         arch_to_context(k.in, c, test.cpu);
-        Cp15State before;
         if (test.cpu == 9) {
-            u32* fields[] = {&before.control, &before.data_cachable, &before.inst_cachable, &before.data_write_buffer, &before.data_access, &before.inst_access, &before.dcache_lockdown, &before.icache_lockdown,
-                             &before.dtcm, &before.itcm, &before.trace_process_id};
-            for (u32* f : fields) *f = rng.word();
-            for (u32& r : before.region) r = rng.word();
-            c.cp15 = before;
+            Cp15State& s = c.cp15;
+            s.control = (rng.word() & 0xFF085) | 0x78;
+            s.data_cachable = rng.word() & 255;
+            s.inst_cachable = rng.word() & 255;
+            s.data_write_buffer = rng.word() & 255;
+            s.data_access = rng.word();
+            s.inst_access = rng.word();
+            s.dcache_lockdown = rng.word() & 0x80000003u;
+            s.icache_lockdown = rng.word() & 0x80000003u;
+            s.dtcm = rng.word() & 0xFFFFF03Eu;
+            s.itcm = rng.word() & 0x3E;
+            s.trace_process_id = rng.word();
+            for (u32& r : s.region) r = rng.word() & ~0xFC0u;
         }
-        const bool runs = op.cond == 14 || condition_passes(op.cond, k.in.cpsr);
+        ArchState expected = k.in;
+        Cp15State cp = c.cp15;
+        std::optional<StopReason> stop;
+        std::string why;
+        if (condition_passes(op.cond, k.in.cpsr)) {
+            if (op.kind == Kind::swi) stop = StopReason::UnboundSwi;
+            else if (op.kind != Kind::cop || op.cp != 15 || !op.cop_transfer || op.opc1 != 0) why = "unknown runtime instruction";
+            else if (d.cpu != 9 || (k.in.cpsr & kModeMask) == kModeUsr) stop = StopReason::UndefinedInstruction;
+            else if (!op.cop_read && op.crn == 7) {
+                if ((op.crm == 0 && op.opc2 == 4) || (op.crm == 8 && op.opc2 == 2)) stop = StopReason::WaitForInterrupt;
+                else if ((op.crm == 5 && op.opc2 <= 1) || (op.crm == 6 && op.opc2 <= 2) ||
+                         (op.crm == 10 && (op.opc2 == 1 || op.opc2 == 2 || op.opc2 == 4)) ||
+                         (op.crm == 13 && op.opc2 == 1) || (op.crm == 14 && (op.opc2 == 1 || op.opc2 == 2)))
+                    ++out.cache_cases;
+                else why = "undocumented CP15 cache command";
+            } else if (op.cop_read) {
+                std::optional<u32> value = cp15_constant(op.crn, op.crm, op.opc2);
+                if (const u32* f = cp15_field(cp, op.crn, op.crm, op.opc2)) value = *f;
+                if (!value) why = "undocumented CP15 read";
+                else if (op.rd == 15) expected.cpsr = (expected.cpsr & 0x0FFFFFFFu) | (*value & 0xF0000000u);
+                else arch_set_reg(expected, op.rd, *value);
+            } else if (u32* f = cp15_field(cp, op.crn, op.crm, op.opc2)) {
+                *f = documented_write(op, arch_reg(k.in, op.rd));
+            } else why = "undocumented CP15 write";
+        }
         const GuardOutcome g = guarded_call(test.run, c);
         ++out.cases;
-        std::string why;
-        const u32 next = test.address + test.size + (d.thumb ? 1u : 0u);
-        if (!runs) {
-            if (g.kind != GuardOutcome::Kind::returned || g.returned != next) why = "a conditional instruction whose condition fails did not fall through";
-        } else if (op.kind == Kind::swi) {
-            if (g.kind != GuardOutcome::Kind::stopped || g.reason != StopReason::UnboundSwi) why = "a SWI did not reach the BIOS binding";
-            else if (stop_info().detail.value != op.swi_number || stop_info().detail.extra != op.comment || stop_info().detail.pc != test.address)
-                why = std::format("the BIOS binding got function 0x{:02x} comment 0x{:x} at 0x{:08x}, expected 0x{:02x} 0x{:x} at 0x{:08x}", stop_info().detail.value, stop_info().detail.extra, stop_info().detail.pc, op.swi_number,
-                                  op.comment, test.address);
-        } else if (op.kind == Kind::cop) {
-            if (op.crn == 7 && op.opc1 == 0 && ((op.crm == 0 && op.opc2 == 4) || (op.crm == 8 && op.opc2 == 2))) {
-                if (g.kind != GuardOutcome::Kind::stopped || g.reason != StopReason::WaitForInterrupt) why = "wait for interrupt did not reach the halt binding";
-            } else if (g.kind != GuardOutcome::Kind::returned || g.returned != next) {
-                why = "a CP15 register access did not return to the next instruction";
-            } else if (op.cop_read) {
-                std::optional<u32> expected = cp15_constant(op.crn, op.crm, op.opc2);
-                if (!expected) {
-                    Cp15State copy = before;
-                    if (const u32* f = cp15_field(copy, op.crn, op.crm, op.opc2)) expected = *f;
-                }
-                if (!expected) why = "an MRC the documentation has no register for";
-                else if (op.rd == 15) {
-                    if ((c.flags & 0xF0000000u) != (*expected & 0xF0000000u)) why = std::format("MRC to the flags gave 0x{:08x}, expected 0x{:08x}", c.flags & 0xF0000000u, *expected & 0xF0000000u);
-                } else if (c.r[op.rd] != *expected) {
-                    why = std::format("MRC read 0x{:08x}, expected 0x{:08x}", c.r[op.rd], *expected);
-                }
-            } else {
-                Cp15State expected = before;
-                u32* f = cp15_field(expected, op.crn, op.crm, op.opc2);
-                if (!f) why = "an MCR the documentation has no register for";
-                else {
-                    *f = arch_reg(k.in, op.rd);
-                    if (std::memcmp(&expected, &c.cp15, sizeof expected) != 0) why = "the CP15 register did not take the value written";
-                }
+        expected.pc = (test.address + (stop ? 0 : test.size)) | test.thumb;
+        if (stop) {
+            const StopDetail& detail = stop_info().detail;
+            if (g.kind != GuardOutcome::Kind::stopped || g.reason != *stop || detail.pc != test.address || stop_info().cpu != test.cpu)
+                why = std::format("expected {} at the instruction address", stop_reason_name(*stop));
+            else if (*stop == StopReason::UnboundSwi) {
+                const u32 comment = test.word & (d.thumb ? 0xFFu : 0xFFFFFFu);
+                if (detail.extra != comment || detail.value != (d.thumb ? comment : comment >> 16)) why = "wrong BIOS function or comment";
             }
+        } else if (g.kind != GuardOutcome::Kind::returned) why = "unexpected runtime stop or fault";
+        if (why.empty() && std::memcmp(&cp, &c.cp15, sizeof cp) != 0) why = "CP15 state differs from the documented effect";
+        if (why.empty()) {
+            std::vector<std::string> differences;
+            arch_compare(expected, arch_from_context(c, stop ? expected.pc : g.returned), true, test.cpu, differences);
+            if (!differences.empty()) why = differences.front();
         }
         if (!why.empty()) {
             ++out.mismatches;
-            if (out.first.empty()) out.first = why;
+            if (out.first.empty()) out.first = why + " on " + arch_describe(k.in, false);
         }
     }
 }
@@ -171,6 +195,7 @@ bool run_instruction_checks(const ImageSet& images, const fs::path& library, con
     const auto start = std::chrono::steady_clock::now();
     arena_reserve(Cpu::arm9);
     arena_reserve(Cpu::arm7);
+    const u32 runtime_inputs = filter.cases ? filter.cases : 200;
     Side sides[2];  // 0: ARM9, 1: ARM7
     std::string versions;
 
@@ -187,6 +212,7 @@ bool run_instruction_checks(const ImageSet& images, const fs::path& library, con
     std::vector<u8> code(kCodeSpan), ref_code(kCodeSpan), ref_window(kWindowSize);
     for (size_t t = 0; t < tests.insn_count; ++t) {
         const InsnTest& test = tests.insns[t];
+        if (test.form >= forms.size() || !test.run) fail("invalid CPU test table at entry {}", t);
         FormStats& stats = forms[test.form];
         if (!filter.selects(stats.name)) continue;
         ++stats.encodings;
@@ -196,17 +222,25 @@ bool run_instruction_checks(const ImageSet& images, const fs::path& library, con
             ++undecodable;
             continue;
         }
+        const Image& image = images.images[d.image];
+        if (!tests.forms[test.form].probe && std::memcmp(image.bytes.data() + (test.address - image.base), &test.word, test.size) != 0)
+            fail("the generated CPU test at 0x{:08x} differs from the extracted image. Regenerate the CPU tests and rebuild", test.address);
         if (test.runtime) {
+            check_progress_set(std::format("runtime instruction {} at 0x{:08x}", stats.name, test.address));
             RuntimeResult r;
-            check_runtime_test(d, test, filter.cases ? filter.cases : 200, r);
+            check_runtime_test(d, test, runtime_inputs, r);
             runtime_cases += r.cases;
             runtime_mismatches += r.mismatches;
             stats.runtime_cases += r.cases;
             stats.runtime_mismatches += r.mismatches;
             if (r.mismatches && stats.examples.size() < kExamplesPerForm)
                 stats.examples.push_back({test.address, test.word, "runtime", disassemble(images, d), {}, {r.first}});
-            if (r.cases) ++stats.exercised;
-            ++run_runtime_encodings;
+            if (r.cache_cases) {
+                excepted_cases["cp15-cache-operations"] += r.cache_cases;
+                excepted += r.cache_cases;
+                stats.excepted += r.cache_cases;
+            }
+            if (r.cases) ++stats.exercised, ++run_runtime_encodings;
             continue;
         }
         Side& side = sides[test.cpu == 9 ? 0 : 1];
@@ -219,7 +253,6 @@ bool run_instruction_checks(const ImageSet& images, const fs::path& library, con
         }
         Oracle& oracle = *side.oracle;
         // The code around the instruction, from the image, on both sides.
-        const Image& image = images.images[d.image];
         std::fill(code.begin(), code.end(), u8{0});
         for (u32 i = 0; i < kCodeSpan; ++i) {
             const u32 address = d.code_base + i;
@@ -261,19 +294,14 @@ bool run_instruction_checks(const ImageSet& images, const fs::path& library, con
                 oracle.write(run_at, &plan.word, test.size);
                 oracle.flush_translations();
             }
-            int error = oracle.run(run_at, d.thumb, 0, d.thumb && d.insn.size == 4 ? 2 : 1);
+            int error = oracle.run_instruction(run_at, d.thumb, d.insn.size);
             if (rewritten) {
                 oracle.write(run_at, code.data() + (run_at - d.code_base), test.size);
                 oracle.flush_translations();
             }
-            if (error == uc::kErrFetchUnmapped || error == uc::kErrFetchProt) error = uc::kErrOk;  // the fetch after a taken branch: the state is right
+            if ((error == uc::kErrFetchUnmapped || error == uc::kErrFetchProt) && d.insn.flow != Flow::normal)
+                error = uc::kErrOk;  // the fetch after a taken branch: the state is right
             ArchState ref;
-            const char* without_oracle = nullptr;
-            if (error == uc::kErrInsnInvalid) without_oracle = reference_without_oracle(d, k, ref);
-            if (without_oracle) {
-                error = uc::kErrOk;
-                ++excepted_cases[without_oracle];
-            }
             if (error != uc::kErrOk) {
                 if (d.stores) oracle.write(d.code_base, code.data(), kCodeSpan);
                 if (error == uc::kErrInsnInvalid || error == uc::kErrException) {
@@ -285,17 +313,14 @@ bool run_instruction_checks(const ImageSet& images, const fs::path& library, con
                 }
                 continue;
             }
-            if (!without_oracle) {
-                oracle.read_state(ref, d.full);
-                if (d.memory) oracle.read(kWindowBase, ref_window.data(), kWindowSize);
-                finish_reference(d, k, plan, ref, ref_window.data());
-                if (plan.id) ++excepted_cases[plan.id];
+            oracle.read_state(ref, d.full);
+            if (d.memory) oracle.read(kWindowBase, ref_window.data(), kWindowSize);
+            finish_reference(d, k, plan, ref, ref_window.data());
+            if (plan.id) {
+                ++excepted_cases[plan.id];
+                ++excepted, ++stats.excepted;
             }
-            if (without_oracle) {
-                std::memcpy(ref_window.data(), k.window.data(), kWindowSize);
-                std::memcpy(ref_code.data(), code.data(), kCodeSpan);
-            }
-            if (d.stores && !without_oracle) {
+            if (d.stores) {
                 oracle.read(d.code_base, ref_code.data(), kCodeSpan);
                 if (std::memcmp(ref_code.data(), code.data(), kCodeSpan) != 0) oracle.write(d.code_base, code.data(), kCodeSpan);
             }
@@ -308,6 +333,7 @@ bool run_instruction_checks(const ImageSet& images, const fs::path& library, con
             std::vector<std::string> differences;
             Example example{test.address, test.word, "difference", {}, {}, {}};
             ArchState got;
+            const bool invalid_msr = invalid_msr_mode(d, k);
             if (g.kind == GuardOutcome::Kind::faulted) {
                 ++host_faults, ++stats.host_faults;
                 differences.push_back(std::format("the translated code faulted (host exception 0x{:08x} at 0x{:x})", g.fault_code, g.fault_address));
@@ -316,9 +342,14 @@ bool run_instruction_checks(const ImageSet& images, const fs::path& library, con
                 const std::string reason = stop_reason_name(g.reason);
                 ++translated_stops, ++stats.translated_stops;
                 ++translated_stop_reasons[reason];
-                differences.push_back(std::format("the translated code stopped: {} ({})", reason, stop_info().detail.text ? stop_info().detail.text : stop_info().text));
+                if (invalid_msr && g.reason == StopReason::InvalidMsrMode && stop_info().detail.pc == test.address &&
+                    stop_info().detail.value == (d.op.imm_operand ? d.op.imm : arch_reg(k.in, d.op.rm))) {
+                    ++excepted, ++stats.excepted;
+                    ++excepted_cases["msr-invalid-mode"];
+                } else differences.push_back(std::format("the translated code stopped: {} ({})", reason, stop_info().text));
                 example.kind = "stop";
             } else {
+                if (invalid_msr) differences.emplace_back("MSR accepted an invalid processor mode");
                 got = arch_from_context(c, g.returned);
                 arch_compare(ref, got, d.full, test.cpu, differences);
                 if (d.memory && std::memcmp(arena_window, ref_window.data(), kWindowSize) != 0) {
@@ -333,14 +364,6 @@ bool run_instruction_checks(const ImageSet& images, const fs::path& library, con
                 }
             }
             if (d.stores) std::memcpy(arena_code, code.data(), kCodeSpan);
-            // Where the reference is known to differ from the real core (knowledge/hints/cpu_reference_exceptions.tsv), the core decides.
-            if (!differences.empty()) {
-                ReferenceCase rc{d, k, ref, got, g, differences};
-                if (const char* id = apply_reference_exceptions(rc)) {
-                    ++excepted, ++stats.excepted;
-                    ++excepted_cases[id];
-                }
-            }
             if (differences.empty()) continue;
             ++mismatches, ++stats.mismatches;
             if (stats.examples.size() < kExamplesPerForm) {
@@ -369,6 +392,11 @@ bool run_instruction_checks(const ImageSet& images, const fs::path& library, con
     };
     std::map<std::string, StateTotal> by_state;
     u64 forms_vs_unicorn = 0, forms_vs_documentation = 0, reached_forms = 0, failing = 0, probe_cases = 0, probe_mismatches = 0;
+    auto failed = [&](size_t k) {
+        const FormStats& f = forms[k];
+        return f.mismatches || f.runtime_mismatches || f.oracle_rejected || f.oracle_skipped || f.unplaceable || f.exercised != f.encodings ||
+               (filter.selects(f.name) && (!f.encodings || f.encodings != tests.forms[k].tests));
+    };
     for (size_t k = 0; k < forms.size(); ++k) {
         const FormStats& f = forms[k];
         StateTotal& s = by_state[std::format("arm{} {}", f.cpu, f.thumb ? "thumb" : "arm")];
@@ -391,20 +419,21 @@ bool run_instruction_checks(const ImageSet& images, const fs::path& library, con
             s.documentation_cases += f.runtime_cases;
             s.documentation_mismatches += f.runtime_mismatches;
         }
-        failing += f.mismatches != 0 || f.runtime_mismatches != 0 || f.oracle_rejected != 0 || (f.encodings != 0 && f.exercised != f.encodings);
+        failing += failed(k);
     }
     const bool complete = !filter.narrowed();
     // A full run must have used every rule of knowledge/hints/cpu_reference_exceptions.tsv: one that never applies is dead or wrong.
     std::vector<std::string> unused_rules;
     for (const std::string& id : reference_exception_ids())
         if (!excepted_cases.contains(id)) unused_rules.push_back(id);
-    const bool ok = mismatches == 0 && runtime_mismatches == 0 && oracle_rejected == 0 && undecodable == 0 && attempted == run_encodings + run_runtime_encodings && cases > 0 && (!complete || unused_rules.empty());
+    const bool ok = failing == 0 && undecodable == 0 && attempted > 0 && attempted == run_encodings + run_runtime_encodings && (!complete || unused_rules.empty());
     result.key("instructions").begin_object();
     result.field("narrowed", filter.narrowed()).field("unicorn", versions);
     result.field("arm9_model", "UC_CPU_ARM_946 (ARM946E-S, ARMv5TE)").field("arm7_model", "UC_CPU_ARM_TI925T (ARMv4T; Unicorn has no ARM7TDMI)");
     result.field("forms_in_reached_code", reached_forms).field("forms_run_against_unicorn", forms_vs_unicorn).field("forms_checked_against_the_documented_effect", forms_vs_documentation);
     result.field("test_functions", tests.insn_count).field("encodings_run_against_unicorn", run_encodings).field("encodings_checked_against_the_documented_effect", run_runtime_encodings);
-    result.field("cases", cases).field("cases_per_encoding", filter.cases ? filter.cases : kDefaultCases).field("documented_effect_cases", runtime_cases).field("probe_cases", probe_cases);
+    result.field("cases", cases).field("cases_per_encoding", filter.cases ? filter.cases : kDefaultCases).field("probe_cases", probe_cases);
+    result.field("documented_effect_cases", runtime_cases).field("documented_effect_cases_per_encoding", runtime_inputs);
     result.field("mismatches", mismatches).field("documented_effect_mismatches", runtime_mismatches).field("probe_mismatches", probe_mismatches);
     result.field("cases_with_a_reference_exception", excepted).field("oracle_rejected", oracle_rejected).field("oracle_skipped", oracle_skipped).field("unplaceable_inputs", unplaceable);
     result.field("translated_stops", translated_stops).field("host_faults", host_faults).field("undecodable_tests", undecodable);
@@ -433,10 +462,12 @@ bool run_instruction_checks(const ImageSet& images, const fs::path& library, con
     result.end_array();
     result.field("failing_forms", failing);
     result.key("failing").begin_array();
-    for (const FormStats& f : forms) {
-        if (f.mismatches == 0 && f.runtime_mismatches == 0 && f.oracle_rejected == 0 && (f.encodings == 0 || f.exercised == f.encodings)) continue;
-        result.begin_object().field("form", f.name).field("encodings", f.encodings).field("encodings_run", f.exercised).field("cases", f.cases).field("mismatches", f.mismatches);
-        result.field("documented_effect_mismatches", f.runtime_mismatches).field("oracle_rejected", f.oracle_rejected).field("translated_stops", f.translated_stops).field("host_faults", f.host_faults);
+    for (size_t k = 0; k < forms.size(); ++k) {
+        if (!failed(k)) continue;
+        const FormStats& f = forms[k];
+        result.begin_object().field("form", f.name).field("encodings", f.encodings).field("encodings_run", f.exercised).field("cases", f.cases + f.runtime_cases).field("mismatches", f.mismatches);
+        result.field("documented_effect_mismatches", f.runtime_mismatches).field("oracle_rejected", f.oracle_rejected).field("oracle_skipped", f.oracle_skipped);
+        result.field("unplaceable_inputs", f.unplaceable).field("translated_stops", f.translated_stops).field("host_faults", f.host_faults);
         result.key("examples").begin_array();
         for (const Example& e : f.examples) write_example(result, e);
         result.end_array().end_object();

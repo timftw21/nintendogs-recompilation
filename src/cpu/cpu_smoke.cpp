@@ -52,7 +52,7 @@ bool run_smoke_checks(const ImageSet&, const GuestTables* game, const CheckFilte
     u8* const memory = arena_ptr(Cpu::arm9, kBase);
     const u32 cases_each = filter.cases ? filter.cases : 3000;
     u64 total = 0, bad = 0;
-    result.key("smoke").begin_object();
+    result.key("smoke").begin_object().field("narrowed", filter.narrowed());
     result.key("routines").begin_array();
     for (const Routine& routine : kRoutines) {
         if (!filter.selects(std::format("0x{:08x} {}", routine.address, routine.name))) continue;
@@ -114,7 +114,7 @@ bool run_smoke_checks(const ImageSet&, const GuestTables* game, const CheckFilte
                 while (memory[(kDestinationAt - kBase) - kGuard + at] == expected[at]) ++at;
                 why = std::format("byte {} of the destination (offset {} from the aligned start): host 0x{:02x} translated 0x{:02x}", static_cast<s32>(at) - static_cast<s32>(kGuard + destination_offset), destination_offset, expected[at],
                                   memory[(kDestinationAt - kBase) - kGuard + at]);
-            } else if (std::memcmp(memory + (kSourceAt - kBase), source_bytes.data(), source_bytes.size()) != 0 && routine.kind != Routine_kind::fill32 && routine.kind != Routine_kind::fill8) {
+            } else if (std::memcmp(memory + (kSourceAt - kBase), source_bytes.data(), source_bytes.size()) != 0) {
                 why = "the source changed";
             }
             if (!why.empty()) {
