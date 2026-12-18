@@ -64,7 +64,7 @@ hides after three idle seconds.
 | F11 | full screen |
 | F12 | screenshot of both screens, 256x384, in `data\user\screenshots` |
 | [ and ] | gap between the screens, 2 pixels at a time |
-| V | push-to-talk (only if `microphone.push_to_talk` is on) |
+| V | push-to-talk: hold it while you speak (on by default; `microphone.push_to_talk`) |
 | B | blow into the microphone while held |
 
 Everything above is kept in `data\user\settings.json`, which you may edit while the game is closed (a wrong value is an error that names it; delete the file to start again).
@@ -76,7 +76,7 @@ The game sees your PC's clock; `clock.offset_seconds` in the settings shifts it.
 default; raise it if you hear gaps) are in the settings. `Play.cmd --no-audio` starts without a device.
 
 **The microphone.** Nintendogs listens for your puppy's name, the commands you teach it and (for the bubble blower) blowing. The game starts listening as soon as you reach the kennel, and the
-window opens your recording device **only while the game is listening**; a red microphone disc in the top right corner of the window shows whenever your microphone is being captured, and
+window opens your recording device **only while the game is listening and you hold V** (push-to-talk); a red microphone disc in the top right corner of the window shows whenever your microphone is being captured, and
 nothing is written to disk (no audio, ever, except the clips you put in `data\user\mic` yourself). Settings (`"microphone"` in `data\user\settings.json`):
 
 | Setting | Meaning |
@@ -85,13 +85,13 @@ nothing is written to disk (no audio, ever, except the clips you put in `data\us
 | `device` | part of a recording device's name (empty: the default device) |
 | `gain` | input gain, a factor on what your microphone delivers (1 by default, up to 16): raise it if the dog does not hear you, lower it if the diagnostic reports clipping |
 | `gate` | noise gate, 0 to 1 (0, off, by default): 10 ms blocks quieter than this fraction of full scale read as silence; try 0.02 in a noisy room |
-| `push_to_talk` | `true`: the microphone is open (and the game hears you) only while the push-to-talk key is held; a grey disc shows the game is waiting |
+| `push_to_talk` | `true` (the default): the microphone is open (and the game hears you) only while the push-to-talk key is held; a grey disc shows the game is waiting. `false` opens it whenever the game listens, which is most of a session |
 | `push_to_talk_key` | `"V"` by default (SDL key names) |
 | `blow_key` | `"B"` by default: hold it to blow into the microphone (shaped noise at `blow_level`, 0.5 by default) |
 | `clips` | e.g. `{"1": "name.wav"}`: pressing the key plays that 16-bit WAV from `data\user\mic` into the microphone, so the game hears the same samples each time |
 | `diagnostic` | `true` (or start with `Play.cmd --mic-diagnostic`): writes `data\user\mic-diagnostic.json` when you quit: when the device opened and closed, samples delivered, peak and RMS level for every second, clipped samples, gate activity and what the game read. Levels and counts only, no audio |
 
-Train a command and use it with the same gain (the game learns the sound as it arrives). To try it: play to the kennel (the game starts sampling about 19 seconds after start), speak, and watch
+Train a command and use it with the same gain (the game learns the sound as it arrives). To try it: play to the kennel (the game starts sampling about 19 seconds after start; the grey disc appears), hold V, speak, and watch
 the red disc; with the diagnostic on, the report's per-second peaks should follow your voice. `Play.cmd --no-mic` never touches the microphone.
 
 ## Tools

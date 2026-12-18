@@ -178,7 +178,7 @@ Settings settings_from_json(std::string_view text) {
         s.mic_device = get_str(*m, "device", "", "microphone.device");
         s.mic_gain = static_cast<float>(std::clamp(get_num(*m, "gain", 1.0, "microphone.gain"), 0.0, 16.0));
         s.mic_gate = static_cast<float>(std::clamp(get_num(*m, "gate", 0.0, "microphone.gate"), 0.0, 1.0));
-        s.mic_push_to_talk = get_bool(*m, "push_to_talk", false, "microphone.push_to_talk");
+        s.mic_push_to_talk = get_bool(*m, "push_to_talk", true, "microphone.push_to_talk");
         s.mic_push_to_talk_key = get_str(*m, "push_to_talk_key", "V", "microphone.push_to_talk_key");
         s.mic_blow_key = get_str(*m, "blow_key", "B", "microphone.blow_key");
         s.mic_blow_level = static_cast<float>(std::clamp(get_num(*m, "blow_level", 0.5, "microphone.blow_level"), 0.0, 1.0));

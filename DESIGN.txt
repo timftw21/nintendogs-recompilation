@@ -848,14 +848,13 @@ use from the game's microphone calls.
   recognised with it. Clips are kept in data/user/mic/.
 - Blow: a bound action feeds shaped noise at a level the game's blow
   detection accepts (from its threshold in knowledge/).
-- Push-to-talk: optional; the input is silent unless the key is held.
+- Push-to-talk: on by default; the input is silent unless the key is held.
 - Privacy: the recording device opens only while the game is sampling the
   microphone (or push-to-talk is held), and an indicator shows whenever host
   audio is captured. Nothing is written to disk except clips the player
   saves, and audio never leaves the machine. Nintendogs samples from its
-  first kennel scene on, so the device is open for most of a session;
-  push-to-talk (off by default) or turning the microphone off keeps it
-  closed.
+  first kennel scene on, so push-to-talk is on by default: without it the
+  device would be open for most of a session.
 - Headless runs play WAV clips into the microphone at set virtual times. With
   the deterministic scheduler, recognition scenarios (the dog's name, each
   trick, blowing) are repeatable. audio --mic writes what the game read.

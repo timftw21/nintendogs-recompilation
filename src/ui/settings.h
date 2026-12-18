@@ -46,7 +46,7 @@ struct Settings {
     std::string mic_device;                  // empty: the default recording device; else a part of a device's name
     float mic_gain = 1.0f;
     float mic_gate = 0.0f;
-    bool mic_push_to_talk = false;
+    bool mic_push_to_talk = true;    // on by default: the game samples from its first kennel scene on (DESIGN.txt section 15)
     std::string mic_push_to_talk_key = "V";
     std::string mic_blow_key = "B";
     float mic_blow_level = 0.5f;

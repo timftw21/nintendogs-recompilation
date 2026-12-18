@@ -301,6 +301,7 @@ void ui_selftests(const CheckFn& check) {
         check("stylus: a drag keeps its shape: a sample half a frame after the 3rd position is halfway to the 4th", mid.down && near(mid.x, 25.0f, 0.05f) && near(mid.y, 12.5f, 0.05f));
     }
     // ---- the settings
+    check("settings: push-to-talk is on by default, in the defaults and when the file leaves it out", Settings{}.mic_push_to_talk && settings_from_json(R"({"microphone":{}})").mic_push_to_talk);
     {
         Settings s;
         s.layout.kind = LayoutKind::focus;
