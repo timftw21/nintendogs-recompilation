@@ -18,8 +18,9 @@ const char* flag_text(u32 bit) {
 }
 
 int capture_ranges(u32 dispcapcnt, ByteRange out[2]) {
+    if (!(dispcapcnt & 0x80000000u)) return 0;
     const u32 bank = (dispcapcnt >> 16) & 3, offset = ((dispcapcnt >> 18) & 3) * 0x8000, size = (dispcapcnt >> 20) & 3;
-    const u32 width = size == 0 ? 128 : 256, height = size == 0 ? 128 : size == 1 ? 64 : size == 2 ? 128 : 192;
+    const u32 width = size == 0 ? 128 : 256, height = capture_height(dispcapcnt);
     const u32 bytes = width * height * 2;
     // GBATEK, DS Video Capture: the write address wraps within the bank's 128 KiB (the offset field 0-3 times 0x8000 plus the pixels written).
     const u32 first = std::min(bytes, 0x20000u - offset);

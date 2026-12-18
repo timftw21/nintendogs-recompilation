@@ -6,6 +6,7 @@
 #include <format>
 #include <functional>
 
+#include "video/compare.h"
 #include "video/frontend.h"
 #include "video/ppu_reference.h"
 #include "video/raster_tests.h"
@@ -745,21 +746,20 @@ std::vector<Case> sprite_cases() {
                      EXPECT_PX(o, 0, 21, 10, kPxRed);   // pixel 1 (index 2) takes pixel 0 (index 1)
                      EXPECT_PX(o, 0, 21, 11, kPxRed);   // line 11 repeats line 10
                  }});
-    // The OBJ time limit (GBATEK, GBA LCD OBJ overview: 1210 cycles a line, 954 with the H-Blank free bit, 1 cycle a pixel of a normal sprite): the pixels of the sprite that
-    // reaches the end of the budget are cut, later sprites are not drawn.
+    // NITRO Programming Manual, table 5-8. The final visible sprite is cut when the line runs out of cycles.
     for (u32 free_bit = 0; free_bit < 2; ++free_bit) {
-        v.push_back({free_bit ? "sprite time limit: 954 cycles a line with DISPCNT bit 23" : "sprite time limit: 1210 cycles a line",
+        v.push_back({free_bit ? "sprite time limit: 1530 cycles a line with DISPCNT bit 23" : "sprite time limit: 2124 cycles a line",
                      [=](Fixture& f) {
                          base(f, kObj1d | (free_bit ? 0x800000u : 0u));
-                         for (u32 t = 1; t <= 16; ++t) f.solid4(kObjA, 0, t, 1);   // the 32x32 sprite's 16 tiles
-                         const u32 budget = free_bit ? 954 : 1210, full = budget / 32;
+                         for (u32 t = 16; t < 32; ++t) f.solid4(kObjA, 0, t, 1);   // the 32x32 sprite's 16 tiles
+                         const u32 budget = free_bit ? 1530 : 2124, full = budget / 32;
                          // Sprites 0 .. full-1 are 32x32 and empty (tile 0: nothing drawn but every pixel costs a cycle); the next draws, cut after `partial` pixels; the one after is not drawn.
                          for (u32 i = 0; i < full; ++i) f.oam(0, i, 0 | (0 << 14), 0 | (2 << 14), 0);   // square, size 2: 32x32 at (0,0), tile 0 (empty)
-                         f.oam(0, full, 0, 100 | (2 << 14), 1);   // solid, at x = 100 (size 2 = 32 wide, shape 0 = square)
-                         f.oam(0, full + 1, 0, 150 | (2 << 14), 1);
+                         f.oam(0, full, 0, 100 | (2 << 14), 16);   // solid, at x = 100 (size 2 = 32 wide, shape 0 = square)
+                         f.oam(0, full + 1, 0, 150 | (2 << 14), 16);
                      },
                      [=](const Fixture&, const FrameOutput& o, Checks& c) {
-                         const u32 budget = free_bit ? 954 : 1210, partial = budget % 32;
+                         const u32 budget = free_bit ? 1530 : 2124, partial = budget % 32;
                          EXPECT_PX(o, 0, 100, 5, kPxRed);
                          EXPECT_PX(o, 0, 100 + partial - 1, 5, kPxRed);
                          EXPECT_PX(o, 0, 100 + partial, 5, kPxYellow);   // cut: the backdrop shows
@@ -1237,11 +1237,12 @@ void video_known_answer_tests(const std::string& renderer, const VideoRenderer& 
     for (const Case& c : all_cases()) {
         Fixture f;
         c.setup(f);
-        f.in.vram = f.in.vram_own.data();
         FrameOutput out;
         render(f.in, out);
         Checks checks;
-        c.verify(f, out, checks);
+        if (out.screen[0].size() != kWidth * kHeight || out.screen[1].size() != kWidth * kHeight ||
+            (!out.vram_after_capture.empty() && out.vram_after_capture.size() != kVramBytes)) checks.yes("invalid output size", false);
+        else c.verify(f, out, checks);
         if (!checks.failures.empty() && renderer != "control") std::fprintf(stderr, "video case '%s' [%s]: %s\n", c.name.c_str(), renderer.c_str(), checks.failures.c_str());
         check(std::format("video {}: {}", renderer, c.name), checks.failures.empty());
     }
@@ -1251,31 +1252,27 @@ std::vector<std::string> video_renderer_agreement(const VideoRenderer& a, const 
     std::vector<std::string> disagreeing;
     cases = 0;
     check_detects_differences = true;
-    auto same = [](const FrameOutput& x, const FrameOutput& y) {
-        return x.screen[0] == y.screen[0] && x.screen[1] == y.screen[1] && x.pre_brightness == y.pre_brightness && x.render3d == y.render3d && x.vram_after_capture == y.vram_after_capture && x.flags == y.flags &&
-               x.problems.empty() == y.problems.empty() && x.sprite_limit_lines[0] == y.sprite_limit_lines[0] && x.sprite_limit_lines[1] == y.sprite_limit_lines[1];
-    };
     for (const Case& c : all_cases()) {
         Fixture f;
         c.setup(f);
-        f.in.vram = f.in.vram_own.data();
         FrameOutput x, y;
         a(f.in, x);
         b(f.in, y);
         ++cases;
-        if (!same(x, y)) disagreeing.push_back(c.name);
+        const auto difference = compare_outputs(x, y);
+        if (difference.any()) disagreeing.push_back(c.name);
         // The comparison must see a one-pixel difference in each output it compares (a check that cannot fail proves nothing).
-        if (x.problems.empty()) {
+        if (!difference.any() && x.problems.empty()) {
             FrameOutput z = y;
             z.screen[1][777] ^= 0x00010000;
-            if (same(x, z)) check_detects_differences = false;
+            if (!compare_outputs(x, z).any()) check_detects_differences = false;
             z = y;
             z.pre_brightness[3] ^= 1;
-            if (same(x, z)) check_detects_differences = false;
+            if (!compare_outputs(x, z).any()) check_detects_differences = false;
             if (!y.vram_after_capture.empty()) {
                 z = y;
                 z.vram_after_capture[12345] ^= 1;
-                if (same(x, z)) check_detects_differences = false;
+                if (!compare_outputs(x, z).any()) check_detects_differences = false;
             }
         }
     }

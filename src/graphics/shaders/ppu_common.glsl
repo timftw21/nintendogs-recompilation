@@ -35,6 +35,7 @@ layout(push_constant) uniform Params {
     uint capture;      // the capture runs this frame
     uint hasMmem;      // the frame carries main memory display FIFO data
     uint powcnt1;
+    uint firstLine;
 } pc;
 
 const uint kRegionPages[10] = uint[10](32u, 16u, 8u, 8u, 2u, 1u, 2u, 1u, 32u, 8u);
@@ -121,6 +122,12 @@ uint mmemPixel(uint i) { return (mmem[i >> 1] >> ((i & 1u) * 16u)) & 0xFFFFu; }
 
 // The display mode of a line (DISPCNT bits 16-17, engine B has two modes; bit 7 forces the white screen like mode 0) and whether the graphics screen is composed at all:
 // display mode 1, or engine A while a capture runs (the capture reads the graphics screen whatever is displayed).
+uint displayPixel(uint c, uint mode, uint mb) {
+    uint mbMode = (mb >> 14) & 3u;
+    if (mode != 0u && (mbMode == 1u || mbMode == 2u)) c = brightnessEffect(c, mbMode, mb & 0x1Fu, true);
+    return 0xFF000000u | widen6(chan(c, 0u)) | (widen6(chan(c, 1u)) << 8) | (widen6(chan(c, 2u)) << 16);
+}
+
 uint displayMode(uint e, uint dispcnt) {
     uint m = e == 0u ? (dispcnt >> 16) & 3u : (dispcnt >> 16) & 1u;
     if ((dispcnt & 0x80u) != 0u || (e == 1u && (pc.powcnt1 & 0x200u) == 0u)) m = 0u;

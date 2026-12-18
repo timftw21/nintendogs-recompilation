@@ -29,7 +29,7 @@ enum RegOffset : u32 {
     kDispcnt = 0x00, kBg0cnt = 0x08, kBg0hofs = 0x10, kBg2pa = 0x20, kBg2x = 0x28, kBg2y = 0x2C, kBg3pa = 0x30, kBg3x = 0x38, kBg3y = 0x3C, kWin0h = 0x40, kWin1h = 0x42, kWin0v = 0x44,
     kWin1v = 0x46, kWinin = 0x48, kWinout = 0x4A, kMosaic = 0x4C, kBldcnt = 0x50, kBldalpha = 0x52, kBldy = 0x54, kDisp3dcnt = 0x60, kDispcapcnt = 0x64, kMmemFifo = 0x68, kMasterBright = 0x6C,
 };
-// Non-2D registers the frame depends on, in the same change log: POWCNT1 and VRAMCNT_A-I (a write during the visible lines is not supported and stops the frame).
+// Non-2D registers the frame depends on, in the same change log: POWCNT1 and VRAMCNT_A-I (a change of POWCNT1 during the visible lines stops the frame).
 inline constexpr u32 kLogPowcnt1 = 0x2000, kLogVramcnt = 0x2100;
 
 // One logged register write: `line` is the scanline it happened on (0-262), `offset` as above (+0x1000 for engine B).
@@ -42,7 +42,7 @@ struct RegWrite {
 static_assert(sizeof(RegWrite) == 12);
 
 // The registers of one engine on one scanline, as 32-bit words (the GPU reads the same array). All values are what the engine uses on that line: a register written
-// during the previous line is in, one written during this line is not (writes take effect on the next line; see line_state.cpp).
+// during the previous line is in, one written during this line is not (writes take effect on the next line; see frontend.cpp).
 enum LineWord : u32 {
     kLwDispcnt = 0, kLwBgcnt = 1,           // 1-4: BG0CNT-BG3CNT
     kLwBgOfs = 5,                           // 5-8: BGxHOFS | BGxVOFS << 16
@@ -65,6 +65,33 @@ struct VramMap {
     u32 page[kRegionCount][32];
     bool lcdc[4] = {};   // banks A-D allocated to LCDC (MST 0): what display capture and the VRAM display mode need
 };
+// The BG and OBJ windows are visible at the same offsets to ARM9 and both renderers.
+// Some address bits are not decoded for small banks (melonDS GPU.cpp MapVRAM_FG/H/I).
+inline void for_each_2d_window(int bank, u32 mst, u32 ofs, auto put) {
+    if (bank <= 3) {
+        if (mst == 1) put(kBgA, 0x20000 * ofs);
+        else if (mst == 2 && bank <= 1) put(kObjA, 0x20000 * (ofs & 1));
+        else if (mst == 4 && bank == 2) put(kBgB, 0);
+        else if (mst == 4 && bank == 3) put(kObjB, 0);
+    } else if (bank == 4) {
+        if (mst == 1 || mst == 2) put(mst == 1 ? kBgA : kObjA, 0);
+    } else if (bank <= 6) {
+        if (mst == 1 || mst == 2) {
+            const u32 base = 0x4000 * (ofs & 1) + 0x10000 * (ofs >> 1);
+            put(mst == 1 ? kBgA : kObjA, base);
+            put(mst == 1 ? kBgA : kObjA, base + 0x8000);
+        }
+    } else if (bank == 7 && mst == 1) {
+        put(kBgB, 0);
+        put(kBgB, 0x10000);
+    } else if (bank == 8) {
+        if (mst == 1)
+            for (u32 addr : {0x8000u, 0xC000u, 0x18000u, 0x1C000u}) put(kBgB, addr);
+        if (mst == 2)
+            for (u32 addr = 0; addr < 0x20000; addr += kPageBytes) put(kObjB, addr);
+    }
+}
+
 // Resolves VRAMCNT_A-I into the map (GBATEK, DS Memory Control - VRAM). Returns "" or why not: two banks mapped over the same addresses (the hardware ORs them).
 std::string build_vram_map(const u8 vramcnt[9], VramMap& map);
 
@@ -78,7 +105,7 @@ struct WindowLatch {
 using Block2K = std::array<u8, 0x800>;
 struct FrameInput {
     LineRegs line[2][kHeight];
-    const u8* vram = nullptr;                      // kVramBytes; points into vram_own or into memory the owner keeps alive for the render
+    const u8* borrowed_vram = nullptr;   // kVramBytes kept alive by the machine for the render
     std::vector<u8> vram_own;
     std::vector<Block2K> palette_versions, oam_versions;   // version 0 is the content at line 0; a later version starts on the scanline that first used it
     u8 palette_version[kHeight] = {}, oam_version[kHeight] = {};
@@ -98,9 +125,14 @@ struct FrameInput {
         oam_versions.assign(1, Block2K{});
     }
     const VramMap& map_at(u32 line) const { return maps[map_version[line]]; }
+    // Derive the address from this frame's storage so copies and moves cannot alias an old buffer.
+    const u8* vram_data() const {
+        if (vram_own.empty()) return borrowed_vram;
+        return vram_own.size() == kVramBytes ? vram_own.data() : nullptr;
+    }
     void own_vram() {
         vram_own.assign(kVramBytes, 0);
-        vram = vram_own.data();
+        borrowed_vram = nullptr;
     }
 };
 
@@ -130,6 +162,11 @@ enum Flag : u32 {
 };
 const char* flag_text(u32 bit);
 
+inline constexpr u32 capture_height(u32 dispcapcnt) {
+    const u32 size = (dispcapcnt >> 20) & 3;
+    return size == 1 ? 64 : size == 3 ? 192 : 128;
+}
+
 // The bytes display capture writes (kBankOffset-based, wrapped within the 128 KiB window of the bank): up to two ranges. Returns their count (0 without a capture).
 struct ByteRange {
     u32 offset = 0, size = 0;
@@ -143,6 +180,6 @@ inline constexpr u32 expand5(u32 c5) { return c5 << 1; }
 // DESIGN.txt section 4: 6-bit output widened to 8 bits by bit replication.
 inline constexpr u32 widen6(u32 c6) { return (c6 << 2) | (c6 >> 4); }
 
-// The coordinates of a window X range and Y latch rules etc. are in ppu_reference.cpp and line_state.cpp, each cited there.
+// The coordinates of a window X range and Y latch rules etc. are in ppu_reference.cpp and frontend.cpp, each cited there.
 
 }  // namespace ndogs::video

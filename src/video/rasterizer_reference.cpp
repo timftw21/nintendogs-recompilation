@@ -174,6 +174,7 @@ struct Slope {
 };
 
 struct RPoly {
+    u32 index = 0;
     const Polygon* p = nullptr;
     Slope l, r;
     s32 xl = 0, xr = 0;
@@ -182,7 +183,7 @@ struct RPoly {
 
 class Renderer {
 public:
-    Renderer(const RenderRegisters& regs, const FrameInput& in) : g_(regs), in_(in) {}
+    Renderer(const RenderRegisters& regs, const FrameInput& in) : g_(regs), in_(in), vram_(in.vram_data()) {}
     void render(const std::vector<Polygon>& polys, std::vector<u32>& out);
     const u64* pages_read() const { return pages_read_; }
     void set_trace(Trace3D* t) { trace_ = t; }
@@ -190,6 +191,7 @@ public:
 private:
     const RenderRegisters& g_;
     const FrameInput& in_;
+    const u8* vram_;
     std::vector<u32> color_ = std::vector<u32>(kBufferSize * 2), depth_ = std::vector<u32>(kBufferSize * 2), attr_ = std::vector<u32>(kBufferSize * 2);
     u8 stencil_[512] = {};
     bool prev_is_shadow_mask_ = false;
@@ -203,20 +205,20 @@ private:
         const u32 page = in_.map_at(0).page[kTex][(addr >> 14) & 31];
         if (page == kUnmapped) return 0;
         note_read(page + (addr & 0x3FFF));
-        return in_.vram[page + (addr & 0x3FFF)];
+        return vram_[page + (addr & 0x3FFF)];
     }
     u16 tex16(u32 addr) const { return static_cast<u16>(tex8(addr) | (tex8(addr + 1) << 8)); }
     u16 pal16(u32 addr) const {
         const u32 page = in_.map_at(0).page[kTexPal][(addr >> 14) & 7];
         if (page == kUnmapped) return 0;
         note_read(page + (addr & 0x3FFF));
-        return static_cast<u16>(in_.vram[page + (addr & 0x3FFF)] | (in_.vram[page + (addr & 0x3FFF) + 1] << 8));
+        return static_cast<u16>(vram_[page + (addr & 0x3FFF)] | (vram_[page + (addr & 0x3FFF) + 1] << 8));
     }
 
     void texture_lookup(u32 texparam, u32 texpal, s32 s, s32 t, u16& color, u8& alpha) const;
     u32 render_pixel(const Polygon& poly, u32 vr, u32 vg, u32 vb, s32 s, s32 t) const;
     u32 alpha_blend(u32 src, u32 dst, u32 alpha) const;
-    void plot_translucent(u32 addr, u32 color, s32 z, u32 polyattr, bool shadow);
+    bool plot_translucent(u32 addr, u32 color, s32 z, u32 polyattr, bool shadow);
     void setup_left(RPoly& rp, s32 y) const;
     void setup_right(RPoly& rp, s32 y) const;
     void setup_polygon(RPoly& rp, const Polygon& poly) const;
@@ -411,23 +413,24 @@ bool Renderer::depth_test(int mode, s32 dstz, s32 z, u32 dstattr) {
     }
 }
 
-void Renderer::plot_translucent(u32 addr, u32 color, s32 z, u32 polyattr, bool shadow) {
+bool Renderer::plot_translucent(u32 addr, u32 color, s32 z, u32 polyattr, bool shadow) {
     const u32 dstattr = attr_[addr];
     u32 attr = (polyattr & 0xE0F0) | ((polyattr >> 8) & 0xFF0000) | (1u << 22) | (dstattr & 0xFF001F0F);
     if (shadow) {   // shadows also check the opaque pixel's polygon ID
         if (dstattr & (1u << 22)) {
-            if ((dstattr & 0x007F0000) == (attr & 0x007F0000)) return;
+            if ((dstattr & 0x007F0000) == (attr & 0x007F0000)) return false;
         } else {
-            if ((dstattr & 0x3F000000) == (polyattr & 0x3F000000)) return;
+            if ((dstattr & 0x3F000000) == (polyattr & 0x3F000000)) return false;
         }
     } else {
-        if ((dstattr & 0x007F0000) == (attr & 0x007F0000)) return;   // translucent pixels of one polygon ID do not blend over each other
+        if ((dstattr & 0x007F0000) == (attr & 0x007F0000)) return false;   // translucent pixels of one polygon ID do not blend over each other
     }
     if (!(dstattr & (1u << 15))) attr &= ~(1u << 15);   // fog flag
     color = alpha_blend(color, color_[addr], color >> 24);
     if (z != -1) depth_[addr] = static_cast<u32>(z);
     color_[addr] = color;
     attr_[addr] = attr;
+    return true;
 }
 
 void Renderer::setup_left(RPoly& rp, s32 y) const {
@@ -583,7 +586,6 @@ void Renderer::render_polygon_scanline(RPoly& rp, s32 y, bool shadow_mask) {
 
     // One pixel: the shared part of the three spans (left edge, inside, right edge).
     const bool traced_line = trace_ && trace_->y == y;
-    const u32 poly_index = static_cast<u32>(&rp - list_.data());
     auto pixel = [&](s32 px, int edge, bool left_edge_span, bool right_edge_span) {
         u32 addr = kFirstPixel + y * kScanlineWidth + px;
         u32 dstattr = attr_[addr];
@@ -592,7 +594,7 @@ void Renderer::render_polygon_scanline(RPoly& rp, s32 y, bool shadow_mask) {
         auto note = [&](const char* what, s32 z, s32 dst_z) {
             if (!traced) return;
             Trace3DEvent e;
-            e.polygon = poly_index, e.what = what, e.attr = poly.attr, e.texparam = poly.texparam, e.texpal = poly.texpal, e.z = z, e.dst_z = dst_z;
+            e.polygon = rp.index, e.what = what, e.attr = poly.attr, e.texparam = poly.texparam, e.texpal = poly.texpal, e.z = z, e.dst_z = dst_z;
             trace_->events.push_back(e);
         };
         if (shadow_mask) {
@@ -636,7 +638,7 @@ void Renderer::render_polygon_scanline(RPoly& rp, s32 y, bool shadow_mask) {
         const u32 alpha = color >> 24;
         if (traced) {
             Trace3DEvent e;
-            e.polygon = poly_index, e.attr = poly.attr, e.texparam = poly.texparam, e.texpal = poly.texpal, e.z = z, e.dst_z = static_cast<s32>(depth_[addr]);
+            e.polygon = rp.index, e.attr = poly.attr, e.texparam = poly.texparam, e.texpal = poly.texpal, e.z = z, e.dst_z = static_cast<s32>(depth_[addr]);
             e.vr = vr >> 3, e.vg = vg >> 3, e.vb = vb >> 3, e.s = s, e.t = t, e.colour = color & 0xFFFFFF, e.alpha = alpha;
             if (((poly.texparam >> 26) & 7) != 0 && (g_.dispcnt & 1)) {
                 u16 tc = 0;
@@ -644,7 +646,7 @@ void Renderer::render_polygon_scanline(RPoly& rp, s32 y, bool shadow_mask) {
                 texture_lookup(poly.texparam, poly.texpal, s, t, tc, ta);
                 e.texel = tc, e.texel_alpha = ta;
             }
-            e.what = alpha <= g_.alpha_ref ? "passed the depth test; discarded by the alpha test" : (alpha == 31 ? "drawn: opaque, replaces the pixel" : "drawn: translucent, blended with the pixel behind");
+            e.what = alpha <= g_.alpha_ref ? "passed the depth test; discarded by the alpha test" : (alpha == 31 ? "drawn: opaque, replaces the pixel" : "drew a translucent pixel");
             trace_->events.push_back(e);
         }
         if (alpha <= g_.alpha_ref) return;   // alpha test
@@ -687,8 +689,9 @@ void Renderer::render_polygon_scanline(RPoly& rp, s32 y, bool shadow_mask) {
             attr_[addr] = attr;
         } else {
             if (!(poly.attr & (1u << 11))) z = -1;
-            plot_translucent(addr, color, z, polyattr, poly.is_shadow);
-            if ((dstattr & 0xF) && addr < static_cast<u32>(kBufferSize)) plot_translucent(addr + kBufferSize, color, z, polyattr, poly.is_shadow);
+            const bool drawn = plot_translucent(addr, color, z, polyattr, poly.is_shadow);
+            const bool under = (dstattr & 0xF) && addr < static_cast<u32>(kBufferSize) && plot_translucent(addr + kBufferSize, color, z, polyattr, poly.is_shadow);
+            if (traced && !drawn) trace_->events.back().what = under ? "drawn only under the edge pixel" : "discarded because the polygon ID matches";
         }
     };
 
@@ -858,6 +861,7 @@ void Renderer::render(const std::vector<Polygon>& polys, std::vector<u32>& out) 
     for (const Polygon& p : polys) {
         if (p.degenerate) continue;
         list_.emplace_back();
+        list_.back().index = static_cast<u32>(&p - polys.data());
         setup_polygon(list_.back(), p);
     }
     auto scanline = [&](s32 y) {
@@ -888,6 +892,7 @@ void Renderer::render(const std::vector<Polygon>& polys, std::vector<u32>& out) 
 
 void render_3d_reference(const std::vector<gx::Polygon>& polygons, const gx::RenderRegisters& regs, const FrameInput& in, std::vector<u32>& out, u64* pages_read, Trace3D* trace) {
     Renderer r(regs, in);
+    if (trace) trace->reset();
     r.set_trace(trace);
     r.render(polygons, out);
     if (pages_read)

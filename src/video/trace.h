@@ -25,6 +25,7 @@ struct Trace3D {
     s32 x = 0, y = 0;                 // the traced pixel (the 3D engine's image has the screen's size)
     bool recorded = false;
     std::vector<Trace3DEvent> events;
+    void reset() { recorded = false; events.clear(); final_pixel = 0; }
     u32 final_pixel = 0;              // the engine's output at the pixel: r | g << 8 | b << 16 | alpha << 24 (6-bit colour, 5-bit alpha)
 };
 

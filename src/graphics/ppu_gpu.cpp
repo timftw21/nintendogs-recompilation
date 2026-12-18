@@ -80,7 +80,7 @@ void pack_polygon(const gx::Polygon& p, u32* w) {
 }
 
 struct PushConstants {
-    u32 dispcapcnt, capture, has_mmem, powcnt1;
+    u32 dispcapcnt, capture, has_mmem, powcnt1, first_line;
 };
 
 void full_barrier(VkCommandBuffer cmd) {
@@ -416,7 +416,7 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     Impl& g = *impl_;
     VkDevice d = vk().device;
     Result result;
-    if (!in.vram || (!in.mmem.empty() && in.mmem.size() != kScreenWords)) fail("frame {}: missing VRAM or incomplete display FIFO", frame);
+    if (!in.vram_data() || (!in.mmem.empty() && in.mmem.size() != kScreenWords)) fail("frame {}: missing VRAM or incomplete display FIFO", frame);
     if (in.maps.size() > kVersions || in.palette_versions.size() > kVersions || in.oam_versions.size() > kVersions) fail("frame {}: more than 256 page maps, palette or OAM versions", frame);
     Impl::Slot& s = g.slots[g.next_slot];
     g.next_slot ^= 1;
@@ -471,7 +471,7 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
         scratch.clear();
         u32 packed = 0;
         if (g.first) {
-            std::memcpy(st + kStVram, in.vram, video::kVramBytes);
+            std::memcpy(st + kStVram, in.vram_data(), video::kVramBytes);
             scratch.push_back({kStVram, 0, video::kVramBytes});
             packed = video::kVramBytes;
             ++g.full_uploads;
@@ -481,7 +481,7 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
                 if (page >= copied.size()) fail("frame {}: invalid VRAM page {}", frame, page);
                 if (copied.test(page)) continue;
                 copied.set(page);
-                std::memcpy(st + kStVram + packed, in.vram + page * 4096u, 4096);
+                std::memcpy(st + kStVram + packed, in.vram_data() + page * 4096u, 4096);
                 if (!scratch.empty() && scratch.back().dstOffset + scratch.back().size == page * 4096ull && scratch.back().srcOffset + scratch.back().size == kStVram + packed) scratch.back().size += 4096;
                 else scratch.push_back({kStVram + packed, page * 4096ull, 4096});
                 packed += 4096;
@@ -528,7 +528,7 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     vkCmdFillBuffer(cmd, g.flags.buffer, 0, kFlagBytes, 0);
     full_barrier(cmd);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.layout, 0, 1, &g.set, 0, nullptr);
-    PushConstants pc{in.dispcapcnt, in.capture ? 1u : 0u, has_mmem ? 1u : 0u, in.powcnt1};
+    PushConstants pc{in.dispcapcnt, in.capture ? 1u : 0u, has_mmem ? 1u : 0u, in.powcnt1, 0};
     vkCmdPushConstants(cmd, g.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     if (uses3d) {
         vk_note_dispatch("3d clear", frame, (kR3dBuf + 63) / 64, 1, 1);
@@ -548,15 +548,21 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
         full_barrier(cmd);
     }
     if (g.timestamps) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, 1);
-    vk_note_dispatch("sprites", frame, 6, 1, 1);
-    vk_set_checkpoint(cmd, 1);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.sprites);
-    vkCmdDispatch(cmd, 6, 1, 1);
-    full_barrier(cmd);
-    vk_note_dispatch("compose", frame, 16, 12, 2);
-    vk_set_checkpoint(cmd, 2);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.compose);
-    vkCmdDispatch(cmd, 16, 12, 2);
+    // The capture bank stays in LCDC mode through the last captured line. After
+    // a short capture either engine may immediately use its new contents.
+    auto compose_lines = [&](u32 lines) {
+        vk_note_dispatch("sprites", frame, lines / 64, 2, 1);
+        vk_set_checkpoint(cmd, 1);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.sprites);
+        vkCmdDispatch(cmd, lines / 64, 2, 1);
+        full_barrier(cmd);
+        vk_note_dispatch("compose", frame, 16, lines / 16, 2);
+        vk_set_checkpoint(cmd, 2);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.compose);
+        vkCmdDispatch(cmd, 16, lines / 16, 2);
+    };
+    const u32 lines = in.capture ? video::capture_height(in.dispcapcnt) : video::kHeight;
+    compose_lines(lines);
     if (in.capture) {
         full_barrier(cmd);
         vk_note_dispatch("capture", frame, 1, 1, 1);
@@ -564,6 +570,12 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.capture);
         vkCmdDispatch(cmd, 1, 1, 1);
         ++g.captures;
+        if (lines < video::kHeight) {
+            full_barrier(cmd);
+            pc.first_line = lines;
+            vkCmdPushConstants(cmd, g.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+            compose_lines(video::kHeight - lines);
+        }
     }
     full_barrier(cmd);
     if (g.timestamps) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, 2);

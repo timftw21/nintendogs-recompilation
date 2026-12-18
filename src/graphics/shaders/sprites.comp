@@ -11,10 +11,8 @@ const uint kWidths[12] = uint[12](8u, 16u, 32u, 64u, 16u, 32u, 32u, 64u, 8u, 8u,
 const uint kHeights[12] = uint[12](8u, 16u, 32u, 64u, 8u, 8u, 16u, 32u, 16u, 32u, 32u, 64u);
 
 void main() {
-    uint idx = gl_GlobalInvocationID.x;
-    if (idx >= 384u) return;
-    gE = idx / 192u;
-    uint y = idx % 192u;
+    gE = gl_GlobalInvocationID.y;
+    uint y = pc.firstLine + gl_GlobalInvocationID.x;
     gPal = lineInfo[y].x;
     gOam = lineInfo[y].y;
     gMap = lineInfo[y].z;
@@ -23,23 +21,29 @@ void main() {
     uint dispcnt = LR(gE, y, LW_DISPCNT);
     if (!wantGraphics(gE, dispcnt) || (dispcnt & 0x1000u) == 0u) return;
     uint mosaicWord = LR(gE, y, LW_MOSAIC);
-    uint budget = (dispcnt & 0x800000u) != 0u ? 954u : 1210u;
+    uint budget = (dispcnt & 0x800000u) != 0u ? 1530u : 2124u;   // NITRO Programming Manual, table 5-8
     uint used = 0u;
     bool limited = false;
     uint mosaicV = ((mosaicWord >> 12) & 15u) + 1u, mosaicH = ((mosaicWord >> 8) & 15u) + 1u;
     for (uint i = 0u; i < 128u; ++i) {
         uint a0 = oamHalf(gE, i * 8u), a1 = oamHalf(gE, i * 8u + 2u), a2 = oamHalf(gE, i * 8u + 4u);
         bool rot = (a0 & 0x100u) != 0u;
-        if (!rot && (a0 & 0x200u) != 0u) continue;
         uint shape = a0 >> 14;
-        if (shape == 3u) continue;
+        if ((!rot && (a0 & 0x200u) != 0u) || shape == 3u) {
+            used = min(budget, used + 2u);
+            continue;
+        }
         uint size = a1 >> 14;
         uint w = kWidths[shape * 4u + size], h = kHeights[shape * 4u + size];
         bool dbl = rot && (a0 & 0x200u) != 0u;
         uint bw = dbl ? 2u * w : w, bh = dbl ? 2u * h : h;
         uint mode = (a0 >> 10) & 3u;
         bool mosaic = (a0 & 0x1000u) != 0u;
-        if (((y - (a0 & 0xFFu)) & 0xFFu) >= bh) continue;
+        int x0 = int((a1 & 0x1FFu) ^ 0x100u) - 256;
+        if (((y - (a0 & 0xFFu)) & 0xFFu) >= bh || x0 + int(bw) <= 0) {
+            used = min(budget, used + 2u);
+            continue;
+        }
         uint ly = mosaic ? y - y % mosaicV : y;
         uint dyRaw = (ly - (a0 & 0xFFu)) & 0xFFu;
         uint dy = dyRaw >= bh ? 0u : dyRaw;
@@ -51,8 +55,6 @@ void main() {
             pixels = rot ? (avail > 10u ? (avail - 10u) / 2u : 0u) : avail;
         }
         used = min(budget, used + cost);
-        int x0 = int(a1 & 0x1FFu);
-        if (x0 >= 256) x0 -= 512;
         for (uint k = 0u; k < pixels; ++k) {
             int sx = x0 + int(k);
             if (sx < 0 || sx >= 256) continue;

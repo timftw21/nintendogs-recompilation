@@ -8,6 +8,7 @@
 
 #include "cpu/arena.h"
 #include "system/machine.h"
+#include "video/types.h"
 
 namespace ndogs {
 
@@ -99,42 +100,15 @@ std::string Machine::remap_arm9() {
         if (!(cnt & 0x80)) continue;
         const u32 mst = cnt & 7, ofs = (cnt >> 3) & 3;
         const u32 size = phys::kBankSize[b];
-        auto put = [&](u32 begin, u32 end, u32 period, u32 offset) { placed.push_back({b, begin, end, period, offset}); };
         if (mst == 0) {
             placed.push_back({b, lcdc_at[b], lcdc_at[b] + size, 0, 0});
             continue;
         }
         // The window a bank shows in, by bank and MST. Texture and extended-palette modes are not visible to the CPU.
-        constexpr u32 kBgA = 0x06000000, kBgB = 0x06200000, kObjA = 0x06400000, kObjB = 0x06600000;
-        switch (b) {
-            case 0: case 1:  // A, B
-                if (mst == 1) put(kBgA, kBgA + 0x200000, 0x80000, 0x20000 * ofs);
-                else if (mst == 2) put(kObjA, kObjA + 0x200000, 0x40000, 0x20000 * (ofs & 1));
-                break;
-            case 2:  // C
-                if (mst == 1) put(kBgA, kBgA + 0x200000, 0x80000, 0x20000 * ofs);
-                else if (mst == 4) put(kBgB, kBgB + 0x200000, 0x20000, 0);
-                break;  // MST 2 is the ARM7's view of the bank
-            case 3:  // D
-                if (mst == 1) put(kBgA, kBgA + 0x200000, 0x80000, 0x20000 * ofs);
-                else if (mst == 4) put(kObjB, kObjB + 0x200000, 0x20000, 0);
-                break;
-            case 4:  // E
-                if (mst == 1) put(kBgA, kBgA + 0x200000, 0x80000, 0);
-                else if (mst == 2) put(kObjA, kObjA + 0x200000, 0x40000, 0);
-                break;
-            case 5: case 6:  // F, G
-                if (mst == 1) put(kBgA, kBgA + 0x200000, 0x80000, 0x4000 * (ofs & 1) + 0x10000 * (ofs >> 1));
-                else if (mst == 2) put(kObjA, kObjA + 0x200000, 0x40000, 0x4000 * (ofs & 1) + 0x10000 * (ofs >> 1));
-                break;
-            case 7:  // H
-                if (mst == 1) put(kBgB, kBgB + 0x200000, 0x20000, 0);
-                break;
-            case 8:  // I
-                if (mst == 1) put(kBgB, kBgB + 0x200000, 0x20000, 0x8000);
-                else if (mst == 2) put(kObjB, kObjB + 0x200000, 0x20000, 0);
-                break;
-        }
+        video::for_each_2d_window(b, mst, ofs, [&](video::Region region, u32 offset) {
+            constexpr u32 base[] = {0x06000000, 0x06400000, 0x06200000, 0x06600000};   // BG A, OBJ A, BG B, OBJ B
+            placed.push_back({b, base[region], base[region] + 0x200000, video::kRegionPageCount[region] * video::kPageBytes, offset});
+        });
     }
     for (const Placed& p : placed) {
         if (p.period == 0) vram.push_back({p.begin, phys::kBankSize[p.bank], phys::kVram + phys::kBankOffset[p.bank], true});

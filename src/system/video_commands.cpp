@@ -284,7 +284,7 @@ int command_gx(const InstallPaths&, const GxOptions& options, const std::functio
             .field("highlight_scenes", d.highlight_scenes).field("clear_image_scenes", d.clear_image_scenes);
         if (!d.first_difference.empty()) result.field("first_difference", d.first_difference);
         result.end_object().end_object();
-        ok = ok && failed == 0 && d.pixels_different == 0;
+        ok = ok && failed == 0 && d.differing_scenes == 0;
     }
 
     result.key("snapshots").begin_array();
@@ -302,7 +302,7 @@ int command_gx(const InstallPaths&, const GxOptions& options, const std::functio
             result.end_array();
             result.key("difference");
             video::write_json(result, d);
-            ok = ok && !d.any();
+            ok = ok && reference.problems.empty() && other.problems.empty() && !d.any();
         } catch (const Failure& f) {
             result.field("error", f.what());
             ok = false;

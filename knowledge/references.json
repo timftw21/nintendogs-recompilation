@@ -1756,9 +1756,14 @@
       "where": "rasterizer_reference.cpp, shadow_stencil_carry"
     },
     {
-      "what": "SWAP_BUFFERS bit 1 (depth buffering mode) applies to the list the swap hands over here (melonDS: the previous swap's). The game sets W-buffering on every swap (8,869 of 8,869 in the first set) and never changes it, so the question is not live.",
+      "what": "Check the cut-off pixel of a sprite when a line runs out of cycles. NITRO table 5-8 gives the budgets and off-line cost. The model charges two cycles for skipped OAM entries, including disabled entries, and draws a partial final sprite from left to right.",
       "scenes": [],
-      "where": "geometry.cpp do_swap"
+      "where": "src/video/ppu_reference.cpp render_obj and src/graphics/shaders/sprites.comp"
+    },
+    {
+      "what": "With the display and capture using the same LCDC bank, the display reads a line before capture writes it. Later lines see earlier writes. Verify with nonzero write offsets and a bank remap after a short capture.",
+      "scenes": [],
+      "where": "src/video/ppu_reference.cpp capture_line and https://github.com/melonDS-emu/melonDS/blob/1.1/src/GPU2D_Soft.cpp#L181-L235"
     },
     {
       "what": "When textures are read: here the VRAM as the visible lines of the displayed frame began; melonDS at line 215 of the frame that swapped; hardware renders from about line 215 on and reads live. The one frame of the first set that writes VRAM the frame reads during its visible lines (4896, bank H, engine B's extended palette) is proved unaffected by rendering it with the VRAM before and after the write (identical), so the first set does not tell the readings apart.",

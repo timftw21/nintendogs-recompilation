@@ -497,7 +497,7 @@ void snapshot_write(Machine& m, const std::string& tag) {
     add("regs_base_engine_a.bin", "engine A's registers at the previous VBlank (the state the frame's register log starts from)", v.base_regs[0], 0x70);
     add("regs_base_engine_b.bin", "engine B's registers at the previous VBlank", v.base_regs[1], 0x70);
     static const char* letters = "abcdefghi";
-    for (int b = 0; b < 9; ++b) add(std::format("vram_bank_{}.bin", letters[b]), "the bank's raw bytes as they were when the visible lines began (the renderers' input), whatever its mapping (see manifest vram_banks)", in.vram + video::kBankOffset[b], video::kBankSize[b]);
+    for (int b = 0; b < 9; ++b) add(std::format("vram_bank_{}.bin", letters[b]), "the bank's raw bytes as they were when the visible lines began (the renderers' input), whatever its mapping (see manifest vram_banks)", in.vram_data() + video::kBankOffset[b], video::kBankSize[b]);
     for (size_t i = 0; i < in.palette_versions.size(); ++i) add(std::format("palette_v{}.bin", i), i == 0 ? "2048 bytes: engine A's BG palette 0x000 and OBJ palette 0x200 (256 colours of 15 bits each), engine B's BG 0x400 and OBJ 0x600, at line 0" : "a later palette version: the contents from the first scanline that used it", in.palette_versions[i].data(), 0x800);
     for (size_t i = 0; i < in.oam_versions.size(); ++i) add(std::format("oam_v{}.bin", i), i == 0 ? "2048 bytes: 128 OBJ attribute entries of 8 bytes for engine A (0x000-0x3FF) and for engine B (0x400-0x7FF), at line 0" : "a later OAM version", in.oam_versions[i].data(), 0x800);
     {

@@ -162,7 +162,7 @@ uint blend5(uint a, uint b, uint alpha) {
 }
 
 void main() {
-    uint x = gl_GlobalInvocationID.x, y = gl_GlobalInvocationID.y;
+    uint x = gl_GlobalInvocationID.x, y = pc.firstLine + gl_GlobalInvocationID.y;
     gE = gl_GlobalInvocationID.z;
     if (x >= 256u || y >= 192u || gE > 1u) return;
     gPal = lineInfo[y].x;
@@ -245,8 +245,5 @@ void main() {
         c = pc.hasMmem != 0u ? from555(mmemPixel(y * 256u + x)) & 0xFFFFFFu : 0u;
     }
     if (gE == 0u) outPixels[2u * 49152u + y * 256u + x] = graphics ? composed : c;
-    uint mb = LR(gE, y, LW_MASTERBRIGHT);
-    uint mbMode = (mb >> 14) & 3u;
-    if (mode != 0u && (mbMode == 1u || mbMode == 2u)) c = brightnessEffect(c, mbMode, mb & 0x1Fu, true);
-    outPixels[gE * 49152u + y * 256u + x] = 0xFF000000u | widen6(chan(c, 0u)) | (widen6(chan(c, 1u)) << 8) | (widen6(chan(c, 2u)) << 16);
+    outPixels[gE * 49152u + y * 256u + x] = displayPixel(c, mode, LR(gE, y, LW_MASTERBRIGHT));
 }

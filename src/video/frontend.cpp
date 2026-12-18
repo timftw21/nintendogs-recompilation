@@ -23,50 +23,22 @@ std::string build_vram_map(const u8 vramcnt[9], VramMap& map) {
     for (int b = 0; b < 9; ++b) {
         const u8 cnt = vramcnt[b];
         if (!(cnt & 0x80)) continue;
-        const u32 mst = cnt & 7, ofs = (cnt >> 3) & 3, size = kBankSize[b];
+        const u32 mst = cnt & (b <= 1 || b >= 7 ? 3u : 7u), ofs = (cnt >> 3) & 3, size = kBankSize[b];
         if (mst == 0) {
             if (b < 4) map.lcdc[b] = true;
             continue;
         }
-        switch (b) {
-            case 0: case 1:  // A, B: MST 1 engine A BG (128K steps), 2 engine A OBJ (128K, one bit), 3 texture
-                if (mst == 1) put(kBgA, 0x20000 * ofs, b, 0, size);
-                else if (mst == 2) put(kObjA, 0x20000 * (ofs & 1), b, 0, size);
-                else if (mst == 3) put(kTex, 0x20000 * ofs, b, 0, size);   // texture slot OFS
-                break;
-            case 2:  // C: 1 engine A BG, 2 ARM7, 3 texture, 4 engine B BG
-                if (mst == 1) put(kBgA, 0x20000 * ofs, b, 0, size);
-                else if (mst == 3) put(kTex, 0x20000 * ofs, b, 0, size);
-                else if (mst == 4) put(kBgB, 0, b, 0, size);
-                break;
-            case 3:  // D: 1 engine A BG, 2 ARM7, 3 texture, 4 engine B OBJ
-                if (mst == 1) put(kBgA, 0x20000 * ofs, b, 0, size);
-                else if (mst == 3) put(kTex, 0x20000 * ofs, b, 0, size);
-                else if (mst == 4) put(kObjB, 0, b, 0, size);
-                break;
-            case 4:  // E: 1 engine A BG, 2 engine A OBJ, 3 texture palette, 4 engine A BG extended palette
-                if (mst == 1) put(kBgA, 0, b, 0, size);
-                else if (mst == 2) put(kObjA, 0, b, 0, size);
-                else if (mst == 3) put(kTexPal, 0, b, 0, size);   // texture palette slots 0-3
-                else if (mst == 4) put(kExtBgA, 0, b, 0, 0x8000);
-                break;
-            case 5: case 6:  // F, G: 1 engine A BG, 2 engine A OBJ (16K steps), 3 texture palette, 4 BG extended palette (slots 0-1 or 2-3), 5 OBJ extended palette
-                if (mst == 1) put(kBgA, 0x4000 * (ofs & 1) + 0x10000 * (ofs >> 1), b, 0, size);
-                else if (mst == 2) put(kObjA, 0x4000 * (ofs & 1) + 0x10000 * (ofs >> 1), b, 0, size);
-                else if (mst == 3) put(kTexPal, 0x4000 * ((ofs & 1) + (ofs >> 1) * 4), b, 0, size);   // texture palette slot 0, 1, 4 or 5
-                else if (mst == 4) put(kExtBgA, 0x4000 * (ofs & 1), b, 0, size);
-                else if (mst == 5) put(kExtObjA, 0, b, 0, 0x4000);
-                break;
-            case 7:  // H: 1 engine B BG, 2 engine B BG extended palette
-                if (mst == 1) put(kBgB, 0, b, 0, size);
-                else if (mst == 2) put(kExtBgB, 0, b, 0, 0x8000);
-                break;
-            case 8:  // I: 1 engine B BG (at 0x8000), 2 engine B OBJ, 3 engine B OBJ extended palette
-                if (mst == 1) put(kBgB, 0x8000, b, 0, size);
-                else if (mst == 2) put(kObjB, 0, b, 0, size);
-                else if (mst == 3) put(kExtObjB, 0, b, 0, 0x4000);
-                break;
-        }
+        for_each_2d_window(b, mst, ofs, [&](Region region, u32 addr) { put(region, addr, b, 0, size); });
+        // Texture and extended palette slots are private to the rendering engines.
+        if (b <= 3 && mst == 3) put(kTex, 0x20000 * ofs, b, 0, size);
+        else if (b == 4 && mst == 3) put(kTexPal, 0, b, 0, size);
+        else if (b == 4 && mst == 4) put(kExtBgA, 0, b, 0, 0x8000);
+        else if (b == 5 || b == 6) {
+            if (mst == 3) put(kTexPal, 0x4000 * ((ofs & 1) + (ofs >> 1) * 4), b, 0, size);
+            else if (mst == 4) put(kExtBgA, 0x4000 * (ofs & 1), b, 0, size);
+            else if (mst == 5) put(kExtObjA, 0, b, 0, size);
+        } else if (b == 7 && mst == 2) put(kExtBgB, 0, b, 0, size);
+        else if (b == 8 && mst == 3) put(kExtObjB, 0, b, 0, size);
     }
     return error;
 }
@@ -80,7 +52,7 @@ u32 r32(const u8* p, u32 o) { return p[o] | (p[o + 1] << 8) | (p[o + 2] << 16) |
 s32 sign28(u32 v) { return static_cast<s32>(v << 4) >> 4; }
 
 void write_bytes(u8* regs, u32 offset, u8 width, u32 value) {
-    for (u32 i = 0; i < width && offset + i < kRegBytes; ++i) regs[offset + i] = static_cast<u8>(value >> (8 * i));
+    for (u32 i = 0; i < width && i < sizeof(value) && offset + i < kRegBytes; ++i) regs[offset + i] = static_cast<u8>(value >> (8 * i));
 }
 
 // Applies one write to the register arrays (engine = offset >= 0x1000).
@@ -195,7 +167,7 @@ void build_line_regs(const u8 base[2][kRegBytes], const std::vector<RegWrite>& l
             ref[e][1].x += pb3, ref[e][1].y += pd3;
         }
     }
-    // Writes of the last line (192's own) are in the next frame's base.
+    // Writes of the last visible line (191) are in the next frame's base.
 }
 
 }  // namespace ndogs::video

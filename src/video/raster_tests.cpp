@@ -86,7 +86,7 @@ void geometry_known_answer_tests(const CheckFn& check) {
         g.identity_all();
         u32 diag[16] = {};
         diag[0] = 2 * kOne, diag[5] = 3 * kOne, diag[10] = 4 * kOne, diag[15] = kOne;
-        for (int i = 0; i < 16; ++i) g.e.command(0x16, diag);   // (one command per call: the engine takes the whole parameter list)
+        g.e.command(0x16, diag);   // (one command per call: the engine takes the whole parameter list)
         u32 t[16] = {};
         t[0] = t[5] = t[10] = t[15] = kOne;
         t[12] = t[13] = t[14] = kOne;
@@ -276,7 +276,7 @@ void geometry_known_answer_tests(const CheckFn& check) {
         G g;
         g.identity_all();
         Checks c;
-        u32 drawn[4] = {};
+        u32 drawn[4] = {};   // bit 0 original winding, bit 1 mirrored
         const u32 attrs[4] = {0u, 1u << 6, 1u << 7, (1u << 6) | (1u << 7)};
         for (int a = 0; a < 4; ++a) {
             for (int mirror = 0; mirror < 2; ++mirror) {
@@ -286,14 +286,14 @@ void geometry_known_answer_tests(const CheckFn& check) {
                 g.vtx(-kOne / 2, -kOne / 2, 0);
                 if (mirror) g.vtx(0, kOne / 2, 0), g.vtx(kOne / 2, -kOne / 2, 0);
                 else g.vtx(kOne / 2, -kOne / 2, 0), g.vtx(0, kOne / 2, 0);
-                drawn[a] += g.e.polygon_count() - before;
+                if (g.e.polygon_count() != before) drawn[a] |= 1u << mirror;
             }
         }
         c.eq("neither facing bit: nothing is drawn", drawn[0], 0);
-        c.eq("front only: exactly one of a triangle and its mirror image", drawn[1], 1);
-        c.eq("back only: exactly the other one", drawn[2], 1);
-        c.eq("both: both", drawn[3], 2);
-        report(check, "culling by the render-front (bit 6) and render-back (bit 7) polygon attributes", c);
+        c.eq("back only draws the mirrored triangle", drawn[1], 2);
+        c.eq("front only draws the original triangle", drawn[2], 1);
+        c.eq("both windings", drawn[3], 3);
+        report(check, "culling by the render-back (bit 6) and render-front (bit 7) polygon attributes", c);
     }
     {   // clipping against the view volume (the hardware's interpolation of the new vertices)
         const s32 in[3][4] = {{-2 * kOne, -kOne / 2, 0, kOne}, {kOne / 2, -kOne / 2, 0, kOne}, {0, kOne / 2, 0, kOne}};
@@ -432,11 +432,10 @@ constexpr u32 px3(u32 r, u32 g, u32 b, u32 a) { return r | (g << 8) | (b << 16) 
 
 void raster_known_answer_tests(const std::string& renderer, const VideoRenderer& render, const CheckFn& check) {
     auto run = [&](const std::string& name, Scene& s, const std::function<void(const FrameOutput&, Checks&)>& verify) {
-        s.in.vram = s.in.vram_own.data();
         FrameOutput out;
         render(s.in, out);
         Checks c;
-        if (out.render3d.empty()) c.yes("the frame has a 3D image", false);
+        if (!out.problems.empty() || out.render3d.size() != kWidth * kHeight) c.yes("the frame has a complete 3D image", false);
         else verify(out, c);
         if (!c.failures.empty() && renderer != "control") std::fprintf(stderr, "3D case '%s' [%s]: %s\n", name.c_str(), renderer.c_str(), c.failures.c_str());
         check(std::format("3D rasteriser {}: {}", renderer, name), c.failures.empty());
@@ -566,7 +565,6 @@ void raster_known_answer_tests(const std::string& renderer, const VideoRenderer&
             sc.g.cmd(0x22, {(16u << 20)});
             sc.g.vtx(0, kH, 0);
             sc.finish();
-            sc.in.vram = sc.in.vram_own.data();
             FrameOutput out;
             u64 pages[3] = {};
             render_3d_reference(*sc.in.polygons3d, sc.in.regs3d, sc.in, out.render3d, pages);
@@ -612,7 +610,7 @@ DifferentialReport raster_differential(const VideoRenderer& a, const VideoRender
             for (u32 k = 0; k < 32; ++k) in.vram_own[kBankOffset[0] + i + k] = v;
         }
         const u8 cnt[9] = {0x83, 0x8B, 0x93, 0x9B, 0x83, 0x93, 0x9B, 0, 0};   // A-D texture slots 0-3, E palette slots 0-3, F palette slot 4, G palette slot 5
-        std::string error = build_vram_map(cnt, in.maps[0]);
+        if (const auto error = build_vram_map(cnt, in.maps[0]); !error.empty()) fail("raster fixture mapping failed ({})", error);
         for (u32 y = 0; y < kHeight; ++y) in.line[0][y].w[kLwDispcnt] = 0x10000 | 0x100 | 8;
         gx::RenderRegisters& r = in.regs3d;
         const u32 aa = rng.chance(50), edge = rng.chance(50), fog = rng.chance(40), toon_or_highlight = rng.below(3), tex = rng.chance(85), blend = rng.chance(70), alpha_test = rng.chance(30),
@@ -636,6 +634,7 @@ DifferentialReport raster_differential(const VideoRenderer& a, const VideoRender
         g.identity_all();
         const u32 npolys = 30 + rng.below(250);
         const bool wbuf = rng.chance(30);
+        if (wbuf) g.swap(2);   // select W-buffering before building the list
         for (u32 i = 0; i < npolys; ++i) {
             u32 alpha = rng.chance(60) ? 31 : rng.below(32);
             const u32 mode = rng.below(4) ? 0 : rng.below(4);   // polygon mode in bits 4-5: 0 modulation, 1 decal, 2 toon/highlight, 3 shadow
@@ -672,9 +671,8 @@ DifferentialReport raster_differential(const VideoRenderer& a, const VideoRender
                 g.vtx(std::clamp(x, -30000, 30000), std::clamp(y, -30000, 30000), rng.range(-kOne / 2, kOne));
             }
         }
-        gx::Frame3D f = g.swap(wbuf ? 2u : 0u);
+        gx::Frame3D f = g.swap();
         in.polygons3d = std::make_shared<const std::vector<gx::Polygon>>(std::move(f.polygons));
-        in.vram = in.vram_own.data();
         for (const gx::Polygon& p : *in.polygons3d) {
             ++rep.polygons;
             if (((p.texparam >> 26) & 7) != 0) ++rep.textured;
@@ -685,21 +683,24 @@ DifferentialReport raster_differential(const VideoRenderer& a, const VideoRender
             if (p.is_shadow_mask) ++rep.shadow_mask;
             if (p.nverts > 4) ++rep.clipped_or_strip;
         }
-        rep.wbuffer_scenes += wbuf, rep.aa_scenes += aa, rep.edge_scenes += edge, rep.fog_scenes += fog, rep.toon_scenes += toon_or_highlight == 1, rep.highlight_scenes += toon_or_highlight == 2,
+        rep.wbuffer_scenes += (f.swap_attributes & 2) != 0, rep.aa_scenes += aa, rep.edge_scenes += edge, rep.fog_scenes += fog, rep.toon_scenes += toon_or_highlight == 1, rep.highlight_scenes += toon_or_highlight == 2,
             rep.clear_image_scenes += clear_image;
         FrameOutput x, y;
         a(in, x);
         b(in, y);
         ++rep.scenes;
         u32 diff = 0;
-        if (x.render3d.size() != y.render3d.size()) diff = 1u << 20;
-        else
-            for (size_t i = 0; i < x.render3d.size(); ++i)
-                if (x.render3d[i] != y.render3d[i]) {
-                    if (!diff && rep.first_difference.empty())
-                        rep.first_difference = std::format("scene {} (seed {}): pixel ({}, {}): 0x{:08x} against 0x{:08x}", sc, first_seed + sc, i % 256, i / 256, x.render3d[i], y.render3d[i]);
-                    ++diff;
-                }
+        if (!x.problems.empty() || !y.problems.empty() || x.render3d.size() != kWidth * kHeight || y.render3d.size() != kWidth * kHeight) {
+            if (rep.first_difference.empty()) rep.first_difference = std::format("scene {} (seed {}) failed to render a complete image", sc, first_seed + sc);
+            ++rep.differing_scenes;
+            continue;
+        }
+        for (size_t i = 0; i < x.render3d.size(); ++i)
+            if (x.render3d[i] != y.render3d[i]) {
+                if (!diff && rep.first_difference.empty())
+                    rep.first_difference = std::format("scene {} (seed {}): pixel ({}, {}): 0x{:08x} against 0x{:08x}", sc, first_seed + sc, i % 256, i / 256, x.render3d[i], y.render3d[i]);
+                ++diff;
+            }
         rep.pixels_compared += x.render3d.size();
         rep.pixels_different += diff;
         if (diff) ++rep.differing_scenes;

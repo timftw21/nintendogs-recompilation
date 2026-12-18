@@ -340,9 +340,9 @@ std::vector<IoReg> make_io_table() {
 void Machine::register_devices() { regs = make_io_table(); }
 
 void Machine::set_vramcnt(int bank, u32 value) {
-    // Bit 2 of MST is unused on A and B, OFS on E, H and I: the hardware ignores those bits, so they are kept clear.
+    // Bit 2 of MST is unused on A, B, H and I, OFS on E, H and I: the hardware ignores those bits, so they are kept clear.
     u32 v = value & 0x9F;
-    if (bank <= 1) v &= ~4u;
+    if (bank <= 1 || bank >= 7) v &= ~4u;
     if (bank == 4 || bank == 7 || bank == 8) v &= ~0x18u;
     vramcnt[bank] = static_cast<u8>(v);
     video_log_write(*this, current_cpu < 0 ? 0 : current_cpu, video::kLogVramcnt + static_cast<u32>(bank), 1, v);

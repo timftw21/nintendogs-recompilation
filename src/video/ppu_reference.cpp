@@ -25,7 +25,7 @@ struct ObjPixel {
 
 class Engine {
 public:
-    Engine(const FrameInput& in, FrameOutput& out, int engine, Trace2D* trace = nullptr) : in_(in), out_(out), e_(engine), trace_(trace && trace->engine == engine ? trace : nullptr) {}
+    Engine(const FrameInput& in, FrameOutput& out, int engine, Trace2D* trace = nullptr) : in_(in), out_(out), vram_(in.capture ? out.vram_after_capture.data() : in.vram_data()), e_(engine), trace_(trace && trace->engine == engine ? trace : nullptr) {}
 
     static int bg_type(int engine, u32 mode, int n);
 
@@ -35,6 +35,7 @@ public:
 private:
     const FrameInput& in_;
     FrameOutput& out_;
+    const u8* vram_;
     int e_;
     Trace2D* trace_ = nullptr;
 
@@ -52,7 +53,7 @@ private:
         if (page == kUnmapped) return 0;
         const u32 at = page + (off & (kPageBytes - 1));
         out_.vram_pages_read[(at >> 12) >> 6] |= 1ull << ((at >> 12) & 63);
-        return in_.vram[at];
+        return vram_[at];
     }
     u32 vhalf(Region r, u32 off) const { return vbyte(r, off) | (static_cast<u32>(vbyte(r, off + 1)) << 8); }
     bool mapped(Region r, u32 off) const { return map_->page[r][(off & ((kRegionPageCount[r] << kPageShift) - 1)) >> kPageShift] != kUnmapped; }
@@ -234,25 +235,31 @@ void Engine::render_obj(u32 y, ObjPixel* obj, bool* objwin) {
     const u32 dispcnt = r.w[kLwDispcnt];
     const u8* oam = &oam_[e_ * 0x400];
     auto half = [&](u32 off) { return static_cast<u32>(oam[off] | (oam[off + 1] << 8)); };
-    // MODEL (GBATEK is silent): the OBJ engine has 1210 cycles a line, 954 with DISPCNT bit 23 set (GBATEK, GBA OBJ overview), spends one cycle per pixel of a normal sprite's
-    // box and 10 + 2 per pixel of a rotation/scaling sprite's box, and draws the pixels of the sprite that has the cycles, left to right; sprites not on the line cost nothing.
-    const u32 budget = (dispcnt & 0x800000) ? 954 : 1210;
+    // NITRO Programming Manual, table 5-8. Six cycles per dot, six cycles of
+    // setup per line, and two cycles lost for each entry outside this line.
+    const u32 budget = ((dispcnt & 0x800000) ? 256u : 355u) * 6 - 6;
     u32 used = 0;
     bool limited = false;
     const u32 mosaic_v = ((r.w[kLwMosaic] >> 12) & 15) + 1, mosaic_h = ((r.w[kLwMosaic] >> 8) & 15) + 1;
     for (u32 i = 0; i < 128; ++i) {
         const u32 a0 = half(i * 8), a1 = half(i * 8 + 2), a2 = half(i * 8 + 4);
         const bool rot = a0 & 0x100;
-        if (!rot && (a0 & 0x200)) continue;   // disabled
         const u32 shape = a0 >> 14;
-        if (shape == 3) continue;             // GBATEK: prohibited
+        if ((!rot && (a0 & 0x200)) || shape == 3) {   // disabled or prohibited
+            used = std::min(budget, used + 2);
+            continue;
+        }
         const u32 size = a1 >> 14;
         const u32 w = widths[shape][size], h = heights[shape][size];
         const bool dbl = rot && (a0 & 0x200);
         const u32 bw = dbl ? 2 * w : w, bh = dbl ? 2 * h : h;
         const u32 mode = (a0 >> 10) & 3;
         const bool mosaic = a0 & 0x1000;
-        if (((y - (a0 & 0xFF)) & 0xFF) >= bh) continue;   // vertical position wraps modulo 256 (GBATEK, DS Video OBJs: a wrapped OBJ is drawn at the top and the bottom)
+        const s32 x0 = static_cast<s32>((a1 & 0x1FF) ^ 0x100) - 256;
+        if (((y - (a0 & 0xFF)) & 0xFF) >= bh || x0 + static_cast<s32>(bw) <= 0) {   // Y wraps modulo 256
+            used = std::min(budget, used + 2);
+            continue;
+        }
         // The scanline the sprite's pixels are taken from: a mosaic sprite repeats its first row of each block of lines (MODEL: blocks aligned to the screen).
         const u32 ly = mosaic ? y - y % mosaic_v : y;
         const u32 dy_raw = (ly - (a0 & 0xFF)) & 0xFF;
@@ -265,8 +272,6 @@ void Engine::render_obj(u32 y, ObjPixel* obj, bool* objwin) {
             pixels = rot ? (avail > 10 ? (avail - 10) / 2 : 0) : avail;
         }
         used = std::min(budget, used + cost);
-        s32 x0 = a1 & 0x1FF;
-        if (x0 >= 256) x0 -= 512;
         for (u32 k = 0; k < pixels; ++k) {
             const s32 sx = x0 + static_cast<s32>(k);
             if (sx < 0 || sx >= 256) continue;
@@ -508,7 +513,7 @@ void Engine::line(u32 y, u32* pre, u32* px) {
                     decision = "the window's colour effects bit is clear: no effect";
                 }
                 composed[x] = c;
-                if (trace_ && trace_->y == static_cast<s32>(y) && trace_->x == static_cast<s32>(x)) {
+                if (display_mode == 1 && trace_ && trace_->y == static_cast<s32>(y) && trace_->x == static_cast<s32>(x)) {
                     Trace2D& t = *trace_;
                     t.recorded = true;
                     t.dispcnt = dispcnt, t.window_control = control, t.bldcnt = bldcnt, t.bldalpha = bldalpha, t.bldy = evy, t.master_bright = r.w[kLwMasterBright];
@@ -538,7 +543,7 @@ void Engine::line(u32 y, u32* pre, u32* px) {
                 const u32 bank = (dispcnt >> 18) & 3;
                 const u32 a = kBankOffset[bank] + (y * 256 + x) * 2;
                 out_.vram_pages_read[(a >> 12) >> 6] |= 1ull << ((a >> 12) & 63);
-                c = from555(in_.vram[a] | (in_.vram[a + 1] << 8)) & 0xFFFFFF;
+                c = from555(vram_[a] | (vram_[a + 1] << 8)) & 0xFFFFFF;
                 break;
             }
             case 3: c = in_.mmem.empty() ? 0 : from555(in_.mmem[y * 256 + x]) & 0xFFFFFF; break;
@@ -558,50 +563,47 @@ void Engine::line(u32 y, u32* pre, u32* px) {
 // screen BG+3D+OBJ, 1 the 3D screen), 25 source B (0 VRAM, 1 the main memory FIFO), 26-27 VRAM read offset, 29-30 capture mode (0 A, 1 B, 2/3 A+B blended), 31 enable.
 // The captured data is 15-bit colour with an alpha bit (bit 15). MODEL: a line is read from source B whole, then written; 5-bit values come from the engine's 6-bit by dropping
 // the least significant bit; the capture is of the graphics screen before master brightness; the blend rounds to nearest (melonDS 1.1, DoCapture).
-void run_capture(const FrameInput& in, FrameOutput& out) {
+void capture_line(const FrameInput& in, FrameOutput& out, u32 y) {
     const u32 cap = in.dispcapcnt;
     const u32 eva = std::min<u32>(cap & 0x1F, 16), evb = std::min<u32>((cap >> 8) & 0x1F, 16);
     const u32 write_bank = (cap >> 16) & 3, write_offset = ((cap >> 18) & 3) * 0x8000, size = (cap >> 20) & 3, source_b = (cap >> 25) & 1;
     const u32 read_offset = ((cap >> 26) & 3) * 0x8000, mode = (cap >> 29) & 3, source_a = (cap >> 24) & 1;
-    const u32 width = size == 0 ? 128 : 256, height = size == 0 ? 128 : size == 1 ? 64 : size == 2 ? 128 : 192;
+    const u32 width = size == 0 ? 128 : 256;
     const bool uses_b = mode != 0;
-    out.vram_after_capture.assign(in.vram, in.vram + kVramBytes);
     u8* bank_write = &out.vram_after_capture[kBankOffset[write_bank]];
-    for (u32 y = 0; y < height; ++y) {
-        const u32 display = in.line[0][y].w[kLwDispcnt], display_bank = (display >> 18) & 3;
-        const u32 offset = ((display >> 16) & 3) == 2 ? 0 : read_offset;
-        const u8* bank_read = &out.vram_after_capture[kBankOffset[display_bank]];
-        u32 line_b[256] = {};
-        if (uses_b)
-            for (u32 x = 0; x < width; ++x) {
-                if (source_b) line_b[x] = in.mmem[y * 256 + x];
-                else {
-                    const u32 a = (offset + (y * 256 + x) * 2) & 0x1FFFF;
-                    const u32 va = kBankOffset[display_bank] + a;
-                    out.vram_pages_read[(va >> 12) >> 6] |= 1ull << ((va >> 12) & 63);
-                    line_b[x] = bank_read[a] | (bank_read[a + 1] << 8);
-                }
-            }
+    const u32 display = in.line[0][y].w[kLwDispcnt], display_bank = (display >> 18) & 3;
+    const u32 offset = ((display >> 16) & 3) == 2 ? 0 : read_offset;
+    const u8* bank_read = &out.vram_after_capture[kBankOffset[display_bank]];
+    u32 line_b[256] = {};
+    if (uses_b)
         for (u32 x = 0; x < width; ++x) {
-            // Source A is the composed graphics screen (alpha always 1) or the 3D engine's image, whose pixels with alpha 0 are captured with alpha 0 (melonDS GPU2D_Soft.cpp
-            // DoCapture: "TODO: check what happens when alpha=0").
-            const u32 a6 = mode == 1 ? 0 : source_a ? out.render3d[y * 256 + x] : out.pre_brightness[y * 256 + x];
-            const u32 aa = source_a ? ((a6 >> 24) != 0 ? 1 : 0) : 1;
-            const u32 ar = chan(a6, 0) >> 1, ag = chan(a6, 1) >> 1, ab = chan(a6, 2) >> 1;
-            const u32 b = line_b[x], br = b & 31, bg = (b >> 5) & 31, bb = (b >> 10) & 31, balpha = b >> 15;
-            u32 word;
-            if (mode == 0) word = (aa << 15) | ar | (ag << 5) | (ab << 10);
-            else if (mode == 1) word = b;
+            if (source_b) line_b[x] = in.mmem[y * 256 + x];
             else {
-                const u32 r = std::min<u32>(31, (ar * aa * eva + br * balpha * evb + 8) >> 4), g = std::min<u32>(31, (ag * aa * eva + bg * balpha * evb + 8) >> 4),
-                          bl = std::min<u32>(31, (ab * aa * eva + bb * balpha * evb + 8) >> 4);
-                const u32 alpha = ((aa && eva > 0) || (balpha && evb > 0)) ? 1 : 0;
-                word = (alpha << 15) | r | (g << 5) | (bl << 10);
+                const u32 a = (offset + (y * 256 + x) * 2) & 0x1FFFF;
+                const u32 va = kBankOffset[display_bank] + a;
+                out.vram_pages_read[(va >> 12) >> 6] |= 1ull << ((va >> 12) & 63);
+                line_b[x] = bank_read[a] | (bank_read[a + 1] << 8);
             }
-            const u32 w = (write_offset + (y * width + x) * 2) & 0x1FFFF;
-            bank_write[w] = static_cast<u8>(word);
-            bank_write[w + 1] = static_cast<u8>(word >> 8);
         }
+    for (u32 x = 0; x < width; ++x) {
+        // Source A is the composed graphics screen (alpha always 1) or the 3D engine's image, whose pixels with alpha 0 are captured with alpha 0 (melonDS GPU2D_Soft.cpp
+        // DoCapture: "TODO: check what happens when alpha=0").
+        const u32 a6 = mode == 1 ? 0 : source_a ? out.render3d[y * 256 + x] : out.pre_brightness[y * 256 + x];
+        const u32 aa = source_a ? ((a6 >> 24) != 0 ? 1 : 0) : 1;
+        const u32 ar = chan(a6, 0) >> 1, ag = chan(a6, 1) >> 1, ab = chan(a6, 2) >> 1;
+        const u32 b = line_b[x], br = b & 31, bg = (b >> 5) & 31, bb = (b >> 10) & 31, balpha = b >> 15;
+        u32 word;
+        if (mode == 0) word = (aa << 15) | ar | (ag << 5) | (ab << 10);
+        else if (mode == 1) word = b;
+        else {
+            const u32 r = std::min<u32>(31, (ar * aa * eva + br * balpha * evb + 8) >> 4), g = std::min<u32>(31, (ag * aa * eva + bg * balpha * evb + 8) >> 4),
+                      bl = std::min<u32>(31, (ab * aa * eva + bb * balpha * evb + 8) >> 4);
+            const u32 alpha = ((aa && eva > 0) || (balpha && evb > 0)) ? 1 : 0;
+            word = (alpha << 15) | r | (g << 5) | (bl << 10);
+        }
+        const u32 w = (write_offset + (y * width + x) * 2) & 0x1FFFF;
+        bank_write[w] = static_cast<u8>(word);
+        bank_write[w + 1] = static_cast<u8>(word >> 8);
     }
 }
 
@@ -624,7 +626,7 @@ std::vector<std::string> frame_problems(const FrameInput& in) {
     auto add = [&](const std::string& text) {
         if (std::find(out.begin(), out.end(), text) == out.end()) out.push_back(text);
     };
-    if (!in.vram) add("missing frame VRAM");
+    if (!in.vram_data()) add("missing frame VRAM");
     if (!in.mmem.empty() && in.mmem.size() != kWidth * kHeight) add("incomplete main memory display FIFO frame");
     if (in.maps.size() > 256 || in.palette_versions.size() > 256 || in.oam_versions.size() > 256) add("too many frame data versions");
     for (u32 y = 0; y < kHeight; ++y) {
@@ -633,10 +635,11 @@ std::vector<std::string> frame_problems(const FrameInput& in) {
             return out;
         }
     }
+    if (in.regs3d.fog_shift > 15) add("invalid 3D fog shift");
     if (in.polygons3d) {
         if (in.polygons3d->size() > gx::kMaxPolygons) add("too many polygons");
         for (const auto& p : *in.polygons3d) {
-            if (!p.nverts || p.nverts > std::size(p.v) || p.vtop >= p.nverts || p.vbot >= p.nverts) {
+            if (p.nverts < 3 || p.nverts > std::size(p.v) || p.vtop >= p.nverts || p.vbot >= p.nverts) {
                 add("invalid polygon vertex count or index");
                 break;
             }
@@ -658,8 +661,8 @@ std::vector<std::string> frame_problems(const FrameInput& in) {
     }
     if (in.capture) {
         const u32 cap = in.dispcapcnt;
-        const u32 write_bank = (cap >> 16) & 3, size = (cap >> 20) & 3, source_b = (cap >> 25) & 1, mode = (cap >> 29) & 3;
-        const u32 height = size == 1 ? 64 : size == 3 ? 192 : 128;
+        const u32 write_bank = (cap >> 16) & 3, source_b = (cap >> 25) & 1, mode = (cap >> 29) & 3;
+        const u32 height = capture_height(cap);
         for (u32 y = 0; y < height; ++y) {
             const u32 display_bank = (in.line[0][y].w[kLwDispcnt] >> 18) & 3;
             if (!in.map_at(y).lcdc[write_bank]) add(std::format("display capture writes VRAM bank {}, which is not allocated to LCDC", "ABCD"[write_bank]));
@@ -671,26 +674,39 @@ std::vector<std::string> frame_problems(const FrameInput& in) {
 }
 
 void render_reference(const FrameInput& in, FrameOutput& out, Trace2D* trace2d, Trace3D* trace3d) {
+    if (trace2d) {
+        const auto engine = trace2d->engine, x = trace2d->x, y = trace2d->y;
+        *trace2d = {};
+        trace2d->engine = engine, trace2d->x = x, trace2d->y = y;
+    }
+    if (trace3d) trace3d->reset();
+    out.render3d.clear();
     out.vram_after_capture.clear();
     out.flags = 0;
     std::memset(out.vram_pages_read, 0, sizeof out.vram_pages_read);
     out.sprite_limit_lines[0] = out.sprite_limit_lines[1] = 0;
     out.problems = frame_problems(in);
-    if (!out.problems.empty()) return;
-    out.render3d.clear();
+    for (auto& screen : out.screen) screen.resize(kWidth * kHeight);
+    out.pre_brightness.resize(kWidth * kHeight);
+    if (!out.problems.empty()) {
+        for (auto& screen : out.screen) std::fill(screen.begin(), screen.end(), 0);
+        std::fill(out.pre_brightness.begin(), out.pre_brightness.end(), 0);
+        return;
+    }
     if (frame_uses_3d(in)) {
         static const std::vector<gx::Polygon> kNone;
         render_3d_reference(in.polygons3d ? *in.polygons3d : kNone, in.regs3d, in, out.render3d, out.vram_pages_read, trace3d);
     }
-    for (int e = 0; e < 2; ++e) {
-        Engine engine(in, out, e, trace2d);
-        for (u32 y = 0; y < kHeight; ++y) {
-            u32 pre[kWidth];
-            engine.line(y, pre, &out.screen[e][y * kWidth]);
-            if (e == 0) std::memcpy(&out.pre_brightness[y * kWidth], pre, sizeof pre);
-        }
+    // Both engines read a line before capture writes it. Later lines see the completed
+    // writes, including a bank remapped to BG or OBJ after a short capture.
+    const u32 lines = in.capture ? capture_height(in.dispcapcnt) : 0;
+    if (in.capture) out.vram_after_capture.assign(in.vram_data(), in.vram_data() + kVramBytes);
+    Engine a(in, out, 0, trace2d), b(in, out, 1, trace2d);
+    for (u32 y = 0; y < kHeight; ++y) {
+        a.line(y, &out.pre_brightness[y * kWidth], &out.screen[0][y * kWidth]);
+        b.line(y, nullptr, &out.screen[1][y * kWidth]);
+        if (y < lines) capture_line(in, out, y);
     }
-    if (in.capture) run_capture(in, out);
     for (u32 bit = 1; bit; bit <<= 1)
         if (out.flags & bit) out.problems.push_back(flag_text(bit));
 }

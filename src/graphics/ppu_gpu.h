@@ -42,7 +42,7 @@ public:
     };
     // Collect outstanding diagnostics in submission order, including the last frames of a run.
     Result finish();
-    // Composes one frame (`frame` names it in diagnostics). `dirty_pages`: the 4 KiB pages of in.vram that differ from what the mirror holds (the first call uploads everything).
+    // Composes one frame (`frame` names it in diagnostics). `dirty_pages`: the 4 KiB pages of in.vram_data() that differ from what the mirror holds (the first call uploads everything).
     // The frame must have no video::frame_problems. With `out`, waits (with a time limit) and reads back the screens, the composed engine A before brightness and, after a capture,
     // the whole VRAM array.
     Result render(const video::FrameInput& in, u64 frame, const std::vector<u32>& dirty_pages, video::FrameOutput* out);

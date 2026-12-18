@@ -72,8 +72,7 @@ void execute(Machine& m, GeometryState& g, const Command& c, u64 start) {
         case 0x50: {
             ++g.swaps;
             ++m.stats.geometry_swaps;
-            // Does the game ever change SWAP_BUFFERS bit 1 (Z-buffering or W-buffering) from one swap to the next? Each swap's own bit is the mode of the list it hands over (video/geometry.cpp
-            // do_swap); melonDS applies the previous swap's, which only matters if the bit changes. Counted so that a run says whether the question is live.
+            // Count the depth modes requested by the game. Each swap sets the next list's mode.
             const u32 depth_bit = (c.params ? params[0] : 0) & 2;
             if (depth_bit) ++m.stats.swaps_w_buffering;
             if (g.swaps > 1 && depth_bit != g.last_swap_depth_bit && ++m.stats.swap_depth_mode_changes == 1)
@@ -95,7 +94,7 @@ void execute(Machine& m, GeometryState& g, const Command& c, u64 start) {
 u64 advance(Machine& m, u64 now) {
     GeometryState& g = G(m);
     for (;;) {
-        if (g.size == 0) return 0;
+        if (g.size == 0 || g.engine.locked()) return 0;
         const Command* c = find_command(g.ring[g.head].cmd);
         const u32 need = entries_of(*c);
         if (g.size < need) return 0;  // the parameters are still to come
@@ -148,7 +147,7 @@ u32 geometry_status(Machine& m) {
     v |= count << 16;
     if (count < 128) v |= 1u << 25;
     if (count == 0) v |= 1u << 26;
-    if (g.size > 0 || m.now < g.engine_time) v |= 1u << 27;
+    if (g.engine.locked() || g.size > 0 || m.now < g.engine_time) v |= 1u << 27;
     v |= static_cast<u32>(g.irq_mode) << 30;
     return v;
 }

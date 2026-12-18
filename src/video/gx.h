@@ -44,7 +44,7 @@ struct RenderRegisters {
 struct Frame3D {
     std::vector<Polygon> polygons;
     RenderRegisters regs;
-    u32 swap_attributes = 0;   // SWAP_BUFFERS bit 0: manual translucent Y-sorting off, bit 1: W-buffering
+    u32 swap_attributes = 0;   // SWAP_BUFFERS bit 0: manual translucent ordering, bit 1: W-buffering
 };
 
 // ---- the geometry engine
@@ -68,14 +68,15 @@ public:
     u32 vertex_count() const { return num_vertices_; }
     const s32* pos_result() const { return pos_test_; }   // X, Y, Z, W as 20.12
     const s32* vec_result() const { return vec_test_; }   // X, Y, Z, 1.3.12 sign-extended to 16 bits
-    const s32* clip_matrix();                              // 4x4, the projection times the position matrix
+    const s32* clip_matrix();                              // 4x4, position times projection
     const s32* vector_matrix() const { return vec_; }      // the 3x3 part is at [0..2], [4..6], [8..10]
-    bool ram_overflowed() { bool o = overflow_; return o; }
+    bool ram_overflowed() const { return overflow_; }
     void clear_ram_overflow() { overflow_ = false; }
 
     // ---- the swap
     // SWAP_BUFFERS executed: the lists swap at the next VBlank. Returns the frame to render and starts the next list.
     bool swap_requested() const { return flush_request_; }
+    bool locked() const { return locked_; }
     void do_swap(Frame3D& out);
     void set_zero_dot_w_limit(u32 v) { zero_dot_w_limit_ = v; }
 
@@ -96,6 +97,7 @@ private:
     };
     struct PolyRef {   // a polygon of the list as the strip logic needs to see it
         int nverts = 0;
+        bool wide_w = false;
         int vtx[10] = {};   // indices into vertex_ram_
     };
 
@@ -126,16 +128,15 @@ private:
     // the list being built
     std::vector<Vertex> vertex_ram_;
     std::vector<Polygon> polygon_ram_;
-    u32 num_polygons_ = 0, num_vertices_ = 0, num_opaque_ = 0;
-    bool overflow_ = false;
+    u32 num_polygons_ = 0, num_vertices_ = 0, polygon_bytes_ = 0;
+    bool overflow_ = false, list_full_ = false;   // clearing the status bit does not reopen a full list
     // tests
     s32 pos_test_[4] = {}, vec_test_[3] = {};
     bool box_test_result_ = false;
     // swap
-    bool flush_request_ = false;
-    u32 flush_attributes_ = 0;
+    bool flush_request_ = false, locked_ = false;
+    u32 list_attributes_ = 0, flush_attributes_ = 0;   // current list and the modes requested for the next one
     u32 zero_dot_w_limit_ = 0xFFFFFF;
-    s32 wz_[kMaxPolygons][10] = {};   // each polygon vertex's W-buffer depth, used when the swap asks for W-buffering
 
     void update_clip();
     void submit_vertex();

@@ -22,10 +22,19 @@ void mult(s32* m, const s32 op[16], int rows) {
     std::memcpy(tmp, m, sizeof tmp);
     for (int r = 0; r < rows; ++r)
         for (int c = 0; c < 4; ++c) {
-            s64 sum = 0;
-            for (int k = 0; k < 4; ++k) sum += static_cast<s64>(op[r * 4 + k]) * tmp[k * 4 + c];
+            u64 sum = 0;   // Keep the low 64 bits even when four full-scale products overflow a signed accumulator.
+            for (int k = 0; k < 4; ++k) sum += static_cast<u64>(static_cast<s64>(op[r * 4 + k]) * tmp[k * 4 + c]);
             m[r * 4 + c] = static_cast<s32>(sum >> 12);
         }
+}
+
+// The direction is signed 1.0.9. Keep the accumulator wide until the command selects its result bits.
+s64 direction_dot(const s32* v, const s32* column) {
+    return static_cast<s64>(v[0]) * column[0] + static_cast<s64>(v[1]) * column[4] + static_cast<s64>(v[2]) * column[8];
+}
+
+s32 signed_bits(s64 value, int bits) {
+    return static_cast<s32>(static_cast<u32>(value) << (32 - bits)) >> (32 - bits);
 }
 
 // ---- the clipper (melonDS GPU3D.cpp ClipSegment / ClipAgainstPlane / ClipPolygon: the hardware's clipper is not documented; this is the behaviour that matches it best)
@@ -38,13 +47,19 @@ struct CV {
 
 template <int comp, int plane>
 void clip_segment(CV& out, const CV& vin, const CV& vout, bool attribs) {
-    const s64 factor_num = vin.pos[3] - static_cast<s64>(plane) * vin.pos[comp];
-    const s32 factor_den = static_cast<s32>(factor_num - (vout.pos[3] - static_cast<s64>(plane) * vout.pos[comp]));
-    auto lerp = [&](s64 a, s64 b) { return static_cast<s32>(a + ((b - a) * factor_num) / factor_den); };
+    // vin is the outside endpoint. Both distances are non-negative. Keep the
+    // division toward zero from that endpoint, even for a full-width delta.
+    const u64 distance = static_cast<u64>(static_cast<s64>(plane) * vin.pos[comp] - vin.pos[3]);
+    const u64 span = distance + static_cast<u64>(vout.pos[3] - static_cast<s64>(plane) * vout.pos[comp]);
+    auto lerp = [&](s64 a, s64 b) {
+        const u64 delta = static_cast<u64>(b < a ? a - b : b - a);
+        const s64 step = static_cast<s64>(delta * distance / span);
+        return static_cast<s32>(b < a ? a - step : a + step);
+    };
     for (int i = 0; i < 3; ++i)
         if (i != comp) out.pos[i] = lerp(vin.pos[i], vout.pos[i]);
     out.pos[3] = lerp(vin.pos[3], vout.pos[3]);
-    out.pos[comp] = plane * out.pos[3];
+    out.pos[comp] = static_cast<s32>(static_cast<s64>(plane) * out.pos[3]);
     if (attribs) {
         for (int i = 0; i < 3; ++i) out.color[i] = lerp(vin.color[i], vout.color[i]);
         for (int i = 0; i < 2; ++i) out.tex[i] = static_cast<s16>(lerp(vin.tex[i], vout.tex[i]));
@@ -52,37 +67,35 @@ void clip_segment(CV& out, const CV& vin, const CV& vout, bool attribs) {
     out.clipped = true;
 }
 
+template <int comp, int plane>
+int clip_side(const CV* src, CV* dst, int n, int start, bool attribs, bool far_clips) {
+    auto inside = [](const CV& v) { return static_cast<s64>(plane) * v.pos[comp] <= v.pos[3]; };
+    int count = start;
+    for (int i = 0; i < start; ++i) dst[i] = src[i];
+    for (int i = start; i < n; ++i) {
+        if (inside(src[i])) {
+            if (count == 10) return 0;
+            dst[count++] = src[i];
+            continue;
+        }
+        if (comp == 2 && plane == 1 && !far_clips) return 0;
+        for (int j : {i ? i - 1 : n - 1, i + 1 == n ? 0 : i + 1}) {
+            if (!inside(src[j])) continue;
+            if (count == 10) return 0;   // a non-convex input can exceed the convex quad's six extra vertices
+            clip_segment<comp, plane>(dst[count++], src[i], src[j], attribs);
+        }
+    }
+    return count;
+}
+
 template <int comp>
 int clip_plane(CV* v, int n, int start, bool attribs, bool far_clips) {
-    CV temp[10];
-    int c = start;
-    if (start == 2) {
-        temp[0] = v[0];
-        temp[1] = v[1];
-    }
-    for (int i = start; i < n; ++i) {
-        const int prev = i - 1 < 0 ? n - 1 : i - 1, next = i + 1 >= n ? 0 : i + 1;
-        const CV vtx = v[i];
-        if (vtx.pos[comp] > vtx.pos[3]) {
-            if (comp == 2 && !far_clips) return 0;   // a polygon that crosses the far plane is dropped unless its attributes (bit 12) say it is drawn
-            if (v[prev].pos[comp] <= v[prev].pos[3]) clip_segment<comp, 1>(temp[c++], vtx, v[prev], attribs);
-            if (v[next].pos[comp] <= v[next].pos[3]) clip_segment<comp, 1>(temp[c++], vtx, v[next], attribs);
-        } else {
-            temp[c++] = vtx;
-        }
-    }
-    n = c;
-    c = start;
-    for (int i = start; i < n; ++i) {
-        const int prev = i - 1 < 0 ? n - 1 : i - 1, next = i + 1 >= n ? 0 : i + 1;
-        const CV vtx = temp[i];
-        if (vtx.pos[comp] < -vtx.pos[3]) {
-            if (temp[prev].pos[comp] >= -temp[prev].pos[3]) clip_segment<comp, -1>(v[c++], vtx, temp[prev], attribs);
-            if (temp[next].pos[comp] >= -temp[next].pos[3]) clip_segment<comp, -1>(v[c++], vtx, temp[next], attribs);
-        } else {
-            v[c++] = vtx;
-        }
-    }
+    CV temp[10] = {};
+    n = clip_side<comp, 1>(v, temp, n, start, attribs, far_clips);
+    if (n < 3) return 0;
+    const int c = clip_side<comp, -1>(temp, v, n, start, attribs, far_clips);
+    if (c < 3) return 0;
+    if (!attribs) return c;
     // The colours are kept as 5-bit values with a bias of 0xFFF while clipping; the clipper re-biases them (melonDS: "checkme").
     for (int i = 0; i < c; ++i)
         for (int k = 0; k < 3; ++k) {
@@ -94,7 +107,9 @@ int clip_plane(CV* v, int n, int start, bool attribs, bool far_clips) {
 
 int clip_all(CV* v, int n, int start, bool attribs, bool far_clips) {
     n = clip_plane<2>(v, n, start, attribs, far_clips);   // Z, then Y, then X (the hardware seems to process Y before X)
+    if (!n) return 0;   // a rejected strip must not reintroduce its two shared vertices
     n = clip_plane<1>(v, n, start, attribs, far_clips);
+    if (!n) return 0;
     n = clip_plane<0>(v, n, start, attribs, far_clips);
     return n;
 }
@@ -102,6 +117,7 @@ int clip_all(CV* v, int n, int start, bool attribs, bool far_clips) {
 }  // namespace
 
 int clip_polygon_for_test(const s32 (*in)[4], int n, bool far_plane_clips, s32 (*out)[4]) {
+    if (n < 3 || n > 10) return 0;
     CV v[10] = {};
     for (int i = 0; i < n; ++i) std::memcpy(v[i].pos, in[i], 16);
     const int c = clip_all(v, n, 0, false, far_plane_clips);
@@ -123,6 +139,7 @@ void GeometryEngine::reset() {
     clip_dirty_ = true;
     matrix_mode_ = 0;
     stack_error_ = false;
+    zero_dot_w_limit_ = 0xFFFFFF;
     std::memset(cur_vertex_, 0, sizeof cur_vertex_);
     std::memset(vertex_color_, 0, sizeof vertex_color_), std::memset(normal_, 0, sizeof normal_);
     std::memset(raw_tex_, 0, sizeof raw_tex_), std::memset(tex_coords_, 0, sizeof tex_coords_);
@@ -135,12 +152,12 @@ void GeometryEngine::reset() {
     std::memset(light_dir_, 0, sizeof light_dir_), std::memset(light_color_, 0, sizeof light_color_), std::memset(spec_recip_, 0, sizeof spec_recip_);
     polygon_mode_ = vertex_in_poly_ = consecutive_ = vertex_num_ = 0;
     in_strip_ = false;
-    num_polygons_ = num_vertices_ = num_opaque_ = 0;
-    overflow_ = false;
+    num_polygons_ = num_vertices_ = polygon_bytes_ = 0;
+    overflow_ = list_full_ = false;
     std::memset(pos_test_, 0, sizeof pos_test_), std::memset(vec_test_, 0, sizeof vec_test_);
     box_test_result_ = false;
-    flush_request_ = false;
-    flush_attributes_ = 0;
+    flush_request_ = locked_ = false;
+    list_attributes_ = flush_attributes_ = 0;
 }
 
 void GeometryEngine::update_clip() {
@@ -186,8 +203,11 @@ void GeometryEngine::matrix_op(u8 id, const u32* p) {
                     for (int c = 0; c < 4; ++c) t[r * 4 + c] = static_cast<s32>((static_cast<s64>(op[r]) * t[r * 4 + c]) >> 12);
                 break;
             case 0x1C:   // translate: the translation row gains the operand times the rotation rows
-                for (int c = 0; c < 4; ++c)
-                    t[12 + c] += static_cast<s32>((static_cast<s64>(op[0]) * t[c] + static_cast<s64>(op[1]) * t[4 + c] + static_cast<s64>(op[2]) * t[8 + c]) >> 12);
+                for (int c = 0; c < 4; ++c) {
+                    u64 sum = static_cast<u64>(t[12 + c]) << 12;
+                    for (int k = 0; k < 3; ++k) sum += static_cast<u64>(static_cast<s64>(op[k]) * t[4 * k + c]);
+                    t[12 + c] = static_cast<s32>(sum >> 12);
+                }
                 break;
         }
     };
@@ -198,6 +218,7 @@ void GeometryEngine::matrix_op(u8 id, const u32* p) {
 }
 
 void GeometryEngine::command(u8 id, const u32* params) {
+    if (locked_) return;
     const u32 param = params ? params[0] : 0;
     switch (id) {
         case 0x10: matrix_mode_ = param & 3; break;
@@ -279,8 +300,8 @@ void GeometryEngine::command(u8 id, const u32* params) {
         case 0x22:   // TEXCOORD: two signed 12.4 values; with texture-coordinate mode 1 they are transformed by the texture matrix at once
             raw_tex_[0] = static_cast<s16>(param & 0xFFFF), raw_tex_[1] = static_cast<s16>(param >> 16);
             if ((tex_param_ >> 30) == 1) {
-                tex_coords_[0] = static_cast<s16>((raw_tex_[0] * tex_[0] + raw_tex_[1] * tex_[4] + tex_[8] + tex_[12]) >> 12);
-                tex_coords_[1] = static_cast<s16>((raw_tex_[0] * tex_[1] + raw_tex_[1] * tex_[5] + tex_[9] + tex_[13]) >> 12);
+                tex_coords_[0] = static_cast<s16>((static_cast<s64>(raw_tex_[0]) * tex_[0] + static_cast<s64>(raw_tex_[1]) * tex_[4] + tex_[8] + tex_[12]) >> 12);
+                tex_coords_[1] = static_cast<s16>((static_cast<s64>(raw_tex_[0]) * tex_[1] + static_cast<s64>(raw_tex_[1]) * tex_[5] + tex_[9] + tex_[13]) >> 12);
             } else {
                 tex_coords_[0] = static_cast<s16>(raw_tex_[0]), tex_coords_[1] = static_cast<s16>(raw_tex_[1]);
             }
@@ -316,8 +337,8 @@ void GeometryEngine::command(u8 id, const u32* params) {
         case 0x32: {   // LIGHT_VECTOR: direction (1.0.9 each) and the light number in bits 30-31, transformed by the vector matrix (melonDS ExecuteCommand: the order of operations is specific)
             const u32 l = param >> 30;
             const s32 dir[3] = {static_cast<s16>((param & 0x3FF) << 6) >> 6, static_cast<s16>((param & 0xFFC00) >> 4) >> 6, static_cast<s16>((param & 0x3FF00000) >> 14) >> 6};
-            for (int c = 0; c < 3; ++c) light_dir_[l][c] = (-((dir[0] * vec_[c] + dir[1] * vec_[4 + c] + dir[2] * vec_[8 + c]) >> 12) << 21) >> 21;
-            const s32 den = -(((dir[0] * vec_[2] + dir[1] * vec_[6] + dir[2] * vec_[10]) << 9) >> 21) + (1 << 9);
+            for (int c = 0; c < 3; ++c) light_dir_[l][c] = signed_bits(-(direction_dot(dir, vec_ + c) >> 12), 11);
+            const s32 den = (1 << 9) - signed_bits(direction_dot(dir, vec_ + 2) >> 12, 11);
             spec_recip_[l] = den == 0 ? 0 : (1 << 18) / den;
             break;
         }
@@ -338,6 +359,12 @@ void GeometryEngine::command(u8 id, const u32* params) {
             break;
         case 0x41: break;   // END_VTXS has no effect
         case 0x50:          // SWAP_BUFFERS: bit 0 manual translucent sorting, bit 1 W-buffering; the lists swap at the next VBlank
+            // GBATEK, SWAP_BUFFERS. A partial primitive locks the geometry
+            // engine. A complete strip retains two vertices for its next face.
+            if (vertex_in_poly_ && !(polygon_mode_ >= 2 && consecutive_ && vertex_in_poly_ == 2)) {
+                locked_ = true;
+                return;
+            }
             flush_request_ = true;
             flush_attributes_ = param & 3;
             break;
@@ -359,11 +386,7 @@ void GeometryEngine::command(u8 id, const u32* params) {
         }
         case 0x72: {   // VEC_TEST: a 1.0.9 vector through the vector matrix, result 1.3.12 (sign extended from 13 bits)
             const s32 n[3] = {static_cast<s16>((param & 0x3FF) << 6) >> 6, static_cast<s16>((param & 0xFFC00) >> 4) >> 6, static_cast<s16>((param & 0x3FF00000) >> 14) >> 6};
-            for (int c = 0; c < 3; ++c) {
-                s32 r = (n[0] * vec_[c] + n[1] * vec_[4 + c] + n[2] * vec_[8 + c]) >> 9;
-                if (r & 0x1000) r |= 0xF000;
-                vec_test_[c] = r;
-            }
+            for (int c = 0; c < 3; ++c) vec_test_[c] = signed_bits(direction_dot(n, vec_ + c) >> 9, 13);
             break;
         }
         default: break;
@@ -377,7 +400,7 @@ void GeometryEngine::calculate_lighting() {
         tex_coords_[1] = static_cast<s16>(raw_tex_[1] + ((static_cast<s64>(normal_[0]) * tex_[1] + static_cast<s64>(normal_[1]) * tex_[5] + static_cast<s64>(normal_[2]) * tex_[9]) >> 21));
     }
     s32 nt[3];   // the normal through the vector matrix: 1 sign bit, 10 fractional bits
-    for (int c = 0; c < 3; ++c) nt[c] = ((normal_[0] * vec_[c] + normal_[1] * vec_[4 + c] + normal_[2] * vec_[8 + c]) << 9) >> 21;
+    for (int c = 0; c < 3; ++c) nt[c] = signed_bits(direction_dot(normal_, vec_ + c) >> 12, 11);
     u32 buf[3] = {static_cast<u32>(mat_emission_[0]) << 14, static_cast<u32>(mat_emission_[1]) << 14, static_cast<u32>(mat_emission_[2]) << 14};
     for (int i = 0; i < 4; ++i) {
         if (!(cur_polygon_attr_ & (1u << i))) continue;
@@ -460,6 +483,7 @@ void GeometryEngine::submit_vertex() {
 }
 
 void GeometryEngine::submit_polygon() {
+    if (list_full_) return;   // DISP3DCNT.GBO stops admission until the next swap
     CV clipped[10];
     int reused[2] = {-1, -1};
     int clipstart = 0, lastpolyverts = 0;
@@ -474,11 +498,14 @@ void GeometryEngine::submit_polygon() {
     // Culling: the polygon's normal from the clip-space positions (x, y, w), scaled down until it fits 32 bits, then the facing from its dot product with a vertex (melonDS: "the
     // normalization part is a wild guess"; GBATEK documents the render-front/render-back bits (polygon attributes 6 and 7) and no more).
     const Vertex &v0 = temp_[0], &v1 = temp_[1], &v2 = temp_[2];
-    s64 nx = (static_cast<s64>(v0.pos[1] - v1.pos[1]) * (v2.pos[3] - v1.pos[3])) - (static_cast<s64>(v0.pos[3] - v1.pos[3]) * (v2.pos[1] - v1.pos[1]));
-    s64 ny = (static_cast<s64>(v0.pos[3] - v1.pos[3]) * (v2.pos[0] - v1.pos[0])) - (static_cast<s64>(v0.pos[0] - v1.pos[0]) * (v2.pos[3] - v1.pos[3]));
-    s64 nz = (static_cast<s64>(v0.pos[0] - v1.pos[0]) * (v2.pos[1] - v1.pos[1])) - (static_cast<s64>(v0.pos[1] - v1.pos[1]) * (v2.pos[0] - v1.pos[0]));
-    while ((((nx >> 31) ^ (nx >> 63)) != 0) || (((ny >> 31) ^ (ny >> 63)) != 0) || (((nz >> 31) ^ (nz >> 63)) != 0)) nx >>= 4, ny >>= 4, nz >>= 4;
-    const s64 dot = static_cast<s64>(v1.pos[0]) * nx + static_cast<s64>(v1.pos[1]) * ny + static_cast<s64>(v1.pos[3]) * nz;
+    // Subtract before narrowing. Two 33-bit differences can overflow a signed 64-bit product.
+    auto cross = [&](int a, int b) {
+        auto delta = [&](const Vertex& v, int i) { return static_cast<__int128>(v.pos[i]) - v1.pos[i]; };
+        return delta(v0, a) * delta(v2, b) - delta(v0, b) * delta(v2, a);
+    };
+    auto nx = cross(1, 3), ny = cross(3, 0), nz = cross(0, 1);
+    while (nx != static_cast<s32>(nx) || ny != static_cast<s32>(ny) || nz != static_cast<s32>(nz)) nx >>= 4, ny >>= 4, nz >>= 4;
+    const auto dot = v1.pos[0] * nx + v1.pos[1] * ny + v1.pos[3] * nz;
     const bool facing_view = dot <= 0;
     if (dot < 0) {
         if (!(cur_polygon_attr_ & (1u << 7))) { in_strip_ = false; return; }
@@ -508,12 +535,6 @@ void GeometryEngine::submit_polygon() {
     for (int i = clipstart; i < nverts; ++i) clipped[i] = to_cv(temp_[i]);
     nverts = clip_all(clipped, nverts, clipstart, true, (cur_polygon_attr_ & (1u << 12)) != 0);
     if (nverts == 0) { in_strip_ = false; return; }
-    // A polygon that does not fit the polygon or vertex RAM is dropped and flags the overflow (DISP3DCNT bit 13).
-    if (num_polygons_ >= kMaxPolygons || num_vertices_ + nverts > kMaxVertices) {
-        in_strip_ = false;
-        overflow_ = true;
-        return;
-    }
     // Screen coordinates. W is cut to 24 bits; a zero W puts the vertex at (0, 0); the divide is 32 bits wide, so a W above 0xFFFF loses a bit (melonDS: "the DS performs these divisions
     // using a 32-bit divider").
     struct Screen {
@@ -529,7 +550,7 @@ void GeometryEngine::submit_polygon() {
             px = py = 0;
         } else {
             px = static_cast<u32>(c.pos[0]) + w;
-            py = static_cast<u32>(-c.pos[1]) + w;
+            py = w - static_cast<u32>(c.pos[1]);
             u32 den = w;
             if (w > 0xFFFF) px >>= 1, py >>= 1, den >>= 1;
             den <<= 1;
@@ -549,6 +570,26 @@ void GeometryEngine::submit_polygon() {
         }
         if (zerodot && allbehind) { in_strip_ = false; return; }
     }
+    // NITRO Programming Manual, pp. 221-222. Clipping breaks strip sharing.
+    // Z-buffered neighbours also need separate vertices if their stored W
+    // values (twice clip W) need different halves of the 24-bit range.
+    bool was_clipped = false, wide_w = false;
+    for (int i = 0; i < nverts; ++i) {
+        was_clipped |= clipped[i].clipped;
+        wide_w |= clipped[i].pos[3] >= 0x8000;
+    }
+    const bool wbuffer = (list_attributes_ & 2) != 0;
+    const bool share = clipstart == 2 && !was_clipped && (wbuffer || wide_w == last_strip_.wide_w);
+    const u32 needed = static_cast<u32>(nverts) - (share ? 2u : 0u);
+    // In addition to 2048 order entries, there are 40 KiB for 12-byte headers
+    // and the vertex indices (8 bytes for a triangle, 4 more per extra vertex).
+    const u32 bytes = 12 + 4 * (static_cast<u32>(nverts) - 1);
+    if (num_polygons_ >= kMaxPolygons || num_vertices_ + needed > kMaxVertices || polygon_bytes_ + bytes > 40 * 1024) {
+        in_strip_ = false;
+        overflow_ = list_full_ = true;
+        return;
+    }
+    polygon_bytes_ += bytes;
     Polygon& poly = polygon_ram_[num_polygons_++];
     poly = Polygon{};
     poly.attr = cur_polygon_attr_;
@@ -559,11 +600,11 @@ void GeometryEngine::submit_polygon() {
     poly.translucent = texfmt == 1 || texfmt == 6 || (polyalpha > 0 && polyalpha < 31);
     poly.is_shadow_mask = (cur_polygon_attr_ & 0x3F000030) == 0x00000030;
     poly.is_shadow = (cur_polygon_attr_ & 0x30) == 0x30 && !poly.is_shadow_mask;
-    if (!poly.translucent) ++num_opaque_;
-    // The polygon's vertices: reused ones keep their stored values; copies are made when clipping changed the vertex count.
+    poly.wbuffer = wbuffer;
+    // A detached strip needs its own copy of both shared vertices.
     int vidx[10];
     if (in_strip_ && clipstart > 0) {
-        if (nverts == lastpolyverts) {
+        if (share) {
             vidx[0] = reused[0], vidx[1] = reused[1];
         } else {
             vertex_ram_[num_vertices_] = vertex_ram_[reused[0]];
@@ -598,11 +639,10 @@ void GeometryEngine::submit_polygon() {
         if (s.fpos[1] > ybot || (s.fpos[1] == ybot && s.fpos[0] > xbot)) { xbot = s.fpos[0], ybot = s.fpos[1], vbot = i; }
         const u32 w = static_cast<u32>(s.pos[3]);
         if (w == 0) poly.degenerate = true;
-        while ((w >> wsize) && wsize < 32) wsize += 4;
+        while (wsize < 32 && (w >> wsize)) wsize += 4;
     }
     poly.vtop = vtop, poly.vbot = vbot, poly.ytop = ytop, poly.ybot = ybot, poly.xtop = xtop, poly.xbot = xbot;
     if (ybot > 192) poly.degenerate = true;
-    const u32 slot = num_polygons_ - 1;
     for (int i = 0; i < nverts; ++i) {
         const Vertex& s = vertex_ram_[vidx[i]];
         PolyVertex& pv = poly.v[i];
@@ -617,22 +657,18 @@ void GeometryEngine::submit_polygon() {
             w = s.pos[3] >> (wsize - 16);
             wshifted = w << (wsize - 16);
         }
-        // Z-buffering value ((Z * 0x4000 / W) + 0x3FFF) * 0x200, or with W-buffering the normalised W; the swap decides which one the polygon uses, so both are kept
-        // (melonDS GPU3D.cpp SubmitPolygon: "checkme (Z<0 shouldn't be possible, but Z>0xFFFFFF is possible)").
-        s32 z;
-        if (s.pos[3]) z = static_cast<s32>((((static_cast<s64>(s.pos[2]) * 0x4000) / s.pos[3]) + 0x3FFF) * 0x200);
-        else z = 0x7FFE00;
-        if (z < 0) z = 0;
-        else if (z > 0xFFFFFF) z = 0xFFFFFF;
-        pv.z = z;
+        s64 z = 0x7FFE00;
+        if (wbuffer) z = wshifted;
+        else if (s.pos[3]) z = (((static_cast<s64>(s.pos[2]) * 0x4000) / s.pos[3]) + 0x3FFF) * 0x200;
+        pv.z = static_cast<s32>(std::clamp<s64>(z, 0, 0xFFFFFF));
         pv.w = w;
-        wz_[slot][i] = wshifted;
     }
     PolyRef ref;
     ref.nverts = nverts;
+    ref.wide_w = wide_w;
     for (int i = 0; i < nverts; ++i) ref.vtx[i] = vidx[i];
     last_strip_ = ref;
-    in_strip_ = polygon_mode_ >= 2;
+    in_strip_ = polygon_mode_ >= 2 && !was_clipped;
 }
 
 // ---- BOX_TEST (GBATEK, DS 3D Test commands; melonDS BoxTest): the box's eight corners through the clip matrix; the result is set when any face survives clipping
@@ -660,8 +696,11 @@ void GeometryEngine::box_test(const u32* p) {
 
 // ---- the swap (melonDS GPU3D.cpp VBlank)
 void GeometryEngine::do_swap(Frame3D& out) {
+    if (locked_) return;
     out.polygons.clear();
-    out.swap_attributes = flush_attributes_;
+    // The swap hands off the completed list. Its parameters configure the
+    // geometry engine for the next list (NITRO Programming Manual, SwapBuffers).
+    out.swap_attributes = list_attributes_;
     if (num_polygons_) {
         out.polygons.reserve(num_polygons_);
         // opaque polygons first, then the translucent ones; each part keeps its order until the sort
@@ -679,23 +718,13 @@ void GeometryEngine::do_swap(Frame3D& out) {
             return k;
         };
         // Y-sorting: lower bottom Y first, then lower top Y, then submission order; with manual sorting (bit 0) only the opaque polygons are sorted.
-        std::stable_sort(order.begin(), order.begin() + ((flush_attributes_ & 1) ? opaque : order.size()), [&](u32 a, u32 b) { return key(a) < key(b); });
-        for (u32 i : order) {
-            Polygon p = polygon_ram_[i];
-            p.wbuffer = (flush_attributes_ & 2) != 0;
-            if (p.wbuffer) {
-                for (u32 k = 0; k < p.nverts; ++k) {
-                    s32 z = wz_[i][k];
-                    if (z < 0) z = 0;
-                    else if (z > 0xFFFFFF) z = 0xFFFFFF;
-                    p.v[k].z = z;
-                }
-            }
-            out.polygons.push_back(p);
-        }
+        std::stable_sort(order.begin(), order.begin() + ((list_attributes_ & 1) ? opaque : order.size()), [&](u32 a, u32 b) { return key(a) < key(b); });
+        for (u32 i : order) out.polygons.push_back(polygon_ram_[i]);
     }
+    list_attributes_ = flush_attributes_;
+    list_full_ = false;
     flush_request_ = false;
-    num_polygons_ = num_vertices_ = num_opaque_ = 0;
+    num_polygons_ = num_vertices_ = polygon_bytes_ = 0;
     in_strip_ = false;
 }
 

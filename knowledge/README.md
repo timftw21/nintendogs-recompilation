@@ -557,9 +557,7 @@ Commands: `run --render | --reference | --check-video | --screenshots <frames> |
   each visible line. The window Y latch: set on the scanline numbered Y1, cleared on the one numbered Y2 (Y1 = Y2: never on), compared on the low 8 bits of a 0..262 counter and carried across frames
   (so Y1 = 250, Y2 = 5 clears inside the VBlank); X: X2 = 0 means 256, X1 > X2 wraps, X1 = X2 = 0 is off. These live in the front end, which both composers share: known-answer cases cover it, but a mistake there would not be
   seen by comparing the composers.
-- *Sprites.* The per-line time limit is the GBA rule applied to the DS (GBATEK gives it for the GBA only): 1210 cycles a line, 954 with DISPCNT bit 23, one cycle a pixel of a normal sprite's box and 10 + 2 a pixel
-  of a rotation/scaling sprite's box, sprites not on the line cost nothing, the pixels past the budget are cut. A bitmap OBJ with an alpha other than 15, an extended palette read from an unmapped bank and a large bitmap of
-  size 2 or 3 are flagged (the frame stops) because GBATEK gives no rule. OBJ mosaic blocks are screen-aligned. A window's effects bit (WININ/WINOUT bit 5) also switches off a semi-transparent OBJ's blend (GBATEK is silent); DISPCNT bit 7 (forced blank) shows white like display mode 0 (assumed to be as on the GBA).
+- *Sprites.* The initial GBA timing model was superseded by the DS limits in the video audit below. That audit and the graphics audit also cover the current blend and window rules. OBJ mosaic blocks are screen-aligned.
 - *Capture.* The capture reads the composed graphics screen before master brightness (6 -> 5 bits by dropping the low bit, alpha 1), source B whole line before the line is written (so an overlapping range behaves
   sequentially: `capture reads each line ...` case), blends truncating, wraps within the bank's 128 KiB, copies source B unchanged in mode 1. It runs in frame F when DISPCAPCNT bit 31 is set at scanline 0 of F;
   the bit clears at scanline 192; a start during the visible lines runs in the next frame. Capture into a bank that is not LCDC, 128-pixel-wide captures (no stride in GBATEK), source A = 3D, a FIFO source with no
@@ -626,7 +624,7 @@ fault in about 2 of 100 short runs with `--reference --snapshot`; the thread is 
 
 **Modelling decisions.** The 3D engine widens a 5-bit colour as `(c << 1) + 1` for c > 0 (31 -> 63), the 2D palette path as `c << 1` (31 -> 62): two rules, both from melonDS, to be checked against hardware in phase 3. The 3D
 layer's blend with the layer below is melonDS's ColorBlend5 with its rounding (`+ 0x10 >> 5`) whatever BLDCNT's effect and the window's effects bit say, while phase 1's 2D effects truncate (phase 3 decides
-both). The depth mode (SWAP_BUFFERS bit 1) applies to the list it swaps (melonDS uses the previous swap's). A polygon's registers are latched at the VBlank that swaps (melonDS VBlank()); the list drawn in frame F is
+both). The depth and sorting choices now apply to the following list (see the video audit below). A polygon's registers are latched at the VBlank that swaps (melonDS VBlank()); the list drawn in frame F is
 the one swapped at the previous VBlank. The GPU draws each scanline from scratch (edges set up at that scanline, no state carried between scanlines): equal to the reference's stepping (which follows melonDS); the
 shadow stencil row is cleared at the start of each scanline in both (melonDS carries it, and the "previous polygon was a mask" flag, across scanlines: a case where the last polygon on a scanline is a mask differs).
 RDLINES_COUNT (0x04000320) is a model of the renderer running ahead of the display (0 until scanline 214, then up to 46, then the lines still to display; GBATEK gives no timing); the polygon-pipeline timing details are not modelled (the nominal per-command cycles of step 3 stay).
@@ -695,8 +693,7 @@ read. By design (DESIGN.txt section 3), not a bug; those scenes cannot be reprod
   by scanline parity) could differ from our per-scanline clear: a first mask arriving with the flag still set, or a shadow polygon before any mask of its line. Exact modelling needs the stencil of two scanlines ago,
   which only a serial rendering of the scanlines gives; the GPU renders them independently, so it is detected, not modelled. `run` reports `video.shadow_stencil` (frames with shadow polygons, frames and lines
   affected, the first). The first set (9,150 frames, the house, the kennel, the puppies, the home) draws no shadow volume: 0 of each. 6 known-answer cases.
-- Depth mode: the game sets W-buffering on every swap (8,869 of 8,869 in the first set) and never changes SWAP_BUFFERS bit 1 (`devices.swaps_with_w_buffering`, `swap_depth_mode_changes`: 0), so which list a changed bit
-  applies to is not a live question; the rule stays "the list it swaps" and `run` reports a change if one ever happens.
+- The first set requested W-buffering on all 8,869 swaps in this run. The video audit below documents when the selection takes effect.
 - Texture VRAM: the 3D reference's `tex8`, `pal16` (and so the clear image) mark the 4 KiB pages they read in `vram_pages_read`; a write to one of them during the visible lines is the same problem as on the 2D side
   and stops reference and check runs, naming the page and bank (GPU-only runs count it). In the first set one frame (4896, the load after "Your new life...") writes bank H (engine B's extended palette) during its
   visible lines. The write's line is not known, so the reference renders the frame twice, with the VRAM as the lines began and as they left it: the true output is, line by line, one or the other, and the two
@@ -735,8 +732,37 @@ our values for all 62 words of main RAM that differ at frame 2700 into melonDS l
 registers at the read), which a machine that counts no cycles does not reproduce.
 
 **Limits.** The reference set is melonDS's, not hardware's: `hardware_confirmation` in `references.json` lists what only footage can settle (the bitmap alpha rule, the effects' rounding, the 3D layer's blend, the shadow
-stencil carry, the depth mode, when textures are read). The 11 puppy scenes are compared with the random content masked; the microphone scenes (teaching the name) are not reached. melonDS's timing is its own: the
+stencil carry, when textures are read). The 11 puppy scenes are compared with the random content masked; the microphone scenes (teaching the name) are not reached. melonDS's timing is its own: the
 two timelines are aligned by identity, so a scene whose frames never coincide is compared by nearest pixels and reported so. A mid-frame write to VRAM the frame reads is detected, not applied per line.
+
+## Video correctness audit (Windows x64)
+
+Reviewed all 19 files under `src/video`, including the test drivers, and checked the machine and Vulkan code that shares their inputs.
+
+- **Cartridge.** Checked the AD5E cartridge ID and seven FAT entries against `nitrofs_index.tsv`. Their TEX0 dictionaries contained 54 textures in formats 4, 5 and 6.
+  The dog model at file 728 has one 1,308-byte mesh command list. With a projection chosen to keep the mesh inside the view and both faces enabled, its 243 non-padding commands
+  produced 72 vertex submissions and 52 triangles, matching the MDL0 counts. An independent decoder agreed with both rasterisers on all 4,096 texels of its 64×64 compressed texture.
+  The file offsets and command packing follow [GBATEK's model and geometry sections](https://mgba-emu.github.io/gbatek/).
+- **Geometry.** A far-plane rejection used to leave two shared strip vertices in the next clipping pass. The clipper now stops on rejection, bounds its output and uses full-width
+  distances. Matrix products and direction tests retain the required low bits without signed overflow. VEC_RESULT extends bit 12. [GBATEK's SWAP_BUFFERS description](https://mgba-emu.github.io/gbatek/#ds3ddisplaycontrol)
+  assigns both parameter bits to the following list and describes the lock on an incomplete primitive. Completed strips have two shared vertices left over and can swap normally.
+- **Memory limits.** The [NITRO Programming Manual](https://www.scribd.com/document/52151943/NDS-NITRO-Programming-Manual-V1-44), pp. 220–222, describes three limits.
+  There are 2,048 ordering slots, a 40 KiB polygon area and 6,144 vertex slots. A triangle needs 20 bytes of polygon storage and each extra vertex adds four.
+  Connected quads therefore stop at 1,706. Sharing ends at clipping and, in Z mode, across a change of stored W precision. After overflow the list stays closed until the next swap.
+- **Sprites.** Table 5-8 of the same manual gives six cycles per dot and a six-cycle setup. The two budgets are 2,124 cycles or 1,530 when DISPCNT bit 23 excludes HBlank.
+  A skipped entry costs two cycles. The precise cut-off with disabled entries and a partly visible last sprite remains a hardware check.
+- **VRAM and capture.** The CPU and both renderers now use one table for the extra mappings of banks F–I, following [melonDS 1.1's bank mappings](https://github.com/melonDS-emu/melonDS/blob/1.1/src/GPU.cpp#L553-L764).
+  Frame copies own their copied bytes. Capture follows the [scanline order](https://github.com/melonDS-emu/melonDS/blob/1.1/src/GPU2D_Soft.cpp#L159-L235).
+  An independent pixel check covered all four capture sizes at all four destination offsets and a bank remapped to a bitmap after 64 lines.
+- **Replay and diagnostics.** Snapshot loading bounds reads, checks record layout, chronology, register values, polygon flags and vertex data. Nine altered inputs failed as expected.
+  Pixel traces keep the source polygon index and report rejected translucent pixels. A failed or incomplete render can no longer pass a comparison just because both outputs are empty.
+
+**Verification.** The Windows build passed `selftest`, all 37 checks in `gx --geometry`, 114 2D cases, nine GPU raster cases and 400 generated scenes
+(75,912 polygons and 19,660,800 3D pixels, no differences). The geometry code also passed an undefined-behaviour sanitizer run on 25,000 clipping inputs and 4,000 command batches.
+The first-set script ran for 9,200 frames with zero CPU/GPU disagreements. All 43 selected reference scenes matched under their existing masks.
+Both renderers reproduced both live screen hashes for snapshots at frames 508, 509, 1,203, 1,204, 3,011 and 3,012. The final build reproduced the checked run's complete screen hash log.
+Leaving all 427 captures on the GPU produced the same VRAM hashes at all six requested frames. All eight shader stages validated. Vulkan reported no validation errors and three loader warnings
+about the name of the installed Galaxy overlay layer. These checks do not establish hardware parity for masked movement, line cut-offs or capture timing.
 
 ## Graphics correctness audit (Windows x64)
 

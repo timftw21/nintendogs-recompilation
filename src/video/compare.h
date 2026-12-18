@@ -13,7 +13,7 @@ struct Difference {
     u32 pre_brightness = 0;      // differing pixels of engine A's composed screen before brightness
     u32 vram_bytes = 0;          // differing bytes of the VRAM after capture
     u32 render3d = 0;            // differing pixels of the 3D engine's image
-    bool flags = false, problems = false, sprite_limit = false;
+    bool flags = false, problems = false, problem_text = false, invalid_size = false, sprite_limit = false;
     // The bounding box of the differing pixels per engine: x0, y0, x1, y1 (inclusive), -1 when none.
     int box[2][4] = {{-1, -1, -1, -1}, {-1, -1, -1, -1}};
     struct Example {
@@ -22,7 +22,7 @@ struct Difference {
     };
     Example examples[8];
     u32 example_count = 0;
-    bool any() const { return pixels[0] || pixels[1] || pre_brightness || vram_bytes || render3d || flags || problems || sprite_limit; }
+    bool any() const { return pixels[0] || pixels[1] || pre_brightness || vram_bytes || render3d || flags || problems || problem_text || invalid_size || sprite_limit; }
 };
 
 Difference compare_outputs(const FrameOutput& reference, const FrameOutput& other);

@@ -97,7 +97,7 @@ int engine_of_screen(u16 powcnt1, int screen) { return ((powcnt1 >> 15) & 1) == 
 
 }  // namespace
 
-VideoSystem::VideoSystem() : shadow(video::kVramBytes, 0), input(std::make_unique<video::FrameInput>()) { input->vram = shadow.data(); }
+VideoSystem::VideoSystem() : shadow(video::kVramBytes, 0), input(std::make_unique<video::FrameInput>()) { input->borrowed_vram = shadow.data(); }
 VideoSystem::~VideoSystem() {
     if (g_owner == this) {
         g_owner = nullptr;
@@ -302,7 +302,7 @@ void video_vblank(Machine& m) {
     video::FrameInput& in = *v.input;
     const u64 frame = m.frames;
     ++v.stats.frames;
-    in.vram = v.shadow.data();
+    in.borrowed_vram = v.shadow.data();
     in.polygons3d = m.gx->polygons;
     if (in.polygons3d && !in.polygons3d->empty()) {
         const video::ShadowCarry sc = video::shadow_stencil_carry(*in.polygons3d);
@@ -383,7 +383,7 @@ void video_vblank(Machine& m) {
             video::Difference both_ways;
             if (read_changed) {
                 video::FrameInput after = in;
-                after.vram = m.mem.physical(phys::kVram);
+                after.borrowed_vram = m.mem.physical(phys::kVram);
                 video::render_reference(after, v.after_output);
                 both_ways = video::compare_outputs(v.reference_output, v.after_output);
                 harmless = !both_ways.any();
