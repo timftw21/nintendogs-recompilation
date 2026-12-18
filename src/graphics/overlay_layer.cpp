@@ -1,4 +1,4 @@
-// The overlay's Dear ImGui context on the presenter's thread (overlay_layer.h).
+// Dear ImGui's SDL backend runs on the main thread and its pages and Vulkan renderer run on the presenter.
 
 #include "graphics/overlay_layer.h"
 
@@ -15,11 +15,6 @@
 #include "graphics/vk_device.h"
 
 namespace ndogs {
-
-struct OverlayLayer::Queued {
-    SDL_Event event;
-    std::string text;   // a text event's characters (SDL frees its own copy once the event is handled)
-};
 
 namespace {
 
@@ -49,21 +44,41 @@ std::filesystem::path system_font() {
 }  // namespace
 
 OverlayLayer::OverlayLayer(SDL_Window* window, std::function<void(float)> build, std::function<bool()> visible)
-    : window_(window), build_(std::move(build)), visible_(std::move(visible)), events_(new std::vector<Queued>()) {
-    events_->reserve(256);
+    : window_(window), build_(std::move(build)), visible_(std::move(visible)) {}
+
+void OverlayLayer::process_event(const SDL_Event& e) {
+    std::lock_guard guard(lock_);
+    if (!platform_) init_platform();
+    // SDL clipboard calls must also stay on the main thread. Only fetch text on a paste gesture.
+    if (e.type == SDL_EVENT_KEY_DOWN && ((e.key.key == SDLK_V && (e.key.mod & SDL_KMOD_CTRL)) ||
+                                         (e.key.key == SDLK_INSERT && (e.key.mod & SDL_KMOD_SHIFT)))) {
+        flush_copy();
+        char* text = SDL_GetClipboardText();
+        paste_ = text ? text : "";
+        SDL_free(text);
+    }
+    ImGui_ImplSDL3_ProcessEvent(&e);
 }
 
-OverlayLayer::~OverlayLayer() { delete events_; }
-
-void OverlayLayer::queue_event(const SDL_Event& e) {
-    std::lock_guard lock(lock_);
-    if (events_->size() >= 4096) return;   // a stalled presenter: input is dropped rather than kept without bound
-    Queued q{e, {}};
-    if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text) q.text = e.text.text;
-    events_->push_back(std::move(q));
+void OverlayLayer::flush_copy() {
+    if (!copy_) return;
+    SDL_SetClipboardText(copy_->c_str());
+    copy_.reset();
 }
 
-void OverlayLayer::init(VkFormat format, u32 image_count) {
+void OverlayLayer::clear_input() {
+    std::lock_guard guard(lock_);
+    if (!platform_) return;
+    ImGuiIO& io = ImGui::GetIO();
+    flush_copy();
+    paste_.clear();
+    io.ClearEventsQueue();
+    io.ClearInputKeys();
+    io.ClearInputMouse();
+    prepared_ = false;
+}
+
+void OverlayLayer::init_platform() {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -81,9 +96,23 @@ void OverlayLayer::init(VkFormat format, u32 image_count) {
     style.FontSizeBase = 17.0f;
     if (const std::filesystem::path font = system_font(); !font.empty()) io.Fonts->AddFontFromFileTTF(font.string().c_str(), 17.0f);
     else io.Fonts->AddFontDefault();
-    // The platform backend's own IME hook would call SDL from this thread: text input is started and stopped by the main thread instead.
-    ImGui_ImplSDL3_InitForVulkan(window_);
-    ImGui::GetPlatformIO().Platform_SetImeDataFn = nullptr;
+    if (!ImGui_ImplSDL3_InitForVulkan(window_)) {
+        ImGui::DestroyContext();
+        fail("Dear ImGui's SDL3 backend did not start");
+    }
+    ImGui::GetPlatformIO().Platform_SetImeDataFn = nullptr;   // play_app controls text input
+    auto& platform = ImGui::GetPlatformIO();
+    platform.Platform_ClipboardUserData = this;
+    platform.Platform_GetClipboardTextFn = [](ImGuiContext*) {
+        return static_cast<OverlayLayer*>(ImGui::GetPlatformIO().Platform_ClipboardUserData)->paste_.c_str();
+    };
+    platform.Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) {
+        static_cast<OverlayLayer*>(ImGui::GetPlatformIO().Platform_ClipboardUserData)->copy_ = text;
+    };
+    platform_ = true;
+}
+
+void OverlayLayer::init_renderer(VkFormat format, u32 image_count) {
     VkContext& v = vk();
     ImGui_ImplVulkan_InitInfo init{};
     init.ApiVersion = VK_API_VERSION_1_3;
@@ -106,48 +135,54 @@ void OverlayLayer::init(VkFormat format, u32 image_count) {
     ready_ = true;
 }
 
-bool OverlayLayer::frame(VkFormat format, u32 image_count) {
-    drawn_ = false;
-    std::vector<Queued> events;
-    {
-        std::lock_guard lock(lock_);
-        events.swap(*events_);
-        events_->reserve(256);
-    }
-    if (!visible_()) return false;   // what was queued for a closed overlay is dropped
-    if (!ready_) init(format, image_count);
-    if (format != format_) return false;   // the pipeline is made for one format; a swap chain of another (never seen) draws without the overlay
-    for (Queued& q : events) {
-        if (q.event.type == SDL_EVENT_TEXT_INPUT) q.event.text.text = q.text.c_str();
-        ImGui_ImplSDL3_ProcessEvent(&q.event);
-    }
-    ImGui_ImplVulkan_NewFrame();
+void OverlayLayer::prepare() {
+    std::lock_guard guard(lock_);
+    flush_copy();
+    if (!visible_() || prepared_) return;
+    if (!platform_) init_platform();
     ImGui_ImplSDL3_NewFrame();
+    prepared_ = true;
+}
+
+bool OverlayLayer::frame(VkFormat format, u32 image_count) {
+    std::lock_guard guard(lock_);
+    if (!visible_() || !platform_) return false;
+    // A format change follows a swap chain rebuild, which waits for the old draws to finish.
+    if (ready_ && format_ != format) {
+        ImGui_ImplVulkan_Shutdown();
+        ready_ = false;
+    }
+    if (!prepared_) return ready_ && ImGui::GetDrawData() && ImGui::GetDrawData()->CmdListsCount > 0;
+    prepared_ = false;
+    if (!ready_) init_renderer(format, image_count);
+    ImGui_ImplVulkan_NewFrame();
     ImGui::NewFrame();
     build_(ImGui::GetStyle().FontScaleDpi);
     ImGui::Render();
     ImDrawData* data = ImGui::GetDrawData();
+    if (!data || !data->CmdListsCount) return false;
     // Texture uploads (the font atlas, new glyphs) submit to the shared queue and wait for it: under the queue lock, before the presenter's own submit.
     if (data->Textures)
         for (ImTextureData* tex : *data->Textures)
             if (tex->Status != ImTextureStatus_OK) {
-                QueueGuard guard(QueueUser::presenter);
+                QueueGuard queue(QueueUser::presenter);
                 ImGui_ImplVulkan_UpdateTexture(tex);
             }
-    drawn_ = data->CmdListsCount > 0;
-    return drawn_;
+    return true;
 }
 
 void OverlayLayer::record(VkCommandBuffer cmd) {
-    if (drawn_) ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
+    std::lock_guard guard(lock_);
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
 }
 
 void OverlayLayer::shutdown() {
-    if (!ready_) return;
-    ImGui_ImplVulkan_Shutdown();
+    if (!platform_) return;
+    flush_copy();
+    if (ready_) ImGui_ImplVulkan_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
-    ready_ = false;
+    platform_ = ready_ = prepared_ = false;
 }
 
 }  // namespace ndogs

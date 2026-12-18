@@ -47,7 +47,29 @@ using Clock = std::chrono::steady_clock;
 double seconds_since(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
 
 constexpr u32 kPageBytes = 4096;
-Machine* g_machine = nullptr;   // the machine whose GPU failures end its run (one machine at a time)
+thread_local VideoSystem* g_owner = nullptr;
+thread_local Machine* g_machine = nullptr;   // the machine whose GPU failures end its run (one machine at a time)
+
+#ifdef _WIN32
+thread_local void* g_capture_handler = nullptr;
+#endif
+
+void collect_results(VideoSystem& v, const GpuComposer::Result& result, std::string& stop_text) {
+    v.stats.gpu_cpu_seconds += result.cpu_seconds;
+    for (u32 i = 0; i < result.count; ++i) {
+        const auto& r = result.frames[i];
+        v.stats.gpu_seconds += r.gpu_seconds;
+        ++v.stats.gpu_frames_timed;
+        if (!v.reference && r.sprite_limit_lines[0] + r.sprite_limit_lines[1]) ++v.stats.sprite_limit_frames;
+        if (r.flags) {
+            const u32 bit = r.flags & (~r.flags + 1);
+            const auto text = std::format("frame {}: {}", r.collected_frame, video::flag_text(bit));
+            ++v.stats.frames_with_problems;
+            if (v.stats.problems.size() < 16) v.stats.problems.push_back(text);
+            if (stop_text.empty()) stop_text = text;
+        }
+    }
+}
 
 void begin_frame(Machine& m, VideoSystem& v) {
     const u8* live = m.mem.physical(phys::kVram);
@@ -76,7 +98,17 @@ int engine_of_screen(u16 powcnt1, int screen) { return ((powcnt1 >> 15) & 1) == 
 }  // namespace
 
 VideoSystem::VideoSystem() : shadow(video::kVramBytes, 0), input(std::make_unique<video::FrameInput>()) { input->vram = shadow.data(); }
-VideoSystem::~VideoSystem() = default;
+VideoSystem::~VideoSystem() {
+    if (g_owner == this) {
+        g_owner = nullptr;
+        gpu_set_stop_hook(nullptr);
+        g_machine = nullptr;
+#ifdef _WIN32
+        if (g_capture_handler) RemoveVectoredExceptionHandler(g_capture_handler);
+        g_capture_handler = nullptr;
+#endif
+    }
+}
 
 const std::vector<u32>& video_screen_image(const video::FrameInput& in, const video::FrameOutput& out, int screen) { return out.screen[engine_of_screen(in.powcnt1, screen)]; }
 
@@ -106,6 +138,7 @@ void video_configure(Machine& m) {
     if ((v.gpu || v.check || !v.screenshot_frames.empty() || v.hash_all) && !v.reference && !v.gpu) v.gpu = true;   // screenshots without a renderer chosen: the GPU
     if (v.gpu) {
         g_machine = &m;
+        g_owner = &v;
         gpu_set_stop_hook([](const std::string& text) {
             static std::string keep;
             keep = text;
@@ -196,7 +229,9 @@ LONG CALLBACK capture_fault_handler(PEXCEPTION_POINTERS info) {
 }  // namespace
 void video_install_capture_fault_handler(Machine& m) {
     g_machine = &m;
-    AddVectoredExceptionHandler(1, capture_fault_handler);
+    g_owner = m.video.get();
+    if (!g_capture_handler) g_capture_handler = AddVectoredExceptionHandler(1, capture_fault_handler);
+    if (!g_capture_handler) fail("cannot install the display capture fault handler");
 }
 #else
 void video_install_capture_fault_handler(Machine&) {}
@@ -378,16 +413,7 @@ void video_vblank(Machine& m) {
         if (v.gpu && problems.empty()) {
             const bool readback = want_screenshot || v.check || v.hash_all;
             const GpuComposer::Result r = v.composer->render(in, frame, v.dirty_pages, readback ? &v.gpu_output : nullptr);
-            v.stats.gpu_cpu_seconds += r.cpu_seconds;
-            if (r.collected_frame) {
-                v.stats.gpu_seconds += r.gpu_seconds;
-                ++v.stats.gpu_frames_timed;
-                if (!v.reference && r.sprite_limit_lines[0] + r.sprite_limit_lines[1]) ++v.stats.sprite_limit_frames;
-                if (r.flags) {
-                    u32 bit = r.flags & (~r.flags + 1);
-                    stop_text = std::format("frame {}: {}", r.collected_frame, video::flag_text(bit));
-                }
-            }
+            collect_results(v, r, stop_text);
             if (readback) {
                 shown = &v.gpu_output;
                 if (v.check && v.reference) {
@@ -413,7 +439,7 @@ void video_vblank(Machine& m) {
         if (v.stats.problems.size() < 16) v.stats.problems.push_back(std::format("frame {}: {}", frame, problems.front()));
         if (stop_text.empty()) stop_text = std::format("frame {}: {}", frame, problems.front());
     }
-    if (shown == &v.reference_output && v.reference_output.sprite_limit_lines[0] + v.reference_output.sprite_limit_lines[1]) ++v.stats.sprite_limit_frames;
+    if (v.reference && shown && v.reference_output.sprite_limit_lines[0] + v.reference_output.sprite_limit_lines[1]) ++v.stats.sprite_limit_frames;
     if (v.check && !v.stats.first_mismatch.empty() && stop_text.empty()) {
         stop_text = v.stats.first_mismatch;
         stop_is_mismatch = true;
@@ -487,6 +513,16 @@ void video_vblank(Machine& m) {
     v.pending_stop_is_mismatch = stop_is_mismatch;
 }
 
+static void check_video_stop(Machine& m, VideoSystem& v);
+
+void video_finish(Machine& m) {
+    VideoSystem& v = *m.video;
+    if (!v.composer) return;
+    v.pending_stop_is_mismatch = false;
+    collect_results(v, v.composer->finish(), v.pending_stop);
+    check_video_stop(m, v);
+}
+
 void video_end_vblank(Machine& m) {
     VideoSystem& v = *m.video;
     if (!v.track || !v.frame_open) return;
@@ -500,6 +536,10 @@ void video_end_vblank(Machine& m) {
     v.base_powcnt1 = m.powcnt1;
     v.log.clear();
     v.frame_open = false;
+    check_video_stop(m, v);
+}
+
+static void check_video_stop(Machine& m, VideoSystem& v) {
     // A frame the pipeline cannot render exactly stops the run, naming the feature (survey runs record it and go on).
     if (!v.pending_stop.empty() && !m.options.survey && (v.reference || v.gpu)) {
         static std::string keep;

@@ -11,6 +11,11 @@ layout(local_size_x = 64) in;
 void main() {
     uint idx = gl_GlobalInvocationID.x;
     if (idx >= uint(BUFSIZE)) return;
+    // Edge and shadow tests can consult the lower layer before any polygon has covered it.
+    uint lower = idx + uint(BUFSIZE);
+    r3dColor[lower] = 0u;
+    r3dDepth[lower] = 0u;
+    r3dAttr[lower] = 0u;
     gMap = lineInfo[0].z;
     int x = int(idx) % SW, y = int(idx) / SW;
     uint clear1 = r3dRegs[2], clear2 = r3dRegs[3];

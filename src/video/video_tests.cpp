@@ -933,7 +933,7 @@ std::vector<Case> effect_cases() {
                  [](const Fixture&, const FrameOutput& o, Checks& c) { EXPECT_PX(o, 0, 100, 100, px6(31, 31, 0)); }});
     // Semi-transparent OBJs (mode 1): always the first target and always alpha blending, with BLDALPHA's factors, when the pixel below is a second target.
     for (u32 second = 0; second < 2; ++second) {
-        v.push_back({second ? "semi-transparent sprite over a second target blends whatever BLDCNT's effect says" : "semi-transparent sprite over a layer that is not a second target does not blend",
+        v.push_back({second ? "semi-transparent sprite blends over a second target even with window effects disabled" : "semi-transparent sprite can be darkened when the layer behind it is not a second target",
                      [=](Fixture& f) {
                          f.dispcnt(0, kGraphics | kBg0 | kObjOn | kObj1d);
                          f.all(0, kLwBgcnt, 1 << 8);
@@ -943,11 +943,16 @@ std::vector<Case> effect_cases() {
                          f.solid4(kBgA, 0, 0, 1);
                          f.solid4(kObjA, 0, 1, 2);
                          f.oam(0, 0, 10 | (1 << 10), 20, 1);
-                         f.all(0, kLwBld, (second ? 1u : 0u) << 8 | (8u | (8u << 8)) << 16);   // no effect selected; BG0 a second target or not
+                         if (second) {
+                             f.dispcnt(0, kGraphics | kBg0 | kObjOn | kObj1d | (1u << 13));
+                             f.all(0, kLwWinInOut, 0x11u << 16);   // outside window 0: BG0 and OBJ, effects off
+                         }
+                         f.all(0, kLwBld, (second ? 1u << 8 : 0xD0u) | (8u | (8u << 8)) << 16);
+                         f.all(0, kLwBldy, 8);
                      },
-                     [=](const Fixture&, const FrameOutput& o, Checks& c) { EXPECT_PX(o, 0, 22, 12, second ? px6(31, 31, 0) : kPxGreen); }});   // green (0,62,0) and red (62,0,0), half each
+                     [=](const Fixture&, const FrameOutput& o, Checks& c) { EXPECT_PX(o, 0, 22, 12, second ? px6(31, 31, 0) : px6(0, 31, 0)); }});   // green (0,62,0) and red (62,0,0), half each
     }
-    // Master brightness (GBATEK, DS Video Stuff): bits 0-4 factor (above 16 counts as 16), bits 14-15 mode 1 brighter, 2 darker; applies to the 6-bit result of every display mode.
+    // Master brightness (GBATEK, DS Video Stuff): bits 0-4 factor (above 16 counts as 16), bits 14-15 mode 1 brighter, 2 darker; applies to display modes 1-3.
     struct Master {
         const char* name;
         u32 value;
@@ -970,16 +975,19 @@ std::vector<Case> effect_cases() {
                      },
                      [=](const Fixture&, const FrameOutput& o, Checks& c) { EXPECT_PX(o, 0, 5, 5, m.want); }});
     // Display modes (DISPCNT bits 16-17).
-    v.push_back({"display mode 0 shows white, the master brightness still applies to it",
+    v.push_back({"display mode 0 stays white with master brightness down",
                  [](Fixture& f) {
                      f.dispcnt(0, 0);
                      f.bgpal(0, 0, kRed);
                      f.all(0, kLwMasterBright, (2u << 14) | 8);
                  },
-                 [](const Fixture&, const FrameOutput& o, Checks& c) { EXPECT_PX(o, 0, 5, 5, px6(31, 31, 31)); }});   // 63 - ((63 * 8 + 15) >> 4) = 63 - 32 = 31: master brightness down rounds the exact result (31.5) down (melonDS bias 0xF)
-    v.push_back({"display mode 0 is plain white",
-                 [](Fixture& f) { f.dispcnt(0, 0); },
                  [](const Fixture&, const FrameOutput& o, Checks& c) { EXPECT_PX(o, 0, 5, 5, 0xFFFFFFFFu); }});
+    v.push_back({"engine B is white when powered down",
+                 [](Fixture& f) {
+                     f.in.powcnt1 &= ~0x200u;
+                     f.bgpal(1, 0, kRed);
+                 },
+                 [](const Fixture&, const FrameOutput& o, Checks& c) { EXPECT_PX(o, 1, 5, 5, 0xFFFFFFFFu); }});
     v.push_back({"forced blank (DISPCNT bit 7) shows white",
                  [](Fixture& f) {
                      f.dispcnt(0, kGraphics | 0x80);
@@ -1105,7 +1113,7 @@ std::vector<Case> capture_cases() {
                  }});
     v.push_back({"capture mode 1 copies source B: the VRAM bank DISPCNT selects, from the read offset",
                  [](Fixture& f) {
-                     capture_setup(f, kD | (1u << 29) | (1u << 26) | (3u << 20));   // mode 1 (B), read offset 0x8000
+                     capture_setup(f, kD | (1u << 29) | (1u << 24) | (1u << 26) | (3u << 20));   // mode 1 (B), read offset 0x8000
                      f.vram()[kBankOffset[0] + 0x8000] = 0x34;
                      f.vram()[kBankOffset[0] + 0x8001] = 0x12;
                      f.vram()[kBankOffset[0] + 0x8000 + 2 * 256 * 5 + 6] = 0x78;
@@ -1121,9 +1129,9 @@ std::vector<Case> capture_cases() {
         u32 mode, eva, evb, b_word, want;
     };
     const Blend blends[] = {
-        {"capture mode 2 blends A and B: 8/16 each", 2, 8, 8, 0x8000 | kRed, 0x81EF},           // A (0,31,0), B (31,0,0): 15, 15, 0 with alpha 1
-        {"capture mode 3 blends exactly as mode 2", 3, 8, 8, 0x8000 | kRed, 0x81EF},
-        {"capture blend: a B pixel with alpha 0 contributes nothing", 2, 8, 8, kRed, 0x81E0},   // red is dropped, green (31 * 8) >> 4 = 15, alpha from A
+        {"capture mode 2 blends A and B: 8/16 each", 2, 8, 8, 0x8000 | kRed, 0x8210},           // A (0,31,0), B (31,0,0): 16, 16, 0 with alpha 1
+        {"capture mode 3 blends exactly as mode 2", 3, 8, 8, 0x8000 | kRed, 0x8210},
+        {"capture blend: a B pixel with alpha 0 contributes nothing", 2, 8, 8, kRed, 0x8200},   // red is dropped, green (31 * 8 + 8) >> 4 = 16, alpha from A
         {"capture blend: both factors zero or alpha clear gives alpha 0", 2, 0, 16, kRed, 0x0000},
         {"capture blend clamps at 31", 2, 16, 16, 0x8000 | kGreen, 0x83E0},
     };
@@ -1154,9 +1162,9 @@ std::vector<Case> capture_cases() {
                  },
                  [](const Fixture&, const FrameOutput& o, Checks& c) {
                      if (o.vram_after_capture.empty()) return c.yes("the result is returned", false);
-                     // A is green (0,31,0) alpha 1: with EVA 8 and EVB 16: line 0: G = (31 * 8) >> 4 = 15, B = (31 * 16) >> 4 = 31; line 64: G = (248 + 15 * 16) >> 4 = 30; line 128: G = (248 + 30 * 16) >> 4 = 45 -> 31.
-                     c.eq("line 0", word(o, 3, 0x8000), 0x8000u | (15u << 5) | (31u << 10));
-                     c.eq("line 64", word(o, 3, 0x8000 + 64 * 512), 0x8000u | (30u << 5) | (31u << 10));
+                     // Half green rounds to 16. Adding it again saturates green on line 64.
+                     c.eq("line 0", word(o, 3, 0x8000), 0x8000u | (16u << 5) | (31u << 10));
+                     c.eq("line 64", word(o, 3, 0x8000 + 64 * 512), 0x8000u | (31u << 5) | (31u << 10));
                      c.eq("line 128", word(o, 3, 0x8000 + 128 * 512), 0x8000u | (31u << 5) | (31u << 10));
                  }});
     v.push_back({"capture takes the graphics screen whatever is displayed, before the master brightness",
@@ -1195,9 +1203,19 @@ std::vector<Case> capture_cases() {
                      if (o.vram_after_capture.empty()) return c.yes("the result is returned", false);
                      c.eq("captured word", word(o, 3, 0), 0x7C00u);
                  }});
-    v.push_back({"capture 128 pixels wide is refused (GBATEK does not give its line stride)",
-                 [](Fixture& f) { capture_setup(f, kD); },
-                 [](const Fixture&, const FrameOutput& o, Checks& c) { c.yes("a problem is reported", !o.problems.empty()); }});
+    v.push_back({"capture 128x128 packs lines and ignores the VRAM read offset in VRAM display mode",
+                 [](Fixture& f) {
+                     capture_setup(f, kD | (1u << 29) | (1u << 26));
+                     f.dispcnt(0, 2u << 16);
+                     f.vram()[kBankOffset[0] + 512] = 0x42;
+                     f.vram()[kBankOffset[0] + 127 * 512 + 254] = 0x73;
+                 },
+                 [](const Fixture&, const FrameOutput& o, Checks& c) {
+                     if (o.vram_after_capture.empty()) return c.yes("the result is returned", false);
+                     c.eq("start of second line", word(o, 3, 256), 0x42);
+                     c.eq("last pixel", word(o, 3, 32766), 0x73);
+                     c.eq("next pixel", word(o, 3, 32768), 0);
+                 }});
     return v;
 }
 

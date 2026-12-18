@@ -228,7 +228,7 @@ private:
     int emu_code_ = 0;
     double emu_cpu_s_ = 0, presenter_cpu_s_ = 0, main_cpu_s_ = 0, wall_s_ = 0;   // thread CPU time, at the end of each thread
     s64 run_start_ns_ = 0;
-    std::string emu_error_, emu_report_;
+    std::string emu_error_, emu_report_, presenter_error_;
     std::mutex shared_lock_;
     std::condition_variable shared_cv_;
     SharedWindow shared_[2];
@@ -432,7 +432,8 @@ void App::destroy_window(int slot) {
         std::unique_lock lock(shared_lock_);
         shared_[slot].active = false;
         scene_version_.fetch_add(1);
-        shared_cv_.wait_for(lock, std::chrono::seconds(5), [&] { return shared_[slot].target == 0; });
+        if (!shared_cv_.wait_for(lock, std::chrono::seconds(5), [&] { return shared_[slot].target == 0 || presenter_quit_.load(); }) || shared_[slot].target)
+            fail("the presenter did not release window {}", slot);
     }
     if (w.surface) SDL_Vulkan_DestroySurface(vk().instance, w.surface, nullptr);
     SDL_DestroyWindow(w.window);
@@ -811,7 +812,7 @@ bool App::overlay_input(const SDL_Event& e) {
         return true;
     }
     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode == SDL_SCANCODE_ESCAPE) overlay_->request_back();
-    overlay_layer_->queue_event(e);
+    overlay_layer_->process_event(e);
     return true;
 }
 
@@ -846,6 +847,7 @@ void App::close_overlay() {
     if (overlay_ && overlay_->is_open()) overlay_->set_open(false);
     if (!overlay_was_open_) return;
     overlay_was_open_ = false;
+    overlay_layer_->clear_input();
     if (mic_ && mic_->recording()) mic_->stop_recording();   // an unfinished clip is dropped
     if (overlay_paused_) {
         pacer_.resume();
@@ -1494,7 +1496,10 @@ void App::tick() {
     const s64 now = Pacer::now_ns();
     if (overlay_) {
         if (overlay_was_open_ && !overlay_->is_open()) close_overlay();   // it closed itself (Close, Escape, B)
-        if (overlay_->is_open()) overlay_tick(now);
+        if (overlay_->is_open()) {
+            overlay_tick(now);
+            overlay_layer_->prepare();
+        }
     }
     dialog_tick();
     debug_tick();
@@ -1705,58 +1710,56 @@ void App::start_threads() {
     // The presenter's thread.
     views_.reserve(2);
     presenter_thread_ = std::thread([this] {
-        u64 drawn = ~0ull;
-        while (!presenter_quit_.load()) {
-            std::vector<Presenter::View>& views = views_;
-            views.clear();
-            {
-                std::unique_lock lock(shared_lock_);
-                for (int s = 0; s < 2; ++s) {
-                    SharedWindow& sw = shared_[s];
-                    if (sw.active && sw.target == 0) {
-                        sw.target = presenter_->add_target(sw.surface);
-                    } else if (!sw.active && sw.target != 0) {
-                        presenter_->remove_target(sw.target);
-                        sw.target = 0;
-                        shared_cv_.notify_all();
-                    }
-                    if (sw.active && sw.target) {
-                        Presenter::View v;
-                        v.target = sw.target;
-                        v.scene = sw.scene;
-                        v.pixel_width = sw.pw, v.pixel_height = sw.ph;
-                        v.vsync = sw.vsync;
-                        v.overlay = s == 0;
-                        views.push_back(v);
+        try {
+            u64 drawn = ~0ull;
+            for (;;) {
+                // Once the producer has stopped there can be one last published frame.
+                const bool finishing = presenter_quit_.load();
+
+                std::vector<Presenter::View>& views = views_;
+                views.clear();
+                u64 version;
+                {
+                    std::unique_lock lock(shared_lock_);
+                    version = scene_version_.load();
+                    for (int s = 0; s < 2; ++s) {
+                        SharedWindow& sw = shared_[s];
+                        if (sw.active && sw.target == 0) {
+                            sw.target = presenter_->add_target(sw.surface);
+                        } else if (!sw.active && sw.target != 0) {
+                            presenter_->remove_target(sw.target);
+                            sw.target = 0;
+                            shared_cv_.notify_all();
+                        }
+                        if (sw.active && sw.target) {
+                            Presenter::View v;
+                            v.target = sw.target;
+                            v.scene = sw.scene;
+                            v.pixel_width = sw.pw, v.pixel_height = sw.ph;
+                            v.vsync = sw.vsync;
+                            v.overlay = s == 0;
+                            views.push_back(v);
+                        }
                     }
                 }
+                const bool redraw = version != drawn || overlay_->is_open();   // the overlay animates and answers input while the game is paused
+                drawn = version;
+                if (screenshot_requested_.exchange(false))
+                    presenter_->capture_screens([this](ScreenCapture&& c) {
+                        std::lock_guard lock(capture_lock_);
+                        captures_.push_back(std::move(c));
+                    });
+                presenter_->pass(views, finishing ? 0 : 4, redraw);
+                if (finishing) break;
             }
-            const u64 version = scene_version_.load();
-            const bool redraw = version != drawn || overlay_->is_open();   // the overlay animates and answers input while the game is paused
-            drawn = version;
-            if (screenshot_requested_.exchange(false))
-                presenter_->capture_screens([this](ScreenCapture&& c) {
-                    std::lock_guard lock(capture_lock_);
-                    captures_.push_back(std::move(c));
-                });
-            try {
-                presenter_->pass(views, 4, redraw);
-            } catch (const Failure& f) {
-                std::println(stderr, "the presenter stopped: {}", f.what());
-                emu_error_ = f.what();
-                emu_code_ = 3;
-                quit_ = true;
-                presenter_cpu_s_ = thread_cpu_seconds();
-                return;
-            }
+        } catch (const std::exception& ex) {
+            std::println(stderr, "the presenter stopped: {}", ex.what());
+            presenter_error_ = ex.what();
+            quit_ = true;
+            presenter_quit_ = true;
+            shared_cv_.notify_all();
         }
         presenter_cpu_s_ = thread_cpu_seconds();
-        // The overlay's Vulkan objects go with this thread, once the GPU is done with what it drew.
-        {
-            QueueGuard guard(QueueUser::presenter);
-            vkQueueWaitIdle(vk().queue);
-        }
-        overlay_layer_->shutdown();
     });
     // The emulation thread: boots the machine and runs it.
     hooks_.live = (script_mode_ || !args_.script.empty()) ? nullptr : &live_;
@@ -1851,6 +1854,15 @@ void App::stop_threads() {
     presenter_quit_ = true;
     if (ring_) ring_->wake();
     if (presenter_thread_.joinable()) presenter_thread_.join();
+    if (!presenter_error_.empty()) {
+        emu_error_ = presenter_error_;
+        emu_code_ = 3;
+    }
+    {
+        QueueGuard guard(QueueUser::presenter);
+        vkQueueWaitIdle(vk().queue);
+    }
+    overlay_layer_->shutdown();
 }
 
 void App::finish_frame_hashes() {
@@ -1983,6 +1995,7 @@ int App::run() {
     resolve_action_keys();
     run_start_ns_ = Pacer::now_ns();
     start_threads();
+    std::string main_error;
     if (args_.overlay_page >= 0) overlay_->open_page(std::clamp(args_.overlay_page, 0, SettingsOverlay::kPages - 1));   // opened once the game runs (tick)
     std::println(stderr, "nintendogs: {} layout, {}, gamepads: {}; save {}", layout_name(settings_.layout.kind), vsync_ ? "vsync" : "no vsync", pads_.describe(), display(save_file_));
     try {
@@ -1997,8 +2010,7 @@ int App::run() {
             tick();
         }
     } catch (const std::exception& ex) {
-        emu_error_ = ex.what();
-        emu_code_ = 3;
+        main_error = ex.what();
         std::println(stderr, "error: {}", ex.what());
     }
     // Wind down: the machine stops, the presenter stops, the save is flushed, the files are written.
@@ -2007,6 +2019,10 @@ int App::run() {
     if (recording_script_) stop_script();
     if (mic_ && mic_->recording()) mic_->stop_recording();
     stop_threads();
+    if (!main_error.empty() && emu_error_.empty()) {
+        emu_error_ = main_error;
+        emu_code_ = 3;
+    }
     audio_.close();
     if (mic_) {
         mic_->finish(static_cast<double>(Pacer::now_ns() - run_start_ns_) / 1e9);
@@ -2053,11 +2069,10 @@ int App::run() {
     write_report(code);
     presenter_.reset();
     ring_.reset();
-    if (vk().surface) vkDestroySurfaceKHR(vk().instance, vk().surface, nullptr);
-    vk().surface = VK_NULL_HANDLE;
+    if (wins_[1].surface) SDL_Vulkan_DestroySurface(vk().instance, wins_[1].surface, nullptr);
+    vk_shutdown();
     for (int i = 0; i < 2; ++i) {
         if (wins_[i].window) {
-            if (i == 1 && wins_[i].surface) SDL_Vulkan_DestroySurface(vk().instance, wins_[i].surface, nullptr);
             SDL_DestroyWindow(wins_[i].window);
         }
     }

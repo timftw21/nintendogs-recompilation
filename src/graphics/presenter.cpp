@@ -59,30 +59,55 @@ constexpr u64 kWaitMs = 5000;
 
 s64 steady_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(); }
 
+void host_barrier(VkCommandBuffer cmd) {
+    VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.memoryBarrierCount = 1;
+    di.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(cmd, &di);
+}
+
 // Waits for the GPU to finish what the queue holds. vkDeviceWaitIdle needs every queue externally synchronised, and the composer submits from the emulation thread while this runs on the presenter's
 // (the validation layer reports it): the queue's own mutex is held, so a submit waits the few milliseconds of a swap chain's (re)creation, never in the steady state.
 void wait_queue_idle() {
-    QueueGuard lock(QueueUser::other);
-    vk_check(vkQueueWaitIdle(vk().queue), "vkQueueWaitIdle (presenter)");
+    VkResult result;
+    {
+        QueueGuard lock(QueueUser::other);
+        result = vkQueueWaitIdle(vk().queue);
+    }
+    vk_check(result, "vkQueueWaitIdle (presenter)");
 }
 
 // The format the swap chains use: 8-bit UNORM (the screens' bytes are shown as they are), BGRA preferred.
 VkSurfaceFormatKHR choose_format(VkSurfaceKHR surface) {
     u32 count = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(vk().physical, surface, &count, nullptr);
+    vk_check(vkGetPhysicalDeviceSurfaceFormatsKHR(vk().physical, surface, &count, nullptr), "vkGetPhysicalDeviceSurfaceFormatsKHR");
+    if (!count) fail("the display has no surface formats");
     std::vector<VkSurfaceFormatKHR> formats(count);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(vk().physical, surface, &count, formats.data());
-    VkSurfaceFormatKHR chosen = formats.empty() ? VkSurfaceFormatKHR{VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR} : formats[0];
-    for (const VkSurfaceFormatKHR& f : formats)
-        if (f.format == VK_FORMAT_R8G8B8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) chosen = f;
-    for (const VkSurfaceFormatKHR& f : formats)
-        if (f.format == VK_FORMAT_B8G8R8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) chosen = f;
-    return chosen;
+    vk_check(vkGetPhysicalDeviceSurfaceFormatsKHR(vk().physical, surface, &count, formats.data()), "vkGetPhysicalDeviceSurfaceFormatsKHR");
+    for (VkFormat preferred : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM})
+        for (const VkSurfaceFormatKHR& f : formats)
+            if (f.format == preferred && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) return f;
+    fail("the display has no 8-bit BGRA or RGBA UNORM surface with sRGB colour space");
 }
 
 }  // namespace
 
 Presenter::Presenter(PresentRing& ring) : ring_(ring) {
+    try {
+        init();
+    } catch (...) {
+        destroy();
+        throw;
+    }
+}
+
+void Presenter::init() {
+    init_flight(transfer_, false);
     VkDevice d = vk().device;
     // Descriptor sets: each ring slot's buffer.
     VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -129,31 +154,41 @@ Presenter::Presenter(PresentRing& ring) : ring_(ring) {
     targets_.reserve(4);
 }
 
-Presenter::~Presenter() {
+Presenter::~Presenter() { destroy(); }
+
+void Presenter::destroy() {
     if (!vk_ready()) return;
     VkDevice d = vk().device;
-    wait_queue_idle();
+    {
+        QueueGuard lock(QueueUser::presenter);
+        vkQueueWaitIdle(vk().queue);
+    }
+    destroy_flight(transfer_);
     for (const Held& h : held_) ring_.release(h.slot);
     if (have_current_) ring_.release(current_.slot);
     for (auto& t : targets_) destroy_target(*t);
     targets_.clear();
     if (done_timeline_) vkDestroySemaphore(d, done_timeline_, nullptr);
     destroy_buffer(screens_readback_);
-    if (pipeline_) vkDestroyPipeline(d, pipeline_, nullptr);
+    if (bgra_) vkDestroyPipeline(d, bgra_, nullptr);
+    if (rgba_) vkDestroyPipeline(d, rgba_, nullptr);
     if (pool_) vkDestroyDescriptorPool(d, pool_, nullptr);
     if (layout_) vkDestroyPipelineLayout(d, layout_, nullptr);
     if (set_layout_) vkDestroyDescriptorSetLayout(d, set_layout_, nullptr);
 }
 
-void Presenter::create_pipeline(VkFormat format) {
+VkPipeline Presenter::pipeline_for(VkFormat format) {
     VkDevice d = vk().device;
-    if (pipeline_ && pipeline_format_ == format) return;
-    if (pipeline_) {
-        wait_queue_idle();
-        vkDestroyPipeline(d, pipeline_, nullptr);
-        pipeline_ = VK_NULL_HANDLE;
+    VkPipeline& pipeline = format == VK_FORMAT_B8G8R8A8_UNORM ? bgra_ : rgba_;
+    if (pipeline) return pipeline;
+    const VkShaderModule vs = make_module(kPresentVertSpv, sizeof kPresentVertSpv, "present vertex shader");
+    VkShaderModule fs;
+    try {
+        fs = make_module(kPresentFragSpv, sizeof kPresentFragSpv, "present fragment shader");
+    } catch (...) {
+        vkDestroyShaderModule(d, vs, nullptr);
+        throw;
     }
-    VkShaderModule vs = make_module(kPresentVertSpv, sizeof kPresentVertSpv, "present vertex shader"), fs = make_module(kPresentFragSpv, sizeof kPresentFragSpv, "present fragment shader");
     VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}, {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT, stages[0].module = vs, stages[0].pName = "main";
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT, stages[1].module = fs, stages[1].pName = "main";
@@ -174,7 +209,7 @@ void Presenter::create_pipeline(VkFormat format) {
     blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     blend.colorBlendOp = VK_BLEND_OP_ADD;
     blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+    blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     blend.alphaBlendOp = VK_BLEND_OP_ADD;
     blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
@@ -199,37 +234,56 @@ void Presenter::create_pipeline(VkFormat format) {
     gp.pColorBlendState = &cb;
     gp.pDynamicState = &ds;
     gp.layout = layout_;
-    vk_check(vkCreateGraphicsPipelines(d, VK_NULL_HANDLE, 1, &gp, nullptr, &pipeline_), "vkCreateGraphicsPipelines (presenter)");
+    const VkResult result = vkCreateGraphicsPipelines(d, VK_NULL_HANDLE, 1, &gp, nullptr, &pipeline);
     vkDestroyShaderModule(d, vs, nullptr);
     vkDestroyShaderModule(d, fs, nullptr);
-    pipeline_format_ = format;
+    vk_check(result, "vkCreateGraphicsPipelines (presenter)");
+    return pipeline;
 }
 
-int Presenter::add_target(VkSurfaceKHR surface) {
+void Presenter::init_flight(InFlight& f, bool acquire) {
     VkDevice d = vk().device;
-    auto t = std::make_unique<Target>();
-    t->id = next_target_++;
-    t->surface = surface;
-    // The pipeline and the per-frame objects are made now, at the window's start, never in a pass.
-    create_pipeline(choose_format(surface).format);
-    for (InFlight& f : t->flight) {
-        VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-        cp.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-        cp.queueFamilyIndex = vk().queue_family;
-        vk_check(vkCreateCommandPool(d, &cp, nullptr, &f.pool), "vkCreateCommandPool (presenter)");
-        VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        ca.commandPool = f.pool;
-        ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        ca.commandBufferCount = 1;
-        vk_check(vkAllocateCommandBuffers(d, &ca, &f.cmd), "vkAllocateCommandBuffers (presenter)");
-        VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-        vk_check(vkCreateFence(d, &fi, nullptr, &f.fence), "vkCreateFence (presenter)");
+    VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    cp.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    cp.queueFamilyIndex = vk().queue_family;
+    vk_check(vkCreateCommandPool(d, &cp, nullptr, &f.pool), "vkCreateCommandPool (presenter)");
+    VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    ca.commandPool = f.pool;
+    ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    ca.commandBufferCount = 1;
+    vk_check(vkAllocateCommandBuffers(d, &ca, &f.cmd), "vkAllocateCommandBuffers (presenter)");
+    VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    vk_check(vkCreateFence(d, &fi, nullptr, &f.fence), "vkCreateFence (presenter)");
+    if (acquire) {
         VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         vk_check(vkCreateSemaphore(d, &si, nullptr, &f.acquire), "vkCreateSemaphore (presenter)");
     }
-    const int id = t->id;
-    targets_.push_back(std::move(t));
+}
+
+void Presenter::destroy_flight(InFlight& f) {
+    VkDevice d = vk().device;
+    if (f.fence) vkDestroyFence(d, f.fence, nullptr);
+    if (f.acquire) vkDestroySemaphore(d, f.acquire, nullptr);
+    if (f.pool) vkDestroyCommandPool(d, f.pool, nullptr);
+    f = {};
+}
+
+int Presenter::add_target(VkSurfaceKHR surface) {
+    VkBool32 supported = VK_FALSE;
+    vk_check(vkGetPhysicalDeviceSurfaceSupportKHR(vk().physical, vk().queue_family, surface, &supported), "vkGetPhysicalDeviceSurfaceSupportKHR");
+    if (!supported) fail("the Vulkan queue cannot present to this window");
+    auto t = std::make_unique<Target>();
+    const int id = t->id = next_target_++;
+    t->surface = surface;
+    t->pipeline = pipeline_for(choose_format(surface).format);
+    try {
+        for (InFlight& f : t->flight) init_flight(f, true);
+        targets_.push_back(std::move(t));
+    } catch (...) {
+        if (t) destroy_target(*t);
+        throw;
+    }
     return id;
 }
 
@@ -245,20 +299,15 @@ void Presenter::destroy_swapchain(Target& t) {
 }
 
 void Presenter::destroy_target(Target& t) {
-    VkDevice d = vk().device;
-    wait_queue_idle();
     destroy_swapchain(t);
-    for (InFlight& f : t.flight) {
-        if (f.fence) vkDestroyFence(d, f.fence, nullptr);
-        if (f.acquire) vkDestroySemaphore(d, f.acquire, nullptr);
-        if (f.pool) vkDestroyCommandPool(d, f.pool, nullptr);
-        f = {};
-    }
+    destroy_buffer(t.window_buffer);
+    for (InFlight& f : t.flight) destroy_flight(f);
 }
 
 void Presenter::remove_target(int id) {
     for (size_t i = 0; i < targets_.size(); ++i)
         if (targets_[i]->id == id) {
+            wait_queue_idle();
             destroy_target(*targets_[i]);
             targets_.erase(targets_.begin() + static_cast<std::ptrdiff_t>(i));
             return;
@@ -271,21 +320,15 @@ Presenter::Target* Presenter::find(int id) {
     return nullptr;
 }
 
-void Presenter::create_swapchain(Target& t, int w, int h, bool vsync) {
+bool Presenter::create_swapchain(Target& t, const VkSurfaceCapabilitiesKHR& caps, VkExtent2D extent, bool vsync) {
     VkDevice d = vk().device;
-    wait_queue_idle();   // a resize or a mode change: not a steady-state operation
-    VkSurfaceCapabilitiesKHR caps;
-    vk_check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk().physical, t.surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
-    VkExtent2D extent = caps.currentExtent;
-    if (extent.width == 0xFFFFFFFFu) {
-        extent.width = std::clamp<u32>(static_cast<u32>(w), caps.minImageExtent.width, caps.maxImageExtent.width);
-        extent.height = std::clamp<u32>(static_cast<u32>(h), caps.minImageExtent.height, caps.maxImageExtent.height);
-    }
+    wait_queue_idle();
     const VkSurfaceFormatKHR chosen = choose_format(t.surface);
     u32 count = 0;
-    vkGetPhysicalDeviceSurfacePresentModesKHR(vk().physical, t.surface, &count, nullptr);
+    vk_check(vkGetPhysicalDeviceSurfacePresentModesKHR(vk().physical, t.surface, &count, nullptr), "vkGetPhysicalDeviceSurfacePresentModesKHR");
+    if (!count) fail("the display has no presentation modes");
     std::vector<VkPresentModeKHR> modes(count);
-    vkGetPhysicalDeviceSurfacePresentModesKHR(vk().physical, t.surface, &count, modes.data());
+    vk_check(vkGetPhysicalDeviceSurfacePresentModesKHR(vk().physical, t.surface, &count, modes.data()), "vkGetPhysicalDeviceSurfacePresentModesKHR");
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
     if (!vsync) {
         for (VkPresentModeKHR m : modes)
@@ -306,22 +349,29 @@ void Presenter::create_swapchain(Target& t, int w, int h, bool vsync) {
     ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
     ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ci.preTransform = caps.currentTransform;
-    ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    // Prefer opaque (the low bit), otherwise use the first supported mode.
+    ci.compositeAlpha = static_cast<VkCompositeAlphaFlagBitsKHR>(caps.supportedCompositeAlpha & (0u - caps.supportedCompositeAlpha));
     ci.presentMode = mode;
     ci.clipped = VK_TRUE;
     ci.oldSwapchain = t.swapchain;
     VkSwapchainKHR fresh = VK_NULL_HANDLE;
-    vk_check(vkCreateSwapchainKHR(d, &ci, nullptr, &fresh), "vkCreateSwapchainKHR");
-    destroy_swapchain(t);
+    const VkResult created = vkCreateSwapchainKHR(d, &ci, nullptr, &fresh);
+    destroy_swapchain(t);   // the old swap chain is retired even if creation failed
+    if (created == VK_ERROR_OUT_OF_DATE_KHR) {
+        ++stats_.out_of_date;
+        return false;
+    }
+    vk_check(created, "vkCreateSwapchainKHR");
+    t.can_read = (ci.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
     t.swapchain = fresh;
     t.format = chosen.format;
     t.extent = extent;
     t.mode = mode;
     t.vsync = vsync;
-    create_pipeline(t.format);
-    vkGetSwapchainImagesKHR(d, t.swapchain, &count, nullptr);
+    t.pipeline = pipeline_for(t.format);
+    vk_check(vkGetSwapchainImagesKHR(d, t.swapchain, &count, nullptr), "vkGetSwapchainImagesKHR");
     t.images.resize(count);
-    vkGetSwapchainImagesKHR(d, t.swapchain, &count, t.images.data());
+    vk_check(vkGetSwapchainImagesKHR(d, t.swapchain, &count, t.images.data()), "vkGetSwapchainImagesKHR");
     t.views.resize(count);
     t.render_done.resize(count);
     for (u32 i = 0; i < count; ++i) {
@@ -339,12 +389,13 @@ void Presenter::create_swapchain(Target& t, int w, int h, bool vsync) {
     stats_.present_mode = mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO (vsync)" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : "immediate";
     stats_.width = static_cast<int>(extent.width);
     stats_.height = static_cast<int>(extent.height);
+    return true;
 }
 
 void Presenter::release_finished() {
     if (held_.empty()) return;
     u64 counter = 0;
-    vkGetSemaphoreCounterValue(vk().device, done_timeline_, &counter);
+    vk_check(vkGetSemaphoreCounterValue(vk().device, done_timeline_, &counter), "vkGetSemaphoreCounterValue");
     for (size_t i = 0; i < held_.size();) {
         if (held_[i].last_value <= counter) {
             ring_.release(held_[i].slot);
@@ -358,19 +409,16 @@ void Presenter::release_finished() {
 bool Presenter::draw(Target& t, const View& view, bool new_frame) {
     VkDevice d = vk().device;
     if (view.pixel_width <= 0 || view.pixel_height <= 0) return false;
-    if (t.stale || view.vsync != t.vsync || !t.swapchain) {
-        VkSurfaceCapabilitiesKHR caps;
-        vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk().physical, t.surface, &caps);
-        if (caps.currentExtent.width == 0 || caps.currentExtent.height == 0) return false;   // minimised
-        create_swapchain(t, view.pixel_width, view.pixel_height, view.vsync);
-    } else {
-        // The surface's own extent rules when it has one: a window that was resized asks for a new swap chain whose size comes from the surface.
-        VkSurfaceCapabilitiesKHR caps;
-        vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk().physical, t.surface, &caps);
-        if (caps.currentExtent.width == 0 || caps.currentExtent.height == 0) return false;
-        const bool differs = caps.currentExtent.width != 0xFFFFFFFFu ? (caps.currentExtent.width != t.extent.width || caps.currentExtent.height != t.extent.height)
-                                                                      : (static_cast<int>(t.extent.width) != view.pixel_width || static_cast<int>(t.extent.height) != view.pixel_height);
-        if (differs) create_swapchain(t, view.pixel_width, view.pixel_height, view.vsync);
+    VkSurfaceCapabilitiesKHR caps;
+    vk_check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk().physical, t.surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+    VkExtent2D extent = caps.currentExtent;
+    if (extent.width == 0xFFFFFFFFu) {
+        extent.width = std::clamp<u32>(static_cast<u32>(view.pixel_width), caps.minImageExtent.width, caps.maxImageExtent.width);
+        extent.height = std::clamp<u32>(static_cast<u32>(view.pixel_height), caps.minImageExtent.height, caps.maxImageExtent.height);
+    }
+    if (!extent.width || !extent.height) return false;
+    if (t.stale || view.vsync != t.vsync || !t.swapchain || extent.width != t.extent.width || extent.height != t.extent.height) {
+        if (!create_swapchain(t, caps, extent, view.vsync)) return false;
     }
     InFlight& fl = t.flight[t.flight_next];
     vk_wait_fence(fl.fence, kWaitMs, "the presenter's earlier frame");   // its acquire semaphore and command buffer are free again
@@ -383,25 +431,21 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
     }
     if (ar == VK_TIMEOUT || ar == VK_NOT_READY) return false;
     if (ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR) vk_check(ar, "vkAcquireNextImageKHR");
+    if (ar == VK_SUBOPTIMAL_KHR) t.stale = true;
     t.flight_next ^= 1;
     vk_check(vkResetFences(d, 1, &fl.fence), "vkResetFences (presenter)");
     release_finished();
     const bool overlay = view.overlay && overlay_ && overlay_->frame(t.format, static_cast<u32>(t.images.size()));
 
-    const bool hook = static_cast<bool>(frame_hook_) && new_frame && hooked_frame_ != current_.frame;   // once a frame, whatever the number of windows
-    const bool read_screens = hook || static_cast<bool>(screens_request_);
     const bool read_window = new_frame && window_wanted_ && window_done_ && window_wanted_(current_.frame, t.id);
-    Buffer window_buffer;
+    Buffer& window_buffer = t.window_buffer;
+    if (read_window && !t.can_read) fail("the window's swap chain does not support screen capture");
     if (read_window) window_buffer = create_buffer(static_cast<VkDeviceSize>(t.extent.width) * t.extent.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, BufferKind::readback, "window readback");
     VkCommandBuffer cmd = fl.cmd;
     vk_check(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer (presenter)");
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vk_check(vkBeginCommandBuffer(cmd, &bi), "vkBeginCommandBuffer (presenter)");
-    if (read_screens) {
-        VkBufferCopy c{0, 0, PresentRing::kBytes};
-        vkCmdCopyBuffer(cmd, current_.buffer, screens_readback_.buffer, 1, &c);
-    }
     image_barrier(cmd, t.images[image], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                   VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     const PresentScene& scene = view.scene;
@@ -417,7 +461,7 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
     ri.colorAttachmentCount = 1;
     ri.pColorAttachments = &att;
     vkCmdBeginRendering(cmd, &ri);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, t.pipeline);
     VkViewport vp{0, 0, static_cast<float>(t.extent.width), static_cast<float>(t.extent.height), 0, 1};
     VkRect2D sc{{0, 0}, t.extent};
     vkCmdSetViewport(cmd, 0, 1, &vp);
@@ -474,17 +518,7 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
         image_barrier(cmd, t.images[image], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                       VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0);
     }
-    if (read_screens || read_window) {
-        VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-        mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-        mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-        mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-        VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-        di.memoryBarrierCount = 1;
-        di.pMemoryBarriers = &mb;
-        vkCmdPipelineBarrier2(cmd, &di);
-    }
+    if (read_window) host_barrier(cmd);
     vk_check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer (presenter)");
     VkSemaphoreSubmitInfo waits[2] = {{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}};
     waits[0].semaphore = fl.acquire;
@@ -530,39 +564,63 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
     } else if (pr != VK_SUCCESS) {
         vk_check(pr, "vkQueuePresentKHR");
     }
-    if (read_screens || read_window) {
+    if (read_window) {
         vk_wait_fence(fl.fence, kWaitMs, "the presenter's readback");
-        if (read_screens) {
-            vmaInvalidateAllocation(vk().vma, screens_readback_.allocation, 0, VK_WHOLE_SIZE);
-            ScreenCapture cap;
-            const u32* words = static_cast<const u32*>(screens_readback_.mapped);
-            cap.engine[0].assign(words, words + 256 * 192);
-            cap.engine[1].assign(words + 256 * 192, words + 2 * 256 * 192);
-            cap.engine_a_upper = (current_.meta & 1) != 0;
-            cap.frame = current_.frame;
-            if (hook) {
-                hooked_frame_ = current_.frame;
-                frame_hook_(cap);
-            }
-            if (screens_request_) {
-                auto done = std::move(screens_request_);
-                screens_request_ = nullptr;
-                done(std::move(cap));
-            }
-        }
-        if (read_window) {
-            vmaInvalidateAllocation(vk().vma, window_buffer.allocation, 0, VK_WHOLE_SIZE);
-            WindowCapture wc;
-            wc.width = static_cast<int>(t.extent.width), wc.height = static_cast<int>(t.extent.height);
-            const u32* px = static_cast<const u32*>(window_buffer.mapped);
-            wc.rgba.assign(px, px + static_cast<size_t>(wc.width) * wc.height);
-            if (t.format == VK_FORMAT_B8G8R8A8_UNORM)
-                for (u32& v : wc.rgba) v = (v & 0xFF00FF00u) | ((v & 0xFF) << 16) | ((v >> 16) & 0xFF) | 0xFF000000u;   // BGRA to RGBA (R in the low byte)
-            window_done_(current_.frame, t.id, std::move(wc));
-            destroy_buffer(window_buffer);
-        }
+        vk_check(vmaInvalidateAllocation(vk().vma, window_buffer.allocation, 0, VK_WHOLE_SIZE), "vmaInvalidateAllocation");
+        WindowCapture wc;
+        wc.width = static_cast<int>(t.extent.width), wc.height = static_cast<int>(t.extent.height);
+        const u32* px = static_cast<const u32*>(window_buffer.mapped);
+        wc.rgba.assign(px, px + static_cast<size_t>(wc.width) * wc.height);
+        if (t.format == VK_FORMAT_B8G8R8A8_UNORM)
+            for (u32& v : wc.rgba) v = (v & 0xFF00FF00u) | ((v & 0xFF) << 16) | ((v >> 16) & 0xFF) | 0xFF000000u;   // BGRA to RGBA (R in the low byte)
+        else
+            for (u32& v : wc.rgba) v |= 0xFF000000u;
+        destroy_buffer(window_buffer);
+        window_done_(current_.frame, t.id, std::move(wc));
     }
     return true;
+}
+
+// A frame belongs to the ring, independently of whether a window can currently acquire an image.
+void Presenter::read_screens(bool hook) {
+    VkCommandBuffer cmd = transfer_.cmd;
+    vk_check(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer (screens)");
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vk_check(vkBeginCommandBuffer(cmd, &bi), "vkBeginCommandBuffer (screens)");
+    VkBufferCopy copy{0, 0, PresentRing::kBytes};
+    vkCmdCopyBuffer(cmd, current_.buffer, screens_readback_.buffer, 1, &copy);
+    host_barrier(cmd);
+    vk_check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer (screens)");
+    VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    wait.semaphore = ring_.timeline();
+    wait.value = current_.value;
+    wait.stageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+    command.commandBuffer = cmd;
+    VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    submit.waitSemaphoreInfoCount = submit.commandBufferInfoCount = 1;
+    submit.pWaitSemaphoreInfos = &wait;
+    submit.pCommandBufferInfos = &command;
+    vk_check(vkResetFences(vk().device, 1, &transfer_.fence), "vkResetFences (screens)");
+    {
+        QueueGuard lock(QueueUser::presenter);
+        vk_check(vkQueueSubmit2(vk().queue, 1, &submit, transfer_.fence), "vkQueueSubmit2 (screens)");
+    }
+    vk_wait_fence(transfer_.fence, kWaitMs, "screen capture");
+    vk_check(vmaInvalidateAllocation(vk().vma, screens_readback_.allocation, 0, VK_WHOLE_SIZE), "vmaInvalidateAllocation");
+    ScreenCapture cap;
+    const u32* words = static_cast<const u32*>(screens_readback_.mapped);
+    cap.engine[0].assign(words, words + 256 * 192);
+    cap.engine[1].assign(words + 256 * 192, words + 2 * 256 * 192);
+    cap.engine_a_upper = (current_.meta & 1) != 0;
+    cap.frame = current_.frame;
+    if (hook) frame_hook_(cap);
+    if (screens_request_) {
+        auto done = std::move(screens_request_);
+        screens_request_ = nullptr;
+        done(std::move(cap));
+    }
 }
 
 Presenter::Result Presenter::pass(const std::vector<View>& views, u32 timeout_ms, bool redraw) {
@@ -580,7 +638,12 @@ Presenter::Result Presenter::pass(const std::vector<View>& views, u32 timeout_ms
         r.frame = frame.frame;
         ++stats_.new_frames;
     }
-    if (!have_current_ || (!got && !redraw)) return r;
+    if (have_current_ && (screens_request_ || (got && frame_hook_))) read_screens(got && frame_hook_);
+    if (!have_current_ || (!got && !redraw)) {
+        std::lock_guard guard(stats_lock_);
+        published_stats_.passes = stats_.passes;
+        return r;
+    }
     for (const View& view : views) {
         Target* t = find(view.target);
         if (!t) continue;
@@ -593,6 +656,10 @@ Presenter::Result Presenter::pass(const std::vector<View>& views, u32 timeout_ms
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     stats_.pass_ms_sum += ms;
     stats_.pass_ms_max = std::max(stats_.pass_ms_max, ms);
+    {
+        std::lock_guard guard(stats_lock_);
+        published_stats_ = stats_;
+    }
     return r;
 }
 

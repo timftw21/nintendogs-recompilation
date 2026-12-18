@@ -42,16 +42,17 @@ void main() {
     int x = int(gl_GlobalInvocationID.x), y = int(gl_GlobalInvocationID.y);
     if (x >= 256 || y >= 192) return;
     uint addr = uint(FIRSTPIXEL + y * SW + x);
+    // Neighbours still read the polygon ID from this word. Coverage changes are local to this pixel.
+    uint attr = r3dAttr[addr];
     uint dc = rDispcnt();
     if ((dc & (1u << 5)) != 0u) {
-        uint attr = r3dAttr[addr];
         if ((attr & 0xFu) != 0u) {
             uint polyid = attr >> 24, z = r3dDepth[addr];
             if (((polyid != (r3dAttr[addr - 1u] >> 24)) && (z < r3dDepth[addr - 1u])) || ((polyid != (r3dAttr[addr + 1u] >> 24)) && (z < r3dDepth[addr + 1u])) ||
                 ((polyid != (r3dAttr[addr - uint(SW)] >> 24)) && (z < r3dDepth[addr - uint(SW)])) || ((polyid != (r3dAttr[addr + uint(SW)] >> 24)) && (z < r3dDepth[addr + uint(SW)]))) {
                 uint ec = r3dRegs[8u + (polyid >> 3)] & 0xFFFFu;
                 r3dColor[addr] = widen5(ec) | (widen5(ec >> 5) << 8) | (widen5(ec >> 10) << 16) | (r3dColor[addr] & 0xFF000000u);
-                r3dAttr[addr] = (r3dAttr[addr] & 0xFFFFE0FFu) | 0x00001000u;
+                attr = (attr & 0xFFFFE0FFu) | 0x00001000u;
             }
         }
     }
@@ -59,7 +60,6 @@ void main() {
         bool fogcolor = (dc & (1u << 6)) == 0u;
         uint fc = r3dRegs[4];
         uint fr = widen5(fc), fg = widen5(fc >> 5), fb = widen5(fc >> 10), fa = (fc >> 16) & 0x1Fu;
-        uint attr = r3dAttr[addr];
         if ((attr & (1u << 15)) != 0u) applyFog(addr, fogcolor, fr, fg, fb, fa);
         if ((attr & 0xFu) != 0u) {
             uint lower = addr + uint(BUFSIZE);
@@ -67,7 +67,6 @@ void main() {
         }
     }
     if ((dc & (1u << 4)) != 0u) {
-        uint attr = r3dAttr[addr];
         if ((attr & 0xFu) != 0u) {
             uint coverage = (attr >> 8) & 0x1Fu;
             if (coverage == 0u) {

@@ -17,7 +17,7 @@ namespace {
 
 VkContext g_context;
 std::atomic<bool> g_ready{false};
-void (*g_stop_hook)(const std::string&) = nullptr;
+thread_local void (*g_stop_hook)(const std::string&) = nullptr;
 
 constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
 
@@ -44,32 +44,32 @@ struct Note {
     u32 x = 0, y = 0, z = 0;
 };
 constexpr size_t kNotes = 24;
-std::array<Note, kNotes> g_notes;
-std::atomic<u64> g_note_count{0};
+thread_local std::array<Note, kNotes> g_notes;
+thread_local u64 g_note_count = 0;
 
 std::set<std::string> instance_layers() {
     u32 count = 0;
-    vkEnumerateInstanceLayerProperties(&count, nullptr);
+    vk_check(vkEnumerateInstanceLayerProperties(&count, nullptr), "vkEnumerateInstanceLayerProperties");
     std::vector<VkLayerProperties> v(count);
-    if (count) vkEnumerateInstanceLayerProperties(&count, v.data());
+    if (count) vk_check(vkEnumerateInstanceLayerProperties(&count, v.data()), "vkEnumerateInstanceLayerProperties");
     std::set<std::string> names;
     for (const auto& p : v) names.insert(p.layerName);
     return names;
 }
-std::set<std::string> instance_extensions() {
+std::set<std::string> instance_extensions(const char* layer = nullptr) {
     u32 count = 0;
-    vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+    vk_check(vkEnumerateInstanceExtensionProperties(layer, &count, nullptr), "vkEnumerateInstanceExtensionProperties");
     std::vector<VkExtensionProperties> v(count);
-    if (count) vkEnumerateInstanceExtensionProperties(nullptr, &count, v.data());
+    if (count) vk_check(vkEnumerateInstanceExtensionProperties(layer, &count, v.data()), "vkEnumerateInstanceExtensionProperties");
     std::set<std::string> names;
     for (const auto& p : v) names.insert(p.extensionName);
     return names;
 }
 std::set<std::string> device_extensions(VkPhysicalDevice d) {
     u32 count = 0;
-    vkEnumerateDeviceExtensionProperties(d, nullptr, &count, nullptr);
+    vk_check(vkEnumerateDeviceExtensionProperties(d, nullptr, &count, nullptr), "vkEnumerateDeviceExtensionProperties");
     std::vector<VkExtensionProperties> v(count);
-    if (count) vkEnumerateDeviceExtensionProperties(d, nullptr, &count, v.data());
+    if (count) vk_check(vkEnumerateDeviceExtensionProperties(d, nullptr, &count, v.data()), "vkEnumerateDeviceExtensionProperties");
     std::set<std::string> names;
     for (const auto& p : v) names.insert(p.extensionName);
     return names;
@@ -149,12 +149,12 @@ void vk_set_stop_hook(void (*hook)(const std::string& text)) { g_stop_hook = hoo
 bool vk_ready() { return g_ready.load(std::memory_order_acquire); }
 
 void vk_note_dispatch(const char* pass, u64 frame, u32 x, u32 y, u32 z) {
-    const u64 n = g_note_count.fetch_add(1, std::memory_order_relaxed);
+    const u64 n = g_note_count++;
     g_notes[n % kNotes] = {pass, frame, x, y, z};
 }
 
 std::string vk_last_dispatches() {
-    const u64 n = g_note_count.load(std::memory_order_relaxed);
+    const u64 n = g_note_count;
     std::string out;
     for (u64 i = n > kNotes ? n - kNotes : 0; i < n; ++i) {
         const Note& note = g_notes[i % kNotes];
@@ -168,8 +168,7 @@ void vk_set_checkpoint(VkCommandBuffer cmd, u32 id) {
 }
 
 [[noreturn]] void vk_stop(const char* what, const std::string& detail) {
-    static std::string text;
-    text = std::format("{}: {}; last dispatches: {}", what, detail, vk_last_dispatches());
+    std::string text = std::format("{}: {}; last dispatches: {}", what, detail, vk_last_dispatches());
     if (g_context.checkpoints && g_context.queue) {
         u32 count = 0;
         vkGetQueueCheckpointDataNV(g_context.queue, &count, nullptr);
@@ -196,7 +195,7 @@ void vk_wait_fence(VkFence fence, u64 milliseconds, const char* what) {
 VkVramUse vk_vram_use() {
     VkVramUse use;
     if (!g_context.vma) return use;
-    std::vector<VmaBudget> budgets(VK_MAX_MEMORY_HEAPS);
+    std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
     vmaGetHeapBudgets(g_context.vma, budgets.data());
     for (u32 i = 0; i < g_context.memory.memoryHeapCount; ++i) {
         if (!(g_context.memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) continue;
@@ -210,8 +209,16 @@ void vk_check_vram_limit() {
     if (vk_vram_use().allocated > (2ull << 30)) vk_stop("VRAM", "the allocator holds more than 2 GiB of device-local memory (the run's limit)");
 }
 
-void vk_init(const VkOptions& options) {
-    if (vk_ready()) return;
+void vk_init(const VkOptions& options) try {
+    if (vk_ready()) {
+        if (options.validation && !g_context.validation) fail("Vulkan was already initialised without validation");
+        if (options.create_surface && !g_context.present) fail("Vulkan was already initialised for headless use");
+        return;
+    }
+    g_note_count = 0;
+    g_validation_errors = g_validation_warnings = g_validation_infos = 0;
+    g_validation_ids.clear();
+    g_validation_first.clear();
     VkContext& v = g_context;
     if (volkInitialize() != VK_SUCCESS) fail("Vulkan is not available: the loader (vulkan-1.dll) could not be loaded");
     v.validation = options.validation;
@@ -219,7 +226,7 @@ void vk_init(const VkOptions& options) {
     // Instance.
     std::vector<const char*> layers, extensions;
     const auto available_layers = instance_layers();
-    const auto available_extensions = instance_extensions();
+    auto available_extensions = instance_extensions();
     for (const std::string& e : options.instance_extensions) {
         if (!available_extensions.contains(e)) fail("the window system needs the Vulkan instance extension {}, which this Vulkan loader does not offer", e);
         extensions.push_back(e.c_str());
@@ -227,7 +234,9 @@ void vk_init(const VkOptions& options) {
     if (options.validation) {
         if (!available_layers.contains(kValidationLayer)) fail("--vk-validation: the Khronos validation layer ({}) is not installed (it is part of the Vulkan SDK)", kValidationLayer);
         layers.push_back(kValidationLayer);
-        if (available_extensions.contains(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        available_extensions.merge(instance_extensions(kValidationLayer));
+        if (!available_extensions.contains(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) fail("Vulkan validation needs VK_EXT_debug_utils");
+        extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         if (available_extensions.contains(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME)) extensions.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
     }
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -253,13 +262,19 @@ void vk_init(const VkOptions& options) {
         layer_settings.pSettings = settings.data();
         ici.pNext = &layer_settings;
     }
-    vk_check(vkCreateInstance(&ici, nullptr, &v.instance), "vkCreateInstance");
-    volkLoadInstance(v.instance);
-    if (options.validation && vkCreateDebugUtilsMessengerEXT) {
-        VkDebugUtilsMessengerCreateInfoEXT mi{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+    VkDebugUtilsMessengerCreateInfoEXT mi{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+    if (options.validation) {
         mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT;
         mi.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
         mi.pfnUserCallback = debug_callback;
+        mi.pNext = ici.pNext;
+        ici.pNext = &mi;
+    }
+    vk_check(vkCreateInstance(&ici, nullptr, &v.instance), "vkCreateInstance");
+    volkLoadInstance(v.instance);
+    if (options.validation) {
+        if (!vkCreateDebugUtilsMessengerEXT) fail("the Vulkan validation callback is unavailable");
+        mi.pNext = nullptr;
         vk_check(vkCreateDebugUtilsMessengerEXT(v.instance, &mi, nullptr, &v.messenger), "vkCreateDebugUtilsMessengerEXT");
     }
 
@@ -281,10 +296,15 @@ void vk_init(const VkOptions& options) {
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(d, &props);
         if (props.apiVersion < VK_API_VERSION_1_3) { why_not += std::format("{}: Vulkan {}.{} only; ", props.deviceName, VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion)); continue; }
+        const auto& limits = props.limits;
+        if (limits.maxPerStageDescriptorStorageBuffers < 16 || limits.maxDescriptorSetStorageBuffers < 16 ||
+            limits.maxComputeWorkGroupInvocations < 256 || limits.maxComputeWorkGroupSize[0] < 128 || limits.maxComputeWorkGroupSize[1] < 16) {
+            why_not += std::format("{}: insufficient storage buffer or compute workgroup limits; ", props.deviceName);
+            continue;
+        }
         VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         f2.pNext = &f13;
-        vkGetPhysicalDeviceFeatures2(d, &f2);
         VkPhysicalDeviceVulkan12Features f12q{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
         f13.pNext = &f12q;
         vkGetPhysicalDeviceFeatures2(d, &f2);
@@ -302,7 +322,7 @@ void vk_init(const VkOptions& options) {
             if (!(fp[i].queueFlags & VK_QUEUE_COMPUTE_BIT)) continue;
             if (v.present) {
                 VkBool32 can = VK_FALSE;
-                vkGetPhysicalDeviceSurfaceSupportKHR(d, i, v.surface, &can);
+                vk_check(vkGetPhysicalDeviceSurfaceSupportKHR(d, i, v.surface, &can), "vkGetPhysicalDeviceSurfaceSupportKHR");
                 if (!can || !(fp[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
             }
             family = static_cast<int>(i);
@@ -384,23 +404,24 @@ void vk_init(const VkOptions& options) {
     allocator_info.pVulkanFunctions = &functions;
     vk_check(vmaCreateAllocator(&allocator_info, &v.vma), "vmaCreateAllocator");
     g_ready.store(true, std::memory_order_release);
+} catch (...) {
+    if (!vk_ready()) vk_shutdown();
+    throw;
 }
 
 void vk_shutdown() {
     VkContext& v = g_context;
-    if (!vk_ready()) return;
     g_ready.store(false);
-    if (v.device) vkDeviceWaitIdle(v.device);
+    if (v.device) {
+        QueueGuard lock(QueueUser::other);
+        vkDeviceWaitIdle(v.device);
+    }
     if (v.vma) vmaDestroyAllocator(v.vma);
-    v.vma = nullptr;
     if (v.device) vkDestroyDevice(v.device, nullptr);
-    v.device = VK_NULL_HANDLE;
     if (v.surface) vkDestroySurfaceKHR(v.instance, v.surface, nullptr);
-    v.surface = VK_NULL_HANDLE;
     if (v.messenger) vkDestroyDebugUtilsMessengerEXT(v.instance, v.messenger, nullptr);
-    v.messenger = VK_NULL_HANDLE;
     if (v.instance) vkDestroyInstance(v.instance, nullptr);
-    v.instance = VK_NULL_HANDLE;
+    v = {};
 }
 
 void vk_report(JsonWriter& json) {
@@ -440,7 +461,12 @@ Buffer create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, BufferKind kin
     VmaAllocationInfo info{};
     vk_check(vmaCreateBuffer(g_context.vma, &bi, &ai, &b.buffer, &b.allocation, &info), name);
     b.mapped = info.pMappedData;
-    vk_check_vram_limit();
+    try {
+        vk_check_vram_limit();
+    } catch (...) {
+        destroy_buffer(b);
+        throw;
+    }
     return b;
 }
 

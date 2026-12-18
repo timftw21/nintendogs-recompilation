@@ -221,10 +221,10 @@ void main() {
         bool hasSecond = found >= 1;
         if (is3d && layer0 == 0 && alpha3d != 0u && (target2 & (1u << uint(layer1))) != 0u) {
             c = blend5(colour0, colour1, alpha3d);
+        } else if (layer0 == 4 && semi && (target2 & (1u << uint(layer1))) != 0u) {
+            c = semiEva != 0u ? blendColours(colour0, colour1, semiEva, 16u - semiEva) : blendColours(colour0, colour1, eva, evb);
         } else if ((control & 0x20u) != 0u && hasSecond) {
-            if (layer0 == 4 && semi) {
-                if ((target2 & (1u << uint(layer1))) != 0u) c = semiEva != 0u ? blendColours(colour0, colour1, semiEva, 16u - semiEva) : blendColours(colour0, colour1, eva, evb);
-            } else if (effect == 1u) {
+            if (effect == 1u) {
                 if ((target1 & (1u << uint(layer0))) != 0u && (target2 & (1u << uint(layer1))) != 0u) c = blendColours(colour0, colour1, eva, evb);
             } else if (effect >= 2u) {
                 if ((target1 & (1u << uint(layer0))) != 0u) c = brightnessEffect(colour0, effect - 1u, evy, false);
@@ -247,6 +247,6 @@ void main() {
     if (gE == 0u) outPixels[2u * 49152u + y * 256u + x] = graphics ? composed : c;
     uint mb = LR(gE, y, LW_MASTERBRIGHT);
     uint mbMode = (mb >> 14) & 3u;
-    if (mbMode == 1u || mbMode == 2u) c = brightnessEffect(c, mbMode, mb & 0x1Fu, true);
+    if (mode != 0u && (mbMode == 1u || mbMode == 2u)) c = brightnessEffect(c, mbMode, mb & 0x1Fu, true);
     outPixels[gE * 49152u + y * 256u + x] = 0xFF000000u | widen6(chan(c, 0u)) | (widen6(chan(c, 1u)) << 8) | (widen6(chan(c, 2u)) << 16);
 }

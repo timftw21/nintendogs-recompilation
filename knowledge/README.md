@@ -738,6 +738,33 @@ registers at the read), which a machine that counts no cycles does not reproduce
 stencil carry, the depth mode, when textures are read). The 11 puppy scenes are compared with the random content masked; the microphone scenes (teaching the name) are not reached. melonDS's timing is its own: the
 two timelines are aligned by identity, so a scene whose frames never coincide is compared by nearest pixels and reported so. A mid-frame write to VRAM the frame reads is detected, not applied per line.
 
+## Graphics correctness audit (Windows x64)
+
+The audit covered all 23 files under `src/graphics`, including the two shared GLSL headers. These findings supersede the early assumptions in step 4.
+
+- **Cartridge evidence.** The AD5E allocation table agreed with the index for files 728, 955, 956, 963, 964, 967 and 968. Their model dictionaries contained 54 textures using formats 4, 5 and 6.
+  A separate check took just the 1,024 bytes of texel indices, 512 bytes of block attributes and 544 bytes of palette from file 728. Decoding the blocks with
+  [GBATEK's texture rules](https://mgba-emu.github.io/gbatek/#ds-3d-texture-attributes) gave the same colour and alpha as both renderers at all 4,096 positions.
+- **2D and capture.** Checked `sprites.comp`, `compose.comp`, `capture.comp` and `ppu_common.glsl` against the CPU reference,
+  [GBATEK](https://mgba-emu.github.io/gbatek/) and [melonDS 1.1](https://github.com/melonDS-emu/melonDS/blob/1.1/src/GPU2D_Soft.cpp#L33-L475).
+  A semi-transparent OBJ over a second target blends even when the window disables regular effects. Otherwise brightness can apply. Display mode zero and a powered-down engine B stay white.
+  Capture reads the bank selected on each line. VRAM display ignores the read offset. A 128-pixel destination packs rows while VRAM reads use 256 pixels per row. The blend adds 8 before shifting by four.
+  Source B alone needs no 3D image. The workgroup orders each line's storage accesses before synchronising. `references.json` tracks the rules that still need a physical DS check.
+- **3D.** Checked `r3d_common.glsl` and the clear, lines and final passes against the reference. Clear initialises both layers, clipping keeps edge walks inside the scanline,
+  and edge marking changes coverage locally while neighbours read polygon IDs. All 9 known answers and 400 differential scenes passed, including 75,912 polygons and 19,660,800 pixels.
+- **Submission and memory.** Reviewed `ppu_gpu.*`, `vk_device.*`, `vk_vma.cpp` and `present_ring.*`. Readbacks and normal shutdown collect every pending frame in order.
+  The asynchronous first-set run timed all 9,200 frames. All 427 captures remained on the GPU until needed. VRAM hashes matched the checked run at frames 170, 500, 1200, 2000, 5000 and 9200 and at exit.
+- **Presentation.** Reviewed `presenter.*`, both present shaders, `overlay_layer.*` and `png.*`. Each window binds a pipeline for its own
+  [attachment format](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDraw.html). Rebuilding follows the [swapchain retirement rules](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html).
+  SDL's [window](https://wiki.libsdl.org/SDL3/SDL_GetWindowDisplayScale), [cursor](https://wiki.libsdl.org/SDL3/SDL_CreateSystemCursor) and [clipboard](https://wiki.libsdl.org/SDL3/SDL_GetClipboardText) calls run on the main thread.
+  A hidden two-window check exercised screen swaps, overlay drawing, PNG round trips, a paused screenshot and 15 frame callbacks including a frame with both views at zero width.
+  Both surfaces offered BGRA and RGBA. A separate check restricted each window to one of those supported formats and changed the primary format twice with the overlay open.
+  All 393,216 pixels across the four rotations and two windows matched the screen coordinates. An invalid large bitmap on an earlier or final frame retained its error through readback and shutdown.
+
+`selftest`, `gx --geometry`, all 114 2D cases in `gx --check --vk-validation` and Vulkan 1.3 SPIR-V validation of all eight stages passed. With `tests/scripts/first_set.txt`,
+`run --frames 9200 --check-video --vk-validation` had zero mismatches or unsupported frames. All 43 reference scenes matched. Synchronisation validation reported zero errors.
+The loader warned about the installed Galaxy overlay layer's name. Physical DS behaviour outside the recorded scenes remains unverified.
+
 ## Findings from step 5, phase 1: play on Windows (2026-12-15)
 
 **What exists.** `nintendogs.exe` (`src/play.cpp`, `src/ui/`) plays the game in an SDL3 window; `Play.cmd` starts it. Settings are `data/user/settings.json` (`src/ui/settings.*`: the layout, window sizes, VSync, key presets and overrides,
@@ -912,7 +939,7 @@ and focus changes (the injected events carry their own device id) and counts wha
 both passed. Not proven to be the only cause of the earlier failure, but the one that fits. The marks run's live save now differs from the scripted one (it matched in phase 1; the test expects but does not require it): the puppies are seeded from timing.
 
 **The overlay.** `src/ui/overlay.*` (pure Dear ImGui, in the core) runs on the presenter's thread inside its pass (`PresenterOverlay`, `src/graphics/overlay_layer.*` in the game executable:
-the SDL3 platform backend fed with events the main thread queues, the Vulkan backend drawing after the screens; ImGui's texture uploads take the queue lock). Opening it pauses the pacer
+the main thread drives the SDL3 platform backend and the presenter draws after the screens with Vulkan). ImGui's texture uploads take the queue lock. Opening it pauses the pacer
 and the sound (`--overlay-page 3 --overlay-hold 2000`: the game stayed at VBlank 1 for 2.0 s and resumed on time) and releases held input. Settings changes are applied by the main thread:
 a new audio device reopens the output while paused (the sink looks at its pause flag before its stream, so the emulation thread never touches a closing stream), the clip bank is swapped
 under a lock taken only when a clip plays, the clock offset is an atomic the RTC reads at each access. The owner profile goes into the synthesised firmware at boot (play only: test runs

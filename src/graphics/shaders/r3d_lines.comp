@@ -138,7 +138,7 @@ void setupRight(inout RPoly rp, int y) {
     rp.xr = slopeSetup(rp.r, vx(gP, rp.curvr), vx(gP, rp.nextvr), vy(gP, rp.curvr), vy(gP, rp.nextvr), vw(gP, rp.curvr), vw(gP, rp.nextvr), y, gWbuf);
 }
 
-void renderPolygon(int y, bool prevMaskInit) {
+void renderPolygon(int y) {
     uint w3 = pw(gP, 3u);
     uint nverts = w3 & 0xFFu, vtop = (w3 >> 8) & 0xFFu, vbot = (w3 >> 16) & 0xFFu, flags = w3 >> 24;
     gFacing = (flags & 1u) != 0u;
@@ -255,7 +255,7 @@ void renderPolygon(int y, bool prevMaskInit) {
         gXcov = (lCov >> 12) & 0x3FF;
         if (gXcov == 0x3FF) gXcov = 0;
     }
-    if (!lFill) x = xlimit;
+    if (!lFill) x = max(x, xlimit);
     else for (; x < xlimit; ++x) pixelAt(x, yedge | 1, 1);
     // part 2: the inside
     xlimit = xend - rLen + 1;
@@ -295,6 +295,6 @@ void main() {
         } else {
             prevMask = false;
         }
-        renderPolygon(y, prevMask);
+        renderPolygon(y);
     }
 }

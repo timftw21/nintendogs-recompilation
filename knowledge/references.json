@@ -1731,6 +1731,16 @@
       "where": "Engine::blend and Engine::brightness"
     },
     {
+      "what": "Display capture rounds the weighted RGB sum to the nearest 5-bit value, with ties rounded up. A 128-pixel capture writes packed rows. The VRAM source advances 256 pixels per row. These follow melonDS 1.1 DoCapture and still need hardware confirmation.",
+      "scenes": [],
+      "where": "src/graphics/shaders/capture.comp, src/video/ppu_reference.cpp and https://github.com/melonDS-emu/melonDS/blob/1.1/src/GPU2D_Soft.cpp#L299-L475"
+    },
+    {
+      "what": "Forced OBJ alpha over a selected second target bypasses the window colour-effects bit. Without a selected second target, an OBJ selected for brightness can still be brightened or darkened. Display mode zero and a powered-down engine B stay white with master brightness down. These follow melonDS 1.1 pending hardware confirmation.",
+      "scenes": [],
+      "where": "src/graphics/shaders/compose.comp, src/graphics/shaders/ppu_common.glsl, src/video/ppu_reference.cpp and https://github.com/melonDS-emu/melonDS/blob/1.1/src/GPU2D_Soft.cpp#L33-L269"
+    },
+    {
       "what": "A 3D pixel over a second-target layer always blends with its own alpha (ColorBlend5, 5-bit alpha + 1 of 32, rounding bias 0x10), whatever BLDCNT's effect says; and the 3D colour widening (c << 1) + 1. Both agree with melonDS on every 3D scene of the set.",
       "scenes": [
         "house-walk-1",

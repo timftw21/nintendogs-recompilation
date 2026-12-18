@@ -93,6 +93,7 @@ struct VideoSystem {
 // The machine's hooks.
 void video_scanline(Machine& m, u32 line);           // the start of a scanline
 void video_vblank(Machine& m);                   // the start of VBlank: the frame is complete (composes it)
+void video_finish(Machine& m);                   // collect the last asynchronous GPU results before ending a run
 void video_end_vblank(Machine& m);               // after the snapshots: the log and the base registers move on; a frame that cannot be rendered stops the run
 void video_log_write(Machine& m, int cpu, u32 offset, u8 width, u32 value);
 void video_configure(Machine& m);

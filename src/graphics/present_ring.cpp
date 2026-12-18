@@ -12,12 +12,21 @@ PresentRing::PresentRing(bool lossless) : lossless_(lossless) {
     VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     si.pNext = &ti;
     vk_check(vkCreateSemaphore(vk().device, &si, nullptr, &timeline_), "vkCreateSemaphore (timeline)");
-    for (Buffer& b : buffers_) b = create_buffer(kBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, BufferKind::device, "present slot");
+    try {
+        for (Buffer& b : buffers_) b = create_buffer(kBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, BufferKind::device, "present slot");
+    } catch (...) {
+        for (Buffer& b : buffers_) destroy_buffer(b);
+        vkDestroySemaphore(vk().device, timeline_, nullptr);
+        throw;
+    }
 }
 
 PresentRing::~PresentRing() {
     if (!vk_ready()) return;
-    vkDeviceWaitIdle(vk().device);
+    {
+        QueueGuard lock(QueueUser::presenter);
+        vkDeviceWaitIdle(vk().device);
+    }
     for (Buffer& b : buffers_) destroy_buffer(b);
     if (timeline_) vkDestroySemaphore(vk().device, timeline_, nullptr);
 }
@@ -32,8 +41,10 @@ PresentRing::Claim PresentRing::claim(u64 wait_ms) {
     int s = -1;
     if (lossless_) {
         // Every frame is shown: a published frame the presenter has not taken yet holds the composer back (and one slot is always free besides).
-        if (!cv_.wait_for(lock, std::chrono::milliseconds(wait_ms), [&] { return latest_ < 0 && free_slot() >= 0; }))
+        if (!cv_.wait_for(lock, std::chrono::milliseconds(wait_ms), [&] { return latest_ < 0 && free_slot() >= 0; })) {
+            lock.unlock();
             vk_stop("the presenter", std::format("did not take the previous frame within {} ms (a scripted run records every frame)", wait_ms));
+        }
         s = free_slot();
     } else {
         s = free_slot();
@@ -46,7 +57,10 @@ PresentRing::Claim PresentRing::claim(u64 wait_ms) {
         }
         if (s < 0) {
             // Every slot is busy or composing: wait for the presenter's release (never indefinitely).
-            if (!cv_.wait_for(lock, std::chrono::milliseconds(wait_ms), [&] { return free_slot() >= 0; })) vk_stop("the presenter", std::format("held every slot of the ring for {} ms", wait_ms));
+            if (!cv_.wait_for(lock, std::chrono::milliseconds(wait_ms), [&] { return free_slot() >= 0; })) {
+                lock.unlock();
+                vk_stop("the presenter", std::format("held every slot of the ring for {} ms", wait_ms));
+            }
             s = free_slot();
         }
     }

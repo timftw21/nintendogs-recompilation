@@ -380,6 +380,7 @@ Machine::Exit Machine::run() {
             if (profiling) prof.event_ticks += __rdtsc() - event_begin;
         }
     }
+    video_finish(*this);
     host_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     if (profiling) prof.loop_ticks = __rdtsc() - loop_begin;
     return options.max_frames && frames >= options.max_frames ? Exit::FramesDone : Exit::Requested;

@@ -3,6 +3,7 @@
 #include "graphics/ppu_gpu.h"
 
 #include <algorithm>
+#include <bitset>
 #include <chrono>
 #include <cstring>
 #include <format>
@@ -79,7 +80,7 @@ void pack_polygon(const gx::Polygon& p, u32* w) {
 }
 
 struct PushConstants {
-    u32 dispcapcnt, capture, has_mmem, reserved;
+    u32 dispcapcnt, capture, has_mmem, powcnt1;
 };
 
 void full_barrier(VkCommandBuffer cmd) {
@@ -167,7 +168,7 @@ struct GpuComposer::Impl {
 
     ~Impl();
     void create_pipelines();
-    VkPipeline make_pipeline(VkShaderModule module, const char* name);
+    VkPipeline make_pipeline(const uint32_t* code, size_t bytes, const char* name);
     // Collects a finished slot's results (its fence has been waited for).
     void collect(Slot& s, Result& r);
     void submit(Slot& s);
@@ -199,15 +200,17 @@ GpuComposer::Impl::~Impl() {
     if (set_layout) vkDestroyDescriptorSetLayout(d, set_layout, nullptr);
 }
 
-VkPipeline GpuComposer::Impl::make_pipeline(VkShaderModule module, const char* name) {
+VkPipeline GpuComposer::Impl::make_pipeline(const uint32_t* code, size_t bytes, const char* name) {
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
     ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    ci.stage.module = module;
+    ci.stage.module = make_module(code, bytes, name);
     ci.stage.pName = "main";
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
-    vk_check(vkCreateComputePipelines(vk().device, VK_NULL_HANDLE, 1, &ci, nullptr, &p), name);
+    const VkResult result = vkCreateComputePipelines(vk().device, VK_NULL_HANDLE, 1, &ci, nullptr, &p);
+    vkDestroyShaderModule(vk().device, ci.stage.module, nullptr);
+    vk_check(result, name);
     return p;
 }
 
@@ -237,24 +240,12 @@ void GpuComposer::Impl::create_pipelines() {
     ai.descriptorSetCount = 1;
     ai.pSetLayouts = &set_layout;
     vk_check(vkAllocateDescriptorSets(d, &ai, &set), "vkAllocateDescriptorSets");
-    VkShaderModule m_sprites = make_module(kSpritesSpv, sizeof kSpritesSpv, "sprites shader");
-    VkShaderModule m_compose = make_module(kComposeSpv, sizeof kComposeSpv, "compose shader");
-    VkShaderModule m_capture = make_module(kCaptureSpv, sizeof kCaptureSpv, "capture shader");
-    sprites = make_pipeline(m_sprites, "sprites pipeline");
-    compose = make_pipeline(m_compose, "compose pipeline");
-    capture = make_pipeline(m_capture, "capture pipeline");
-    {
-        VkShaderModule c = make_module(kR3dClearSpv, sizeof kR3dClearSpv, "3D clear shader"), l = make_module(kR3dLinesSpv, sizeof kR3dLinesSpv, "3D polygon shader"), f = make_module(kR3dFinalSpv, sizeof kR3dFinalSpv, "3D final shader");
-        r3d_clear = make_pipeline(c, "3D clear pipeline");
-        r3d_lines = make_pipeline(l, "3D polygon pipeline");
-        r3d_final = make_pipeline(f, "3D final pipeline");
-        vkDestroyShaderModule(d, c, nullptr);
-        vkDestroyShaderModule(d, l, nullptr);
-        vkDestroyShaderModule(d, f, nullptr);
-    }
-    vkDestroyShaderModule(d, m_sprites, nullptr);
-    vkDestroyShaderModule(d, m_compose, nullptr);
-    vkDestroyShaderModule(d, m_capture, nullptr);
+    sprites = make_pipeline(kSpritesSpv, sizeof kSpritesSpv, "sprites pipeline");
+    compose = make_pipeline(kComposeSpv, sizeof kComposeSpv, "compose pipeline");
+    capture = make_pipeline(kCaptureSpv, sizeof kCaptureSpv, "capture pipeline");
+    r3d_clear = make_pipeline(kR3dClearSpv, sizeof kR3dClearSpv, "3D clear pipeline");
+    r3d_lines = make_pipeline(kR3dLinesSpv, sizeof kR3dLinesSpv, "3D polygon pipeline");
+    r3d_final = make_pipeline(kR3dFinalSpv, sizeof kR3dFinalSpv, "3D final pipeline");
 }
 
 void gpu_set_stop_hook(void (*hook)(const std::string& text)) { vk_set_stop_hook(hook); }
@@ -349,12 +340,14 @@ GpuComposer::GpuComposer(const GpuOptions& options) : impl_(std::make_unique<Imp
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.commandBufferCount = 1;
         si.pCommandBuffers = &cmd;
+        VkResult submitted;
         {
             QueueGuard lock(QueueUser::composer);
-            vk_check(vkQueueSubmit(vk().queue, 1, &si, g.util_fence), "vkQueueSubmit");
+            submitted = vkQueueSubmit(vk().queue, 1, &si, g.util_fence);
         }
+        vk_check(submitted, "vkQueueSubmit");
         vk_wait_fence(g.util_fence, kWaitMs, "clearing the composer's buffers");
-        vkResetFences(d, 1, &g.util_fence);
+        vk_check(vkResetFences(d, 1, &g.util_fence), "vkResetFences");
     }
 }
 
@@ -374,15 +367,20 @@ void GpuComposer::Impl::submit(Slot& s) {
         si.signalSemaphoreInfoCount = 1;
         si.pSignalSemaphoreInfos = &signal;
     }
+    VkResult submitted;
     {
         QueueGuard lock(QueueUser::composer);
-        vk_check(vkQueueSubmit2(vk().queue, 1, &si, s.fence), "vkQueueSubmit2");
+        submitted = vkQueueSubmit2(vk().queue, 1, &si, s.fence);
     }
+    vk_check(submitted, "vkQueueSubmit2");
     s.in_flight = true;
 }
 
-void GpuComposer::Impl::collect(Slot& s, Result& r) {
-    vmaInvalidateAllocation(vk().vma, s.readback.allocation, 0, VK_WHOLE_SIZE);
+void GpuComposer::Impl::collect(Slot& s, Result& result) {
+    if (!s.in_flight) return;
+    vk_wait_fence(s.fence, kWaitMs, "the composer's frame");
+    FrameResult& r = result.frames[result.count++];
+    vk_check(vmaInvalidateAllocation(vk().vma, s.readback.allocation, 0, VK_WHOLE_SIZE), "vmaInvalidateAllocation");
     const u32* flag_words = reinterpret_cast<const u32*>(static_cast<const u8*>(s.readback.mapped) + kRbFlags);
     r.collected_frame = s.frame;
     r.flags = flag_words[0];
@@ -390,20 +388,27 @@ void GpuComposer::Impl::collect(Slot& s, Result& r) {
     r.sprite_limit_lines[1] = flag_words[2];
     if (timestamps && s.queries) {
         u64 ticks[3] = {};
-        if (vkGetQueryPoolResults(vk().device, s.queries, 0, 3, sizeof ticks, ticks, sizeof(u64), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-            const u64 mask = vk().timestamp_bits >= 64 ? ~0ull : ((1ull << vk().timestamp_bits) - 1);
-            r.gpu_seconds = static_cast<double>((ticks[2] - ticks[0]) & mask) * static_cast<double>(vk().timestamp_period) * 1e-9;
-            r.gpu3d_seconds = static_cast<double>((ticks[1] - ticks[0]) & mask) * static_cast<double>(vk().timestamp_period) * 1e-9;
-            if (s.had_3d) {
-                ++frames_3d;
-                if (gpu3d_ms.size() < gpu3d_ms.capacity()) gpu3d_ms.push_back(static_cast<float>(r.gpu3d_seconds * 1e3));
-            }
-            gpu_total += r.gpu_seconds;
-            ++gpu_timed;
-            if (gpu_ms.size() < gpu_ms.capacity()) gpu_ms.push_back(static_cast<float>(r.gpu_seconds * 1e3));
+        vk_check(vkGetQueryPoolResults(vk().device, s.queries, 0, 3, sizeof ticks, ticks, sizeof(u64), VK_QUERY_RESULT_64_BIT), "vkGetQueryPoolResults");
+        const u64 mask = vk().timestamp_bits >= 64 ? ~0ull : ((1ull << vk().timestamp_bits) - 1);
+        r.gpu_seconds = static_cast<double>((ticks[2] - ticks[0]) & mask) * static_cast<double>(vk().timestamp_period) * 1e-9;
+        r.gpu3d_seconds = static_cast<double>((ticks[1] - ticks[0]) & mask) * static_cast<double>(vk().timestamp_period) * 1e-9;
+        if (s.had_3d) {
+            ++frames_3d;
+            if (gpu3d_ms.size() < gpu3d_ms.capacity()) gpu3d_ms.push_back(static_cast<float>(r.gpu3d_seconds * 1e3));
         }
+        gpu_total += r.gpu_seconds;
+        ++gpu_timed;
+        if (gpu_ms.size() < gpu_ms.capacity()) gpu_ms.push_back(static_cast<float>(r.gpu_seconds * 1e3));
     }
     s.in_flight = false;
+}
+
+GpuComposer::Result GpuComposer::finish() {
+    Result result;
+    Impl& g = *impl_;
+    g.collect(g.slots[g.next_slot], result);
+    g.collect(g.slots[g.next_slot ^ 1], result);
+    return result;
 }
 
 GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, const std::vector<u32>& dirty_pages, video::FrameOutput* out) {
@@ -411,13 +416,11 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     Impl& g = *impl_;
     VkDevice d = vk().device;
     Result result;
+    if (!in.vram || (!in.mmem.empty() && in.mmem.size() != kScreenWords)) fail("frame {}: missing VRAM or incomplete display FIFO", frame);
     if (in.maps.size() > kVersions || in.palette_versions.size() > kVersions || in.oam_versions.size() > kVersions) fail("frame {}: more than 256 page maps, palette or OAM versions", frame);
     Impl::Slot& s = g.slots[g.next_slot];
     g.next_slot ^= 1;
-    if (s.in_flight) {
-        vk_wait_fence(s.fence, kWaitMs, "the composer's earlier frame in this slot");
-        g.collect(s, result);
-    }
+    g.collect(s, result);
     vk_check(vkResetFences(d, 1, &s.fence), "vkResetFences");
     s.frame = frame;
 
@@ -433,7 +436,7 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     for (size_t i = 0; i < in.palette_versions.size(); ++i) std::memcpy(st + kStPal + i * kVersionBytes, in.palette_versions[i].data(), kVersionBytes);
     for (size_t i = 0; i < in.oam_versions.size(); ++i) std::memcpy(st + kStOam + i * kVersionBytes, in.oam_versions[i].data(), kVersionBytes);
     const bool has_mmem = !in.mmem.empty();
-    if (has_mmem) std::memcpy(st + kStMmem, in.mmem.data(), std::min<size_t>(kMmemBytes, in.mmem.size() * 2));
+    if (has_mmem) std::memcpy(st + kStMmem, in.mmem.data(), kMmemBytes);
     // ---- the 3D engine: the polygon list (uploaded when a swap made a new one) and the registers
     const bool uses3d = video::frame_uses_3d(in);
     s.had_3d = uses3d;
@@ -473,7 +476,11 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
             packed = video::kVramBytes;
             ++g.full_uploads;
         } else {
+            std::bitset<video::kVramBytes / 4096> copied;
             for (u32 page : dirty_pages) {
+                if (page >= copied.size()) fail("frame {}: invalid VRAM page {}", frame, page);
+                if (copied.test(page)) continue;
+                copied.set(page);
                 std::memcpy(st + kStVram + packed, in.vram + page * 4096u, 4096);
                 if (!scratch.empty() && scratch.back().dstOffset + scratch.back().size == page * 4096ull && scratch.back().srcOffset + scratch.back().size == kStVram + packed) scratch.back().size += 4096;
                 else scratch.push_back({kStVram + packed, page * 4096ull, 4096});
@@ -486,7 +493,7 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     }
     g.palette_versions_uploaded += in.palette_versions.size();
     g.oam_versions_uploaded += in.oam_versions.size();
-    vmaFlushAllocation(vk().vma, s.staging.allocation, 0, VK_WHOLE_SIZE);
+    vk_check(vmaFlushAllocation(vk().vma, s.staging.allocation, 0, VK_WHOLE_SIZE), "vmaFlushAllocation");
 
     // ---- record
     VkCommandBuffer cmd = s.cmd;
@@ -521,7 +528,7 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     vkCmdFillBuffer(cmd, g.flags.buffer, 0, kFlagBytes, 0);
     full_barrier(cmd);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.layout, 0, 1, &g.set, 0, nullptr);
-    PushConstants pc{in.dispcapcnt, in.capture ? 1u : 0u, has_mmem ? 1u : 0u, 0};
+    PushConstants pc{in.dispcapcnt, in.capture ? 1u : 0u, has_mmem ? 1u : 0u, in.powcnt1};
     vkCmdPushConstants(cmd, g.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     if (uses3d) {
         vk_note_dispatch("3d clear", frame, (kR3dBuf + 63) / 64, 1, 1);
@@ -593,15 +600,10 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     ++g.frames;
 
     if (out) {
-        vk_wait_fence(s.fence, kWaitMs, "the composer's frame (readback)");
-        Result mine;
-        g.collect(s, mine);
-        result.collected_frame = mine.collected_frame;
-        result.flags = mine.flags;
-        result.sprite_limit_lines[0] = mine.sprite_limit_lines[0];
-        result.sprite_limit_lines[1] = mine.sprite_limit_lines[1];
-        result.gpu_seconds = mine.gpu_seconds;
-        result.gpu3d_seconds = mine.gpu3d_seconds;
+        g.collect(g.slots[g.next_slot], result);
+        g.collect(s, result);
+        const FrameResult& mine = result.frames[result.count - 1];
+        std::memset(out->vram_pages_read, 0, sizeof out->vram_pages_read);
         const u8* rb = static_cast<const u8*>(s.readback.mapped);
         out->problems.clear();
         out->flags = mine.flags;
@@ -628,6 +630,8 @@ void GpuComposer::set_present_ring(PresentRing* ring) { impl_->ring = ring; }
 void GpuComposer::read_vram(u32 offset, u32 size, u8* destination) {
     Impl& g = *impl_;
     if (static_cast<u64>(offset) + size > video::kVramBytes) fail("read_vram: 0x{:x}+0x{:x} is outside VRAM", offset, size);
+    if (!size) return;
+    if (!destination) fail("read_vram: missing destination");
     VkCommandBuffer cmd = g.util_cmd;
     vk_check(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer");
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -641,21 +645,25 @@ void GpuComposer::read_vram(u32 offset, u32 size, u8* destination) {
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
+    VkResult submitted;
     {
         QueueGuard lock(QueueUser::composer);
-        vk_check(vkQueueSubmit(vk().queue, 1, &si, g.util_fence), "vkQueueSubmit");
+        submitted = vkQueueSubmit(vk().queue, 1, &si, g.util_fence);
     }
+    vk_check(submitted, "vkQueueSubmit");
     vk_wait_fence(g.util_fence, kWaitMs, "reading back VRAM");
-    vkResetFences(vk().device, 1, &g.util_fence);
-    vmaInvalidateAllocation(vk().vma, g.util_readback.allocation, 0, VK_WHOLE_SIZE);
+    vk_check(vkResetFences(vk().device, 1, &g.util_fence), "vkResetFences");
+    vk_check(vmaInvalidateAllocation(vk().vma, g.util_readback.allocation, 0, VK_WHOLE_SIZE), "vmaInvalidateAllocation");
     std::memcpy(destination, g.util_readback.mapped, size);
 }
 
 void GpuComposer::write_vram(u32 offset, u32 size, const u8* source) {
     Impl& g = *impl_;
     if (static_cast<u64>(offset) + size > video::kVramBytes) fail("write_vram: 0x{:x}+0x{:x} is outside VRAM", offset, size);
+    if (!size) return;
+    if (!source) fail("write_vram: missing source");
     std::memcpy(g.util_upload.mapped, source, size);
-    vmaFlushAllocation(vk().vma, g.util_upload.allocation, 0, VK_WHOLE_SIZE);
+    vk_check(vmaFlushAllocation(vk().vma, g.util_upload.allocation, 0, VK_WHOLE_SIZE), "vmaFlushAllocation");
     VkCommandBuffer cmd = g.util_cmd;
     vk_check(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer");
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -669,12 +677,14 @@ void GpuComposer::write_vram(u32 offset, u32 size, const u8* source) {
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
+    VkResult submitted;
     {
         QueueGuard lock(QueueUser::composer);
-        vk_check(vkQueueSubmit(vk().queue, 1, &si, g.util_fence), "vkQueueSubmit");
+        submitted = vkQueueSubmit(vk().queue, 1, &si, g.util_fence);
     }
+    vk_check(submitted, "vkQueueSubmit");
     vk_wait_fence(g.util_fence, kWaitMs, "writing VRAM");
-    vkResetFences(vk().device, 1, &g.util_fence);
+    vk_check(vkResetFences(vk().device, 1, &g.util_fence), "vkResetFences");
 }
 
 bool GpuComposer::mirror_equals(const u8* vram, u32& first_difference) {

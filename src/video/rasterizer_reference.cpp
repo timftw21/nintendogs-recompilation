@@ -700,7 +700,7 @@ void Renderer::render_polygon_scanline(RPoly& rp, s32 y, bool shadow_mask) {
         xcov = (l_cov >> 12) & 0x3FF;
         if (xcov == 0x3FF) xcov = 0;
     }
-    if (!l_fill) x = xlimit;
+    if (!l_fill) x = std::max(x, xlimit);
     else
         for (; x < xlimit; ++x) pixel(x, yedge | 1, true, false);
     // part 2: the inside (a wireframe polygon draws only its top and bottom rows here)

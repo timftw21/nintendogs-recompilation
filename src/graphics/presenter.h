@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -98,7 +99,7 @@ public:
         std::string present_mode;
         int width = 0, height = 0;
     };
-    Stats stats() const { return stats_; }
+    Stats stats() const { std::lock_guard guard(stats_lock_); return published_stats_; }
 
 private:
     struct InFlight {
@@ -114,7 +115,9 @@ private:
         VkFormat format = VK_FORMAT_UNDEFINED;
         VkExtent2D extent{};
         VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
-        bool vsync = true, stale = true;
+        bool vsync = true, stale = true, can_read = false;
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        Buffer window_buffer;
         std::vector<VkImage> images;
         std::vector<VkImageView> views;
         std::vector<VkSemaphore> render_done;
@@ -122,24 +125,28 @@ private:
         u32 flight_next = 0;
     };
     Target* find(int id);
-    void create_swapchain(Target& t, int w, int h, bool vsync);
+    void init();
+    void destroy();
+    static void init_flight(InFlight& f, bool acquire);
+    static void destroy_flight(InFlight& f);
+    bool create_swapchain(Target& t, const VkSurfaceCapabilitiesKHR& caps, VkExtent2D extent, bool vsync);
+    void read_screens(bool hook);
     void destroy_swapchain(Target& t);
     void destroy_target(Target& t);
     void release_finished();
     bool draw(Target& t, const View& view, bool new_frame);
-    void create_pipeline(VkFormat format);
+    VkPipeline pipeline_for(VkFormat format);
 
     PresentRing& ring_;
     std::vector<std::unique_ptr<Target>> targets_;
     int next_target_ = 1;
     VkSemaphore done_timeline_ = VK_NULL_HANDLE;
     u64 done_value_ = 0;
-    u64 hooked_frame_ = 0;
+    InFlight transfer_;
     // pipeline
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
-    VkPipeline pipeline_ = VK_NULL_HANDLE;
-    VkFormat pipeline_format_ = VK_FORMAT_UNDEFINED;
+    VkPipeline bgra_ = VK_NULL_HANDLE, rgba_ = VK_NULL_HANDLE;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkDescriptorSet sets_[PresentRing::kSlots] = {};
     // the frame on screen and the slots the presenter still holds (slot -> the done value of the last submit that read it)
@@ -155,7 +162,8 @@ private:
     std::function<void(const ScreenCapture&)> frame_hook_;
     std::function<bool(u64, int)> window_wanted_;
     std::function<void(u64, int, WindowCapture&&)> window_done_;
-    Stats stats_;
+    Stats stats_, published_stats_;
+    mutable std::mutex stats_lock_;
     PresenterOverlay* overlay_ = nullptr;
 };
 

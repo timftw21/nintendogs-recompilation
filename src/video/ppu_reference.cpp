@@ -406,6 +406,12 @@ u32 Engine::blend5(u32 a, u32 b, u32 alpha) {
     return out;
 }
 
+// Forced blank and a powered-down engine B show white, bypassing master brightness.
+u32 display_mode_for(const FrameInput& in, int engine, u32 dispcnt) {
+    if ((dispcnt & 0x80) || (engine == 1 && !(in.powcnt1 & 0x200))) return 0;
+    return (dispcnt >> 16) & (engine == 0 ? 3 : 1);
+}
+
 void Engine::line(u32 y, u32* pre, u32* px) {
     palette_ = in_.palette_versions[in_.palette_version[y]].data();
     oam_ = in_.oam_versions[in_.oam_version[y]].data();
@@ -413,8 +419,7 @@ void Engine::line(u32 y, u32* pre, u32* px) {
     const LineRegs& r = regs(y);
     const u32 dispcnt = r.w[kLwDispcnt];
     const u32 bgmode = dispcnt & 7;
-    u32 display_mode = e_ == 0 ? (dispcnt >> 16) & 3 : (dispcnt >> 16) & 1;
-    if (dispcnt & 0x80) display_mode = 0;   // forced blank (bit 7, "same as GBA"): the screen shows white like display mode 0
+    const u32 display_mode = display_mode_for(in_, e_, dispcnt);
     const bool want_graphics = display_mode == 1 || (e_ == 0 && in_.capture);
     u32 composed[kWidth] = {};
     if (want_graphics) {
@@ -476,15 +481,12 @@ void Engine::line(u32 y, u32* pre, u32* px) {
                     // effect says and whatever the window's effects bit says.
                     c = blend5(colour[0], colour[1], alpha3d[x]);
                     decision = "3D layer on top of a second target: blended with the 3D pixel's own alpha (ColorBlend5), whatever BLDCNT says";
+                } else if (layer[0] == 4 && semi && (target2 & (1u << layer[1]))) {
+                    // Like 3D, forced OBJ alpha takes priority over window effects (melonDS ColorComposite).
+                    c = semi_eva ? blend(colour[0], colour[1], semi_eva, 16 - semi_eva) : blend(colour[0], colour[1], eva, evb);
+                    decision = semi_eva ? "bitmap sprite over a second target: its own alpha (EVA = alpha + 1, EVB = 16 - EVA)" : "semi-transparent sprite over a second target: alpha blend with BLDALPHA";
                 } else if ((control & 0x20) && has_second) {
-                    if (layer[0] == 4 && semi) {
-                        if (target2 & (1u << layer[1])) {
-                            c = semi_eva ? blend(colour[0], colour[1], semi_eva, 16 - semi_eva) : blend(colour[0], colour[1], eva, evb);
-                            decision = semi_eva ? "bitmap sprite over a second target: its own alpha (EVA = alpha + 1, EVB = 16 - EVA)" : "semi-transparent sprite over a second target: alpha blend with BLDALPHA";
-                        } else {
-                            decision = "semi-transparent sprite, but the layer below is not a second target: unblended";
-                        }
-                    } else if (effect == 1) {
+                    if (effect == 1) {
                         if ((target1 & (1u << layer[0])) && (target2 & (1u << layer[1]))) {
                             c = blend(colour[0], colour[1], eva, evb);
                             decision = "alpha blend (BLDCNT effect 1) of a first target over a second target, BLDALPHA's EVA and EVB";
@@ -544,7 +546,7 @@ void Engine::line(u32 y, u32* pre, u32* px) {
         if (e_ == 0) pre[x] = want_graphics ? composed[x] : c;
         const u32 mb = r.w[kLwMasterBright];
         const u32 mb_mode = (mb >> 14) & 3;
-        if (mb_mode == 1 || mb_mode == 2) c = brightness(c, mb_mode, mb & 0x1F, true);
+        if (display_mode != 0 && (mb_mode == 1 || mb_mode == 2)) c = brightness(c, mb_mode, mb & 0x1F, true);
         px[x] = 0xFF000000u | widen6(chan(c, 0)) | (widen6(chan(c, 1)) << 8) | (widen6(chan(c, 2)) << 16);
         if (trace_ && trace_->recorded && trace_->y == static_cast<s32>(y) && trace_->x == static_cast<s32>(x)) trace_->final_pixel = px[x];
     }
@@ -555,25 +557,26 @@ void Engine::line(u32 y, u32* pre, u32* px) {
 // GBATEK, DS Video Capture and Main Memory Display Mode: DISPCAPCNT bits 0-4 EVA, 8-12 EVB, 16-17 VRAM write bank, 18-19 write offset, 20-21 size, 24 source A (0 the graphics
 // screen BG+3D+OBJ, 1 the 3D screen), 25 source B (0 VRAM, 1 the main memory FIFO), 26-27 VRAM read offset, 29-30 capture mode (0 A, 1 B, 2/3 A+B blended), 31 enable.
 // The captured data is 15-bit colour with an alpha bit (bit 15). MODEL: a line is read from source B whole, then written; 5-bit values come from the engine's 6-bit by dropping
-// the least significant bit; the capture is of the graphics screen before master brightness; the blend truncates.
+// the least significant bit; the capture is of the graphics screen before master brightness; the blend rounds to nearest (melonDS 1.1, DoCapture).
 void run_capture(const FrameInput& in, FrameOutput& out) {
     const u32 cap = in.dispcapcnt;
     const u32 eva = std::min<u32>(cap & 0x1F, 16), evb = std::min<u32>((cap >> 8) & 0x1F, 16);
     const u32 write_bank = (cap >> 16) & 3, write_offset = ((cap >> 18) & 3) * 0x8000, size = (cap >> 20) & 3, source_b = (cap >> 25) & 1;
     const u32 read_offset = ((cap >> 26) & 3) * 0x8000, mode = (cap >> 29) & 3, source_a = (cap >> 24) & 1;
     const u32 width = size == 0 ? 128 : 256, height = size == 0 ? 128 : size == 1 ? 64 : size == 2 ? 128 : 192;
-    const u32 display_bank = (in.line[0][0].w[kLwDispcnt] >> 18) & 3;
     const bool uses_b = mode != 0;
     out.vram_after_capture.assign(in.vram, in.vram + kVramBytes);
     u8* bank_write = &out.vram_after_capture[kBankOffset[write_bank]];
-    const u8* bank_read = &out.vram_after_capture[kBankOffset[display_bank]];
     for (u32 y = 0; y < height; ++y) {
+        const u32 display = in.line[0][y].w[kLwDispcnt], display_bank = (display >> 18) & 3;
+        const u32 offset = ((display >> 16) & 3) == 2 ? 0 : read_offset;
+        const u8* bank_read = &out.vram_after_capture[kBankOffset[display_bank]];
         u32 line_b[256] = {};
         if (uses_b)
             for (u32 x = 0; x < width; ++x) {
                 if (source_b) line_b[x] = in.mmem[y * 256 + x];
                 else {
-                    const u32 a = (read_offset + (y * 256 + x) * 2) & 0x1FFFF;
+                    const u32 a = (offset + (y * 256 + x) * 2) & 0x1FFFF;
                     const u32 va = kBankOffset[display_bank] + a;
                     out.vram_pages_read[(va >> 12) >> 6] |= 1ull << ((va >> 12) & 63);
                     line_b[x] = bank_read[a] | (bank_read[a + 1] << 8);
@@ -582,7 +585,7 @@ void run_capture(const FrameInput& in, FrameOutput& out) {
         for (u32 x = 0; x < width; ++x) {
             // Source A is the composed graphics screen (alpha always 1) or the 3D engine's image, whose pixels with alpha 0 are captured with alpha 0 (melonDS GPU2D_Soft.cpp
             // DoCapture: "TODO: check what happens when alpha=0").
-            const u32 a6 = source_a ? out.render3d[y * 256 + x] : out.pre_brightness[y * 256 + x];
+            const u32 a6 = mode == 1 ? 0 : source_a ? out.render3d[y * 256 + x] : out.pre_brightness[y * 256 + x];
             const u32 aa = source_a ? ((a6 >> 24) != 0 ? 1 : 0) : 1;
             const u32 ar = chan(a6, 0) >> 1, ag = chan(a6, 1) >> 1, ab = chan(a6, 2) >> 1;
             const u32 b = line_b[x], br = b & 31, bg = (b >> 5) & 31, bb = (b >> 10) & 31, balpha = b >> 15;
@@ -590,8 +593,8 @@ void run_capture(const FrameInput& in, FrameOutput& out) {
             if (mode == 0) word = (aa << 15) | ar | (ag << 5) | (ab << 10);
             else if (mode == 1) word = b;
             else {
-                const u32 r = std::min<u32>(31, (ar * aa * eva + br * balpha * evb) >> 4), g = std::min<u32>(31, (ag * aa * eva + bg * balpha * evb) >> 4),
-                          bl = std::min<u32>(31, (ab * aa * eva + bb * balpha * evb) >> 4);
+                const u32 r = std::min<u32>(31, (ar * aa * eva + br * balpha * evb + 8) >> 4), g = std::min<u32>(31, (ag * aa * eva + bg * balpha * evb + 8) >> 4),
+                          bl = std::min<u32>(31, (ab * aa * eva + bb * balpha * evb + 8) >> 4);
                 const u32 alpha = ((aa && eva > 0) || (balpha && evb > 0)) ? 1 : 0;
                 word = (alpha << 15) | r | (g << 5) | (bl << 10);
             }
@@ -607,7 +610,7 @@ void run_capture(const FrameInput& in, FrameOutput& out) {
 bool frame_uses_3d(const FrameInput& in) {
     for (u32 y = 0; y < kHeight; ++y) {
         const u32 dispcnt = in.line[0][y].w[kLwDispcnt];
-        const u32 mode = dispcnt & 0x80 ? 0 : (dispcnt >> 16) & 3;
+        const u32 mode = display_mode_for(in, 0, dispcnt);
         if (!(mode == 1 || in.capture)) continue;
         const u32 bgmode = dispcnt & 7;
         if (((dispcnt >> 8) & 1) && Engine::bg_type(0, bgmode, 0) != 0 && (Engine::bg_type(0, bgmode, 0) == 5 || (dispcnt & 8))) return true;
@@ -621,11 +624,29 @@ std::vector<std::string> frame_problems(const FrameInput& in) {
     auto add = [&](const std::string& text) {
         if (std::find(out.begin(), out.end(), text) == out.end()) out.push_back(text);
     };
+    if (!in.vram) add("missing frame VRAM");
+    if (!in.mmem.empty() && in.mmem.size() != kWidth * kHeight) add("incomplete main memory display FIFO frame");
+    if (in.maps.size() > 256 || in.palette_versions.size() > 256 || in.oam_versions.size() > 256) add("too many frame data versions");
+    for (u32 y = 0; y < kHeight; ++y) {
+        if (in.map_version[y] >= in.maps.size() || in.palette_version[y] >= in.palette_versions.size() || in.oam_version[y] >= in.oam_versions.size()) {
+            add(std::format("line {} uses a missing VRAM map, palette or OAM version", y));
+            return out;
+        }
+    }
+    if (in.polygons3d) {
+        if (in.polygons3d->size() > gx::kMaxPolygons) add("too many polygons");
+        for (const auto& p : *in.polygons3d) {
+            if (!p.nverts || p.nverts > std::size(p.v) || p.vtop >= p.nverts || p.vbot >= p.nverts) {
+                add("invalid polygon vertex count or index");
+                break;
+            }
+        }
+    }
     for (int e = 0; e < 2; ++e) {
         const char name = e == 0 ? 'A' : 'B';
         for (u32 y = 0; y < kHeight; ++y) {
             const u32 dispcnt = in.line[e][y].w[kLwDispcnt];
-            const u32 mode = dispcnt & 0x80 ? 0 : e == 0 ? (dispcnt >> 16) & 3 : (dispcnt >> 16) & 1;
+            const u32 mode = display_mode_for(in, e, dispcnt);
             const bool graphics = mode == 1 || (e == 0 && in.capture);
             const u32 bgmode = dispcnt & 7;
             if (graphics) {
@@ -638,10 +659,12 @@ std::vector<std::string> frame_problems(const FrameInput& in) {
     if (in.capture) {
         const u32 cap = in.dispcapcnt;
         const u32 write_bank = (cap >> 16) & 3, size = (cap >> 20) & 3, source_b = (cap >> 25) & 1, mode = (cap >> 29) & 3;
-        const u32 display_bank = (in.line[0][0].w[kLwDispcnt] >> 18) & 3;
-        if (size == 0) add("display capture 128 pixels wide: GBATEK does not give the line stride of the captured bitmap");
-        if (!in.map_at(0).lcdc[write_bank]) add(std::format("display capture writes VRAM bank {}, which is not allocated to LCDC", "ABCD"[write_bank]));
-        if (mode != 0 && !source_b && !in.map_at(0).lcdc[display_bank]) add(std::format("display capture reads VRAM bank {} (DISPCNT bits 18-19), which is not allocated to LCDC", "ABCD"[display_bank]));
+        const u32 height = size == 1 ? 64 : size == 3 ? 192 : 128;
+        for (u32 y = 0; y < height; ++y) {
+            const u32 display_bank = (in.line[0][y].w[kLwDispcnt] >> 18) & 3;
+            if (!in.map_at(y).lcdc[write_bank]) add(std::format("display capture writes VRAM bank {}, which is not allocated to LCDC", "ABCD"[write_bank]));
+            if (mode != 0 && !source_b && !in.map_at(y).lcdc[display_bank]) add(std::format("display capture reads VRAM bank {} (DISPCNT bits 18-19), which is not allocated to LCDC", "ABCD"[display_bank]));
+        }
         if (mode != 0 && source_b && in.mmem.empty()) add("display capture from the main memory FIFO with no FIFO data in the frame");
     }
     return out;

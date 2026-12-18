@@ -27,15 +27,21 @@ public:
     GpuComposer(const GpuComposer&) = delete;
     GpuComposer& operator=(const GpuComposer&) = delete;
 
-    struct Result {
-        double cpu_seconds = 0;         // recording, submitting and, with a readback, waiting for the frame
-        // The newest frame whose GPU results were collected by this call: the frame two submissions back (its slot is reused now) or, with a readback, this frame.
-        u64 collected_frame = 0;        // 0: none yet
+    struct FrameResult {
+        u64 collected_frame = 0;
         u32 flags = 0;                  // video::Flag bits the composition raised on that frame (data-dependent problems)
         u32 sprite_limit_lines[2] = {};
         double gpu_seconds = 0;         // the GPU time of that frame's passes
         double gpu3d_seconds = 0;       // of which the 3D engine's three passes
     };
+    struct Result {
+        double cpu_seconds = 0;
+        // A synchronous readback can retire both outstanding frames as well as the current one.
+        FrameResult frames[3];
+        u32 count = 0;
+    };
+    // Collect outstanding diagnostics in submission order, including the last frames of a run.
+    Result finish();
     // Composes one frame (`frame` names it in diagnostics). `dirty_pages`: the 4 KiB pages of in.vram that differ from what the mirror holds (the first call uploads everything).
     // The frame must have no video::frame_problems. With `out`, waits (with a time limit) and reads back the screens, the composed engine A before brightness and, after a capture,
     // the whole VRAM array.
