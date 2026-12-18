@@ -124,6 +124,8 @@ std::vector<float> synthesise(const AudioOptions& o) {
 
 int command_audio(const InstallPaths& paths, const AudioOptions& o, const RunOptions& run_options, JsonWriter& result) {
     if (!o.make_clip.empty()) {
+        if (!(o.seconds >= 0 && o.seconds < (1ull << 30) / (6.0 * kClipRate)) || !(o.level >= 0 && o.level <= 1) ||
+            !(o.hz >= 0 && o.hz <= kClipRate / 2)) fail("invalid duration, level or frequency for a 16 kHz clip");
         const std::vector<float> clip = synthesise(o);
         std::vector<s16> pcm(clip.size());
         for (size_t i = 0; i < clip.size(); ++i) pcm[i] = static_cast<s16>(std::lround(std::clamp(clip[i], -1.0f, 1.0f) * 32767.0f));
@@ -138,23 +140,20 @@ int command_audio(const InstallPaths& paths, const AudioOptions& o, const RunOpt
         return 0;
     }
     if (!o.analyse.empty()) {
-        std::vector<float> mono;
+        std::vector<s16> stereo;
         u32 rate = 0;
-        if (!read_wav_mono(utf8_path(o.analyse), mono, rate)) fail("{} is not a 16-bit PCM WAV", o.analyse);
-        std::vector<s16> stereo(mono.size() * 2);
-        for (size_t i = 0; i < mono.size(); ++i) stereo[2 * i] = stereo[2 * i + 1] = static_cast<s16>(std::lround(std::clamp(mono[i] * 2.0f, -1.0f, 1.0f) * 32767.0f));   // read_wav_mono halves the sum of the channels
+        if (!read_wav_stereo(utf8_path(o.analyse), stereo, rate)) fail("{} is not a valid 16-bit PCM WAV", o.analyse);
         result.field("file", o.analyse).field("rate_in_file", rate);
         JsonWriter a;
-        audio_analyse(stereo, a, rate);
+        audio_analyse(stereo, a, rate, false);
         result.key("analysis").json(a.text());
         return 0;
     }
     // Render: the run's mixer output, and with --mic what the game read from the microphone.
     RunOptions r = run_options;
     const fs::path out = o.out.empty() ? paths.local / "audio" / "render.wav" : utf8_path(o.out);
-    std::filesystem::create_directories(out.parent_path());
-    r.audio_wav = out.string();
-    if (o.mic) r.mic_wav = (out.parent_path() / (out.stem().string() + ".mic.wav")).string();
+    r.audio_wav = display(out);
+    if (o.mic) r.mic_wav = display(fs::path(out).replace_extension(".mic.wav"));
     const int code = command_run(paths, r, result);
     return code;
 }

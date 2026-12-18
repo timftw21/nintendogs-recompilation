@@ -19,11 +19,15 @@ u32 timer_counter(const Machine& m, int cpu, int n);
 
 // DMA channels that wait for a start event: 1 VBlank, 2 HBlank, 3 the start of a display line, 4 main memory display, 5 the DS card, 7 the geometry FIFO.
 void dma_trigger(Machine& m, int mode);
+void dma_display_start(Machine& m, u32 line);
 // The card's data-ready: the channels in the DS card start mode (timing 5 on the ARM9, 2 on the ARM7) move one word each.
 void dma_trigger_card(Machine& m);
 
 void math_reset();
 void math_counts(u64& divisions, u64& roots);  // the divider and square-root unit's state (one machine at a time)
+
+// Both SPI controllers divide the system clock by 8, 16, 32 or 64 for each of eight bits.
+constexpr u32 spi_byte_cycles(u16 control) { return 64u << (control & 3); }
 
 // SPI (ARM7) transfers, the sound mixer and the card bus finish their steps here.
 void spi_event(Machine& m, u64 time);
@@ -49,8 +53,6 @@ void touch_adc_from_position(float x, float y, u16& adc_x, u16& adc_y);
 void touch_set_position(Machine& m, bool down, float x, float y);
 // A touch controller conversion exactly as the ARM7's SPI would deliver it: the control byte for `channel`, then the two bytes that carry the 12-bit result. Used by `touch --sweep`.
 u16 touch_convert_channel(Machine& m, u32 channel);
-// Writes the backup image to `file` if the game changed it.
-void card_save_flush(Machine& m, const std::filesystem::path& file);
 
 // The ARM7's serial devices and the RTC (system/arm7.cpp).
 struct Arm7State {
@@ -82,6 +84,7 @@ struct Arm7State {
     u8 rtc_buffer[7] = {};
     int rtc_buffer_at = 0;
     u8 rtc_status1 = 0, rtc_status2 = 0, rtc_free = 0, rtc_adjust = 0, rtc_alarm1[3] = {}, rtc_alarm2[3] = {}, rtc_int1_freq = 0;
+    u8 rtc_weekday_offset = 0;  // the weekday is a separately writable modulo-seven counter
     s64 rtc_offset_seconds = 0;     // set by a write of the date and time
     u16 rcnt = 0x8000;
 };
@@ -122,6 +125,7 @@ struct GeometryState {
     u8 current_cmd = 0;
     // the engine
     u64 engine_time = 0;        // when it finishes what it has started
+    u32 stack_queued = 0, test_queued = 0;
     u64 stack_busy_until = 0;
     u64 event_time = 0;         // the next Geometry event already scheduled (0: none)
     // the geometry engine proper (video/geometry.cpp): matrices, vertices, lighting, polygons, the test results; GXSTAT's stack bits come from it
@@ -172,7 +176,8 @@ struct CardState {
     int flash_address_bytes = 0;
     bool write_enable = false, write_in_progress = false;
     u64 write_seq = 0;
-    std::vector<u8> page;       // the bytes of a page write or program in flight
+    u8 page[256] = {};  // the flash's circular page buffer
+    u32 page_bytes = 0;
     u32 page_start = 0;
     bool deep_power_down = false;
 };

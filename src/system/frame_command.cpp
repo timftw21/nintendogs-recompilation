@@ -4,6 +4,7 @@
 #include <map>
 
 #include "common/file.h"
+#include "system/hints.h"
 #include "video/ppu_reference.h"
 #include "video/rasterizer.h"
 #include "video/snapshot.h"
@@ -74,12 +75,13 @@ int engine_of(const FrameInput& in, const std::string& screen) {
     fail("frame: --pixel wants top, bottom, a or b first, not '{}'", screen);
 }
 
-void trace_pixel(JsonWriter& j, FrameInput& in, const std::string& spec) {
+bool trace_pixel(JsonWriter& j, FrameInput& in, const std::string& spec) {
     const size_t c1 = spec.find(','), c2 = c1 == std::string::npos ? c1 : spec.find(',', c1 + 1);
     if (c2 == std::string::npos) fail("frame: --pixel wants screen,x,y (for example top,128,96)");
     const int engine = engine_of(in, spec.substr(0, c1));
-    const int x = std::atoi(spec.substr(c1 + 1, c2 - c1 - 1).c_str()), y = std::atoi(spec.substr(c2 + 1).c_str());
-    if (x < 0 || x > 255 || y < 0 || y > 191) fail("frame: the pixel {},{} is outside 256x192", x, y);
+    const u64 px = parse_number(spec.substr(c1 + 1, c2 - c1 - 1)), py = parse_number(spec.substr(c2 + 1));
+    if (px >= kWidth || py >= kHeight) fail("frame: the pixel {},{} is outside 256x192", px, py);
+    const int x = static_cast<int>(px), y = static_cast<int>(py);
     Trace2D t2;
     t2.engine = engine, t2.x = x, t2.y = y;
     Trace3D t3;
@@ -90,13 +92,14 @@ void trace_pixel(JsonWriter& j, FrameInput& in, const std::string& spec) {
     if (!out.problems.empty()) {
         j.key("problems").begin_array();
         for (const std::string& p : out.problems) j.value(p);
-        j.end_array();
+        j.end_array().end_object();
+        return false;
     }
     if (!t2.recorded) {
         j.field("composed", false).field("why", "the engine does not compose graphics on this line (display mode 0, 2 or 3, or forced blank)");
         j.field("final_pixel", hex(out.screen[engine][y * kWidth + x]));
         j.end_object();
-        return;
+        return true;
     }
     j.field("dispcnt", hex(t2.dispcnt)).field("window_control", hex(t2.window_control)).field("bldcnt", hex(t2.bldcnt)).field("bldalpha", hex(t2.bldalpha)).field("bldy", t2.bldy).field("master_bright", hex(t2.master_bright));
     j.key("layers").begin_array();
@@ -126,6 +129,7 @@ void trace_pixel(JsonWriter& j, FrameInput& in, const std::string& spec) {
         j.end_array().end_object();
     }
     j.end_object();
+    return true;
 }
 
 }  // namespace
@@ -136,8 +140,7 @@ int command_frame(const InstallPaths&, const FrameOptions& options, JsonWriter& 
     FrameInput& in = *snap.input;
     result.field("capture", options.directory).field("frame", snap.frame).field("virtual_cycle", snap.cycle).field("register_writes_on_visible_lines", snap.log_writes);
     if (!options.pixel.empty()) {
-        trace_pixel(result, in, options.pixel);
-        return 0;
+        return trace_pixel(result, in, options.pixel) ? 0 : 1;
     }
     result.field("powcnt1", hex(in.powcnt1)).field("upper_screen_engine", ((in.powcnt1 >> 15) & 1) ? "A" : "B").field("dispcapcnt", hex(in.dispcapcnt)).field("display_capture_runs", in.capture);
     result.field("palette_versions", in.palette_versions.size()).field("oam_versions", in.oam_versions.size()).field("vram_map_versions", in.maps.size());

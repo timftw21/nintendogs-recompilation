@@ -1,6 +1,7 @@
 #pragma once
 // Frame lists for options such as --screenshots and --frames: a comma list of N, A-B and A-B/STEP (frame numbers count from 1, as VBlanks do).
 
+#include <charconv>
 #include <set>
 #include <string>
 
@@ -18,22 +19,23 @@ inline std::set<u64> parse_frame_list(const std::string& text, const char* optio
         at = end + 1;
         if (item.empty()) continue;
         const size_t dash = item.find('-'), slash = item.find('/');
-        char* stop = nullptr;
-        const u64 a = std::strtoull(item.c_str(), &stop, 0);
-        u64 b = a, step = 1;
-        bool ok = stop && a >= 1 && (*stop == 0 || *stop == '-');
-        if (ok && dash != std::string::npos) {
-            const std::string upper = item.substr(dash + 1, slash == std::string::npos ? std::string::npos : slash - dash - 1);
-            b = std::strtoull(upper.c_str(), &stop, 0);
-            ok = stop && *stop == 0 && !upper.empty() && b >= a;
-            if (ok && slash != std::string::npos) {
-                const std::string s = item.substr(slash + 1);
-                step = std::strtoull(s.c_str(), &stop, 0);
-                ok = stop && *stop == 0 && !s.empty() && step >= 1;
-            }
+        auto number = [&](std::string_view field) {
+            const bool hex = field.starts_with("0x") || field.starts_with("0X");
+            if (hex) field.remove_prefix(2);
+            u64 n = 0;
+            const auto [p, ec] = std::from_chars(field.data(), field.data() + field.size(), n, hex ? 16 : 10);
+            if (ec != std::errc{} || p != field.data() + field.size() || !n) fail("{}: invalid frame list item '{}'", option, item);
+            return n;
+        };
+        const std::string_view range(item);
+        const u64 a = number(range.substr(0, dash));
+        const u64 b = dash == item.npos ? a : number(range.substr(dash + 1, slash - dash - 1));
+        const u64 step = slash == item.npos ? 1 : number(range.substr(slash + 1));
+        if (b < a || (b - a) / step >= (1ull << 30) / (sizeof(u64) + 3 * sizeof(void*))) fail("{}: reversed or oversized frame range '{}'", option, item);
+        for (u64 f = a;; f += step) {
+            frames.insert(f);
+            if (step > b - f) break;
         }
-        if (!ok) fail("{}: '{}' is not a frame, a range A-B or a range with a step A-B/STEP (frames count from 1)", option, item);
-        for (u64 f = a; f <= b; f += step) frames.insert(f);
     }
     return frames;
 }

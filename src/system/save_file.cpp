@@ -12,6 +12,8 @@
 #ifdef _WIN32
 #include <io.h>
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace ndogs {
@@ -19,19 +21,24 @@ namespace ndogs {
 std::vector<u8> save_load(const fs::path& file, bool must_exist) {
     std::error_code ec;
     if (!fs::exists(file, ec)) {
+        if (ec) fail("cannot check the save {}: {}", display(file), ec.message());
         if (must_exist) fail("the save {} does not exist", display(file));
         return std::vector<u8>(kSaveBytes, 0xFF);
     }
-    std::vector<u8> bytes = read_file(file);
-    if (bytes.size() != kSaveBytes)
-        fail("{} is {} bytes: this game's backup chip is a 2 Mbit flash, a raw .sav of exactly {} bytes (flash cart and emulator .sav files are that; a file with a header or footer, as some emulators' own formats have, is not)", display(file), bytes.size(), kSaveBytes);
+    const InputFile input(file);
+    if (input.size() != kSaveBytes)
+        fail("{} is {} bytes: this game's backup chip is a 2 Mbit flash, a raw .sav of exactly {} bytes (flash cart and emulator .sav files are that; a file with a header or footer, as some emulators' own formats have, is not)", display(file), input.size(), kSaveBytes);
+    std::vector<u8> bytes(kSaveBytes);
+    input.read(0, bytes);
     return bytes;
 }
 
 void save_import(const fs::path& from, const fs::path& to) {
     const std::vector<u8> image = save_load(from, true);
     std::error_code ec;
-    if (fs::exists(to, ec)) {
+    const bool exists = fs::exists(to, ec);
+    if (ec) fail("cannot check the current save {}: {}", display(to), ec.message());
+    if (exists) {
         fs::copy_file(to, fs::path(to).concat(".bak"), fs::copy_options::overwrite_existing, ec);
         if (ec) fail("the save in use ({}) could not be kept as .bak: {}", display(to), ec.message());
     }
@@ -40,7 +47,9 @@ void save_import(const fs::path& from, const fs::path& to) {
 
 void save_write_atomic(const fs::path& file, const std::vector<u8>& image) {
     std::error_code ec;
-    fs::create_directories(file.parent_path(), ec);
+    if (image.size() != kSaveBytes) fail("cannot replace {} with a {}-byte save", display(file), image.size());
+    if (file.has_parent_path()) fs::create_directories(file.parent_path(), ec);
+    if (ec) fail("cannot create the save folder for {}: {}", display(file), ec.message());
     const fs::path temp = fs::path(file).concat(".tmp");
     {
         FILE* f = nullptr;
@@ -50,19 +59,28 @@ void save_write_atomic(const fs::path& file, const std::vector<u8>& image) {
         f = std::fopen(temp.c_str(), "wb");
 #endif
         if (!f) fail("cannot write {}", display(temp));
-        const size_t n = std::fwrite(image.data(), 1, image.size(), f);
-        std::fflush(f);
+        bool ok = std::fwrite(image.data(), 1, image.size(), f) == image.size() && std::fflush(f) == 0;
 #ifdef _WIN32
-        FlushFileBuffers(reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(f))));
+        if (ok) ok = FlushFileBuffers(reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(f)))) != 0;
+#else
+        if (ok) ok = fsync(fileno(f)) == 0;
 #endif
-        std::fclose(f);
-        if (n != image.size()) fail("short write to {}", display(temp));
+        if (std::fclose(f) != 0 || !ok) {
+            fs::remove(temp, ec);
+            fail("cannot write and flush {}", display(temp));
+        }
     }
 #ifdef _WIN32
-    if (!MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) fail("cannot move {} over {} (error {})", display(temp), display(file), GetLastError());
+    if (!MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        ec = std::error_code(static_cast<int>(GetLastError()), std::system_category());
 #else
-    fs::rename(temp, file);
+    fs::rename(temp, file, ec);
 #endif
+    if (ec) {
+        std::error_code ignored;
+        fs::remove(temp, ignored);
+        fail("cannot replace {}: {}", display(file), ec.message());
+    }
 }
 
 SaveWriter::SaveWriter(fs::path file, u32 first_backoff_ms, u32 max_backoff_ms) : file_(std::move(file)), first_backoff_ms_(first_backoff_ms), max_backoff_ms_(max_backoff_ms) {
@@ -93,10 +111,11 @@ void SaveWriter::request(const std::vector<u8>& image) {
     cv_.notify_all();
 }
 
-void SaveWriter::poll(Machine& m) {
+void SaveWriter::poll(Machine& m, bool final) {
     CardState& c = *m.card;
     // Only between sequences: a page program or an erase takes effect when the chip is deselected, and the state is idle again then.
-    if (c.save_dirty && c.flash == CardState::Flash::idle) {
+    // At shutdown only committed changes live in save. Any unfinished command is still in the page buffer.
+    if (c.save_dirty && (final || c.flash == CardState::Flash::idle)) {
         request(c.save);
         c.save_dirty = false;
     }
@@ -148,9 +167,8 @@ void SaveWriter::run() {
                 have_retry_ = !final_attempt && !stop_;
                 text = e.what();
             }
-            std::println(stderr, "save: NOT written: {} (trying again in {} ms)", text, backoff);
-            std::error_code ec;
-            fs::remove(fs::path(file_).concat(".tmp"), ec);
+            if (final_attempt) std::println(stderr, "save: NOT written: {}", text);
+            else std::println(stderr, "save: NOT written: {} (trying again in {} ms)", text, backoff);
             backoff = std::min(backoff * 2, max_backoff_ms_);
             if (final_attempt) return;
         }

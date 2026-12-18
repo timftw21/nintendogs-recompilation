@@ -16,23 +16,29 @@ CardState& C(Machine& m) { return *m.card; }
 
 enum Kind : u8 { kNone, kHeader, kChipId, kDummy, kRead };
 
-[[noreturn]] void card_stop(Machine& m, u32 address, u32 width, u32 value, const char* text) {
+[[noreturn]] void card_stop(Machine& m, u32 address, u32 width, u32 value, const char* text, int cpu = -1) {
     StopDetail d;
     d.address = address;
     d.width = width;
     d.value = value;
     d.text = text;
-    guest_stop(*m.ctx[(m.exmemcnt >> 11) & 1], StopReason::UnimplementedRegisterBit, d);
+    guest_stop(*m.ctx[cpu < 0 ? (m.exmemcnt >> 11) & 1 : cpu], StopReason::UnimplementedRegisterBit, d);
 }
 
 // EXMEMCNT bit 11 gives the slot to the ARM7 (1) or the ARM9 (0).
 void require_owner(Machine& m, int cpu, u32 address, u32 width, u32 value) {
-    if (static_cast<int>((m.exmemcnt >> 11) & 1) != cpu) card_stop(m, address, width, value, "the CPU does not own the card slot (EXMEMCNT bit 11)");
+    if (static_cast<int>((m.exmemcnt >> 11) & 1) != cpu) card_stop(m, address, width, value, "the CPU does not own the card slot (EXMEMCNT bit 11)", cpu);
 }
 
 u32 clock_divider(const CardState& c) { return (c.romctrl >> 27) & 1 ? 8 : 5; }  // the card clock: 33.51 MHz / 5 = 6.7 MHz, or / 8 = 4.2 MHz
 
 // ---- the ROM side ----------------------------------------------------------------------------------------------------------------------
+
+// ROMCTRL gap 2 precedes each 512-byte sector, including the first.
+u32 word_cycles(const CardState& c) {
+    const u32 gap = c.delivered % 128 == 0 ? (c.romctrl >> 16) & 0x3F : 0;
+    return (4 + gap) * clock_divider(c);
+}
 
 void finish_block(Machine& m) {
     CardState& c = C(m);
@@ -78,7 +84,7 @@ void start_block(Machine& m, int cpu, u32 value) {
     ++m.stats.card_blocks;
     observe_card_block(m);
     const u32 gap1 = value & 0x1FFF;
-    const u64 delay = static_cast<u64>(8 + gap1 + (c.block_bytes ? 4 : 0)) * clock_divider(c);  // the eight command bytes, gap 1, then the first word's four clocks
+    const u64 delay = (8 + gap1) * clock_divider(c) + (c.block_bytes ? word_cycles(c) : 0);
     m.schedule(m.now + delay, EventKind::Card, 0);
 }
 
@@ -113,10 +119,10 @@ void romctrl_write(Machine& m, int cpu, u32 a, u32 v) {
     CardState& c = C(m);
     require_owner(m, cpu, a, 4, v);
     if (v & 0x8000) card_stop(m, a, 4, v, "ROMCTRL bit 15 (apply the KEY2 seed): the KEY2 generator is not modelled, the ROM data is plain");
-    const u32 keep = v & 0x7F7FFFFF;
+    const u32 keep = (v & 0x7F7FFFFF) | (c.romctrl & 0x20000000);  // RESB cannot be cleared by software
     if (c.busy) return;  // the control is locked while a block transfers
     c.romctrl = keep;
-    if (v & 0x80000000u) start_block(m, cpu, v);
+    if (v & 0x80000000u) start_block(m, cpu, v | keep);
 }
 
 u32 data_read(Machine& m, int cpu, u32 a) {
@@ -128,7 +134,7 @@ u32 data_read(Machine& m, int cpu, u32 a) {
     c.word_ready = false;
     ++c.delivered;
     if (c.delivered * 4 >= c.block_bytes) finish_block(m);
-    else m.schedule(m.now + 4ull * clock_divider(c), EventKind::Card, 1);
+    else m.schedule(m.now + word_cycles(c), EventKind::Card, 1);
     m.note_change();
     return v;
 }
@@ -152,7 +158,7 @@ u8 flash_transfer(Machine& m, u8 in) {
             c.flash_command = in;
             c.flash_address = 0;
             c.flash_address_bytes = 0;
-            c.page.clear();
+            c.page_bytes = 0;
             if (c.deep_power_down && in != 0xAB) {
                 c.flash = CardState::Flash::ignore;
                 return 0;
@@ -190,7 +196,11 @@ u8 flash_transfer(Machine& m, u8 in) {
                 c.flash_address = (c.flash_address + 1) % static_cast<u32>(c.save.size());
                 return v;
             }
-            if (c.flash_command == 0x0A || c.flash_command == 0x02) c.page.push_back(in);
+            if (c.flash_command == 0x0A || c.flash_command == 0x02) {
+                c.page[(c.page_start + c.page_bytes) & 0xFF] = in;
+                if (c.page_bytes < 256) ++c.page_bytes;
+                else c.page_start = (c.page_start & ~0xFFu) | ((c.page_start + 1) & 0xFF);
+            }
             return 0;
         case CardState::Flash::status: return static_cast<u8>((c.write_enable ? 2 : 0) | (c.write_in_progress ? 1 : 0));
     }
@@ -205,12 +215,13 @@ void flash_deselect(Machine& m) {
         switch (c.flash_command) {
             case 0x0A:
             case 0x02:
-                if (c.flash_address_bytes == 3 && !c.page.empty()) {
-                    if (c.flash_command == 0x0A) std::memset(&c.save[page], 0xFF, 256);  // PW: erase the page, then write
-                    u32 at = c.page_start;
-                    for (const u8 b : c.page) {
-                        c.save[at] = static_cast<u8>(c.save[at] & b);  // programming only clears bits
-                        at = page + ((at + 1) & 0xFF);                  // a write wraps within its page
+                if (c.flash_address_bytes == 3 && c.page_bytes) {
+                    // M45PE20 sections 6.7-6.8: PW preserves untouched bytes, PP can only clear bits.
+                    for (u32 i = 0; i < c.page_bytes; ++i) {
+                        const u32 offset = (c.page_start + i) & 0xFF;
+                        u8& byte = c.save[page + offset];
+                        if (c.flash_command == 0x0A) byte = c.page[offset];
+                        else byte &= c.page[offset];
                     }
                     c.save_dirty = true;
                     ++m.stats.backup_programs;
@@ -222,6 +233,7 @@ void flash_deselect(Machine& m) {
                 if (c.flash_address_bytes == 3) {
                     std::memset(&c.save[page], 0xFF, 256);
                     c.save_dirty = true;
+                    ++m.stats.backup_erases;
                     c.write_enable = false;
                     flash_busy_for(m, 10 * kMasterClockHz / 1000);  // typical 10 ms
                 }
@@ -229,6 +241,7 @@ void flash_deselect(Machine& m) {
             case 0xD8:
                 if (c.flash_address_bytes == 3) {
                     std::memset(&c.save[c.page_start & ~0xFFFFu], 0xFF, 0x10000);
+                    ++m.stats.backup_erases;
                     c.save_dirty = true;
                     c.write_enable = false;
                     flash_busy_for(m, kMasterClockHz);  // typical 1 s
@@ -249,7 +262,7 @@ void auxcnt_write(Machine& m, int cpu, u32 a, u32 v) {
     require_owner(m, cpu, a, 2, v);
     const u16 old = c.auxcnt;
     c.auxcnt = static_cast<u16>(v & 0xE043);
-    if ((old & 0x8000) && !(c.auxcnt & 0x8000)) flash_deselect(m);
+    if ((old & 0xA000) == 0xA000 && (c.auxcnt & 0xA000) != 0xA000) flash_deselect(m);
 }
 
 u32 auxdata_read(Machine& m, int cpu, u32 a) {
@@ -265,8 +278,7 @@ void auxdata_write(Machine& m, int cpu, u32 a, u32 v) {
     c.spi_in = flash_transfer(m, static_cast<u8>(v));
     if (!((c.auxcnt >> 6) & 1)) flash_deselect(m);  // hold clear: the chip select is released after this byte
     c.spi_busy = true;
-    static constexpr u32 kBaud[4] = {4'000'000, 2'000'000, 1'000'000, 524'288};
-    m.schedule(m.now + 8ull * ((kMasterClockHz + kBaud[c.auxcnt & 3] / 2) / kBaud[c.auxcnt & 3]), EventKind::Card, 2);
+    m.schedule(m.now + spi_byte_cycles(c.auxcnt), EventKind::Card, 2);
 }
 
 }  // namespace
@@ -292,12 +304,6 @@ void card_event(Machine& m, u32 arg, u64) {
             m.note_change();
             break;
     }
-}
-
-void card_save_flush(Machine& m, const fs::path& file) {
-    CardState& c = C(m);
-    if (c.save_dirty) write_file(file, c.save);
-    c.save_dirty = false;
 }
 
 void register_card(std::vector<IoReg>& regs) {

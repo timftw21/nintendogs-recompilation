@@ -125,7 +125,8 @@ std::string Machine::remap_arm9() {
         const u32 base = reg & 0xFFFFF000u;
         const u64 size = 512ull << ((reg >> 1) & 0x1F);
         if (size < piece) return std::format("the {} region is {} bytes, smaller than the {} physical bytes: not modelled", name, size, piece);
-        const u64 end = std::min<u64>(static_cast<u64>(base) + size, 0x100000000ull);
+        const u64 end = static_cast<u64>(base) + size;
+        if (end > 0x10000000) return std::format("the {} region reaches outside the machine's mapped zones", name);
         if (base & (piece - 1)) return std::format("the {} base 0x{:08x} is not a multiple of its {} bytes: not modelled", name, base, piece);
         cut(all, base, end);
         add_mirrors(all, base, static_cast<u32>(end), piece, phys_off, piece);

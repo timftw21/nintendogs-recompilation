@@ -26,9 +26,10 @@ float mic_noise(u32 seed, u64 index) {
 }
 
 void Mic::play_clip(u64 start_cycle, std::shared_ptr<const MicClip> clip, float gain) {
+    if (!clip || !clip->rate) fail("microphone clip has no sample rate");
     Event e;
     e.start = start_cycle;
-    e.end = start_cycle + static_cast<u64>(static_cast<double>(clip->samples.size()) * static_cast<double>(kCyclesPerSecond) / static_cast<double>(clip->rate));
+    e.end = start_cycle + (clip->samples.size() * kCyclesPerSecond + clip->rate - 1) / clip->rate;
     e.clip = std::move(clip);
     e.gain = gain;
     events_.push_back(std::move(e));
@@ -94,8 +95,7 @@ float Mic::signal(u64 cycle) {
 }
 
 u16 Mic::convert(u64 cycle, bool amplifier_on, unsigned gain_step) {
-    conversions_.fetch_add(1, std::memory_order_relaxed);
-    if (!first_) first_ = cycle;
+    if (conversions_.fetch_add(1, std::memory_order_relaxed) == 0) first_ = cycle;
     last_.store(cycle, std::memory_order_relaxed);
     float counts = 0.0f;
     const float s = signal(cycle);   // the clock moves through the clips whether or not the amplifier is on

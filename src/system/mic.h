@@ -65,7 +65,7 @@ public:
     // True while the game is sampling: a conversion within `window` cycles before `now` (the machine's clock).
     bool sampling(u64 now, u64 window = kCyclesPerSecond / 4) const {
         const u64 last = last_.load(std::memory_order_relaxed);
-        return last != 0 && now >= last && now - last <= window;
+        return conversions() != 0 && now >= last && now - last <= window;
     }
     float peak_since_last_poll() { return peak_.exchange(0.0f, std::memory_order_relaxed); }   // the meter: the largest |counts - 800h| / 800h since the last call
     u64 clipped_conversions() const { return clipped_.load(std::memory_order_relaxed); }

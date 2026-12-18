@@ -303,12 +303,15 @@ std::vector<Note> notes_of(const std::vector<SoundLogRecord>& log, bool theirs, 
         if (r.kind() != (theirs ? kLogWrite : kLogAccess) || r.step > up_to_step || r.a < 0x04000400 || r.a >= 0x04000500) continue;
         const u32 channel = (r.a >> 4) & 15, offset = r.a & 15, w = r.width();
         auto part = [&](u32 reg_offset, u32 reg_width, u32& into) {
-            if (offset <= reg_offset && offset + w >= reg_offset + reg_width) into = (r.b >> (8 * (reg_offset - offset))) & (reg_width == 4 ? 0xFFFFFFFFu : 0xFFFFu);
+            for (u32 at = std::max(offset, reg_offset); at < std::min(offset + w, reg_offset + reg_width); ++at) {
+                const u32 shift = 8 * (at - reg_offset);
+                into = (into & ~(0xFFu << shift)) | (((r.b >> (8 * (at - offset))) & 0xFF) << shift);
+            }
         };
         part(8, 2, timer[channel]), part(10, 2, loop[channel]), part(12, 4, length[channel]);
         if (offset < 4) {   // SOUNDxCNT: the program writes it in pieces (the SDK stores the word, then sets the start bit with a byte store)
             const bool was_started = (cnt[channel] & 0x80000000u) != 0;
-            for (u32 i = 0; i < w && offset + i < 4; ++i) cnt[channel] = (cnt[channel] & ~(0xFFu << (8 * (offset + i)))) | (((r.b >> (8 * i)) & 0xFF) << (8 * (offset + i)));
+            part(0, 4, cnt[channel]);
             if (!was_started && (cnt[channel] & 0x80000000u)) notes.push_back({r.step, channel, cnt[channel], timer[channel], loop[channel], length[channel]});
         }
     }

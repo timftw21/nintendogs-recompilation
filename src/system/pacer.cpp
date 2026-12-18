@@ -20,8 +20,12 @@ constexpr s64 kMaxLagNs = 250'000'000;       // past this the clock is moved on
 #ifdef _WIN32
 // A high-resolution waitable timer (Windows 10 1803 and later; otherwise the timer's ordinary 1 ms or coarser resolution and a spin for the end).
 HANDLE timer() {
-    static thread_local HANDLE t = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-    return t;
+    struct Timer {
+        HANDLE handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        ~Timer() { if (handle) CloseHandle(handle); }
+    };
+    static thread_local Timer t;
+    return t.handle;
 }
 #endif
 
@@ -48,10 +52,10 @@ void Pacer::start(bool paced) {
     paced_ = paced;
     origin_ns_.store(now_ns(), std::memory_order_release);
     horizon_ns_ = 0;
-    started_.store(true, std::memory_order_release);
     lateness_us_.clear();
     published_.store(0, std::memory_order_release);
     lateness_us_.reserve(1 << 20);
+    started_.store(true, std::memory_order_release);
 }
 
 s64 Pacer::ns_from_virtual(u64 cycles) const {
@@ -118,13 +122,14 @@ void Pacer::pause() {
 }
 
 void Pacer::resume() {
-    if (!paused_.exchange(false)) return;
+    if (!paused_.load(std::memory_order_acquire)) return;
     origin_ns_.fetch_add(now_ns() - paused_at_, std::memory_order_acq_rel);   // the paused time is not the guest's
+    paused_.store(false, std::memory_order_release);
 }
 
 Pacer::Stats Pacer::stats() const {
     Stats s;
-    s.vblanks = lateness_us_.size();
+    s.vblanks = vblank_count();
     s.resyncs = resyncs_;
     for (int i = 0; i < 5; ++i) s.worst[i] = {worst_[i].vblank, static_cast<double>(worst_[i].us)};
     s.waits = waits_;

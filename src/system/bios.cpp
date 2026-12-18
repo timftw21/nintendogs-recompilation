@@ -203,24 +203,19 @@ void bios_swi(Machine& m, Context& c, u32 number, u32 comment, u32 pc) {
                 break;
             }
             const u32 unit = word ? 4 : 2;
-            const u32 bytes = count * unit;
             const u32 s = src & ~(unit - 1), d = dst & ~(unit - 1);
             // The ARM7's BIOS rejects a source that starts in the BIOS area (0..0x3FFF): it does nothing (GBATEK, BIOS Memory Copy).
             if (idx == 1 && s < 0x4000) break;
-            u8* from = arena_ptr(cpu, s);
-            u8* to = arena_ptr(cpu, d);
-            if (fill) {
-                if (word) {
-                    u32 v;
-                    std::memcpy(&v, from, 4);
-                    for (u32 i = 0; i < count; ++i) std::memcpy(to + i * 4, &v, 4);
-                } else {
-                    u16 v;
-                    std::memcpy(&v, from, 2);
-                    for (u32 i = 0; i < count; ++i) std::memcpy(to + i * 2, &v, 2);
+            // The BIOS transfers forward, one unit at a time. A later read can see an earlier store.
+            u32 value = 0;
+            for (u32 i = 0; i < count; ++i) {
+                const u32 from = s + i * unit, to = d + i * unit;
+                if (!fill || i == 0) {
+                    if (layout::is_io(from)) value = m.io_read(c, from, unit, pc);
+                    else std::memcpy(&value, arena_ptr(cpu, from), unit);
                 }
-            } else {
-                std::memmove(to, from, bytes);
+                if (layout::is_io(to)) m.io_write(c, to, unit, value, pc);
+                else std::memcpy(arena_ptr(cpu, to), &value, unit);
             }
             break;
         }

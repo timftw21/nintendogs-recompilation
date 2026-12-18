@@ -124,7 +124,7 @@ void device_selftests(const CheckFn& check) {
         t.wr(Cpu::arm9, 0x02000400, 0x01020304);
         t.w(0, 0x040000B0, 4, 0x02000400);
         t.w(0, 0x040000B4, 4, 0x02000500);
-        t.w(0, 0x040000B8, 4, 0x90000001);  // VBlank start (bits 12-13 = 1), 1 word, 16-bit units? bit 10 clear: two bytes
+        t.w(0, 0x040000B8, 4, 0x88000001);  // ARM9 VBlank start (bits 27-29 = 1), one halfword
         const bool waiting = t.rd(Cpu::arm9, 0x02000500) == 0;
         dma_trigger(t.m, 1);
         check("DMA0 in VBlank mode waits for the VBlank, then moves its (16-bit) unit", waiting && (t.rd(Cpu::arm9, 0x02000500) & 0xFFFF) == 0x0304);
@@ -249,7 +249,7 @@ void device_selftests(const CheckFn& check) {
         check("input script: clip and blow are events at their frame and scanline (a clip with its gain, a blow with its length and level)",
               sc.mic_events.size() == 2 && !sc.mic_events[0].blow && sc.mic_events[0].frame == 3 && sc.mic_events[0].line == 100 && sc.mic_events[0].gain == 0.5f && sc.mic_events[1].blow && sc.mic_events[1].frames == 4 && sc.mic_events[1].gain == 0.25f && sc.last_frame == 8);
         Rig t;
-        t.m.script = std::make_unique<input_script::Script>(sc);
+        install_input_script(t.m, sc);
         t.m.a7->power_regs[2] = 1, t.m.a7->power_regs[3] = 3;
         t.m.frames = 2;   // the frame being run is 3
         t.m.now = 5 * kCyclesPerFrame + 99 * kCyclesPerLine;
@@ -284,7 +284,7 @@ void device_selftests(const CheckFn& check) {
         const input_script::Script out_of_order = input_script::parse("ndogs-input-script 1\nat 50\npress b 2\nat 51\nkey down a\n", "t");
         check("input script: edits apply in time order whatever order they are written: B released at 52 while A (down since 51) stays down", out_of_order.events.size() == 3 && out_of_order.events[2].frame == 52 && out_of_order.events[2].keys == 0x3FE);
         Rig t;
-        t.m.script = std::make_unique<input_script::Script>(sc);
+        install_input_script(t.m, sc);
         t.m.frames = 9;
         input_script_line(t.m, 0);
         check("input script: at the start of frame 10 (after 9 VBlanks) A reads pressed on KEYINPUT", t.m.keyinput == 0x3FE);
@@ -361,7 +361,7 @@ void device_selftests(const CheckFn& check) {
         u8 b[7];
         for (u8& x : b) x = receive();
         select(false);
-        check("RTC date and time read: 09-02-13, Friday (5), 23:31:30 in BCD in 24-hour mode", b[0] == 0x09 && b[1] == 0x02 && b[2] == 0x13 && b[3] == 0x05 && b[4] == 0x23 && b[5] == 0x31 && b[6] == 0x30);
+        check("RTC date and time read: 09-02-13, Friday (5), 23:31:30 in 24-hour BCD with the PM bit set", b[0] == 0x09 && b[1] == 0x02 && b[2] == 0x13 && b[3] == 0x05 && b[4] == 0x63 && b[5] == 0x31 && b[6] == 0x30);
         select(true);
         send(0x86);  // status register 1 read
         check("RTC status register 1 reads back the 24-hour bit", receive() == 0x02);
@@ -430,6 +430,7 @@ void device_selftests(const CheckFn& check) {
             card_event(t.m, 2, t.m.now);
             return t.r(0, 0x040001A2, 2);
         };
+        t.m.card->save[0x102] = 0x37;  // outside the following partial write
         flash(0xA000, 0x06);  // WREN (hold clear: released after the byte)
         flash(0xA040, 0x0A);  // PW: page write
         flash(0xA040, 0x00);
@@ -448,7 +449,7 @@ void device_selftests(const CheckFn& check) {
         flash(0xA040, 0x01);
         flash(0xA040, 0x00);
         const u32 b0 = flash(0xA040, 0), b1 = flash(0xA000, 0);
-        check("backup flash READ: the programmed bytes come back, the rest of the page is erased (FFh)", b0 == 0x5A && b1 == 0xA5);
+        check("backup flash READ: the programmed bytes come back, the rest of the page is preserved", b0 == 0x5A && b1 == 0xA5 && t.m.card->save[0x102] == 0x37);
         flash(0xA000, 0x06);
         flash(0xA040, 0x02);  // PP: page program ANDs
         flash(0xA040, 0x00);
@@ -544,7 +545,7 @@ void device_selftests(const CheckFn& check) {
         d.wr(Cpu::arm9, 0x02000004, 1);
         d.w(0, 0x040000B0, 4, 0x02000000);
         d.w(0, 0x040000B4, 4, 0x04000400);
-        d.w(0, 0x040000B8, 4, 0xF4400002);  // 2 words; control F440h: enable, geometry FIFO timing (7), 32-bit units, destination fixed
+        d.w(0, 0x040000B8, 4, 0xFC400002);  // ARM9 geometry FIFO (bits 27-29 = 7), IRQ enabled, two words, destination fixed
         geometry_event(d.m, 0);
         d.m.now = 500;
         status = d.r(0, 0x04000600, 4);

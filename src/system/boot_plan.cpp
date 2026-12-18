@@ -122,7 +122,7 @@ int command_boot_plan(const InstallPaths& paths, JsonWriter& result) {
         const auto [cpu, address] = key;
         bool implemented = false;
         for (const IoReg& r : table)
-            if ((r.cpus & (1u << cpu)) && address >= r.address && address < r.address + r.width && (r.read || r.write)) implemented = true;
+            if ((r.cpus & (1u << cpu)) && address >= r.address && address < r.address + r.width && (!u.loads || r.read) && (!u.stores || r.write)) implemented = true;
         if (cpu == 1 && address >= 0x04800000 && address < 0x04810000 && wifi_models(address)) implemented = true;
         const std::string device = io_device_of(cpu, address);
         const std::string name = io_register_label(cpu == 0 ? Cpu::arm9 : Cpu::arm7, address);

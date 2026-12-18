@@ -67,6 +67,7 @@ public:
     // video_system.cpp: captured display pages the GPU still owns) lifts the protection and lets the access go on. Windows only: elsewhere this does nothing and returns false.
     bool protect_physical(u32 offset, u32 size, bool no_access);
     bool physical_protected_supported() const;
+    u32 protected_offset(u64 host) const;  // phys::kTotal for an unrelated fault
     u32 protected_pages() const { return protected_count_; }
 
     u64 map_calls() const { return map_calls_; }

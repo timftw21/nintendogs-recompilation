@@ -13,6 +13,7 @@
 #else
 #include <cstdio>
 #include <unistd.h>
+#include <sys/resource.h>
 #endif
 
 namespace ndogs {
@@ -44,7 +45,10 @@ u64 host_private_bytes() {
     return static_cast<u64>(resident) * static_cast<u64>(sysconf(_SC_PAGESIZE));
 }
 
-u64 host_peak_bytes() { return host_private_bytes(); }
+u64 host_peak_bytes() {
+    rusage usage{};
+    return getrusage(RUSAGE_SELF, &usage) == 0 ? static_cast<u64>(usage.ru_maxrss) * 1024 : host_private_bytes();
+}
 
 #endif
 

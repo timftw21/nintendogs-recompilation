@@ -59,6 +59,7 @@ void cnt_write(Machine& m, int cpu, u32, u32 v) {
         const bool was_nonempty = send.count != 0;
         send.count = 0;
         send.head = 0;
+        send.last = 0;
         if (was_nonempty && p.send_empty_irq[cpu]) m.raise(cpu, irq::IpcSendEmpty);
     }
     if ((v >> 14) & 1) p.error[cpu] = false;  // acknowledged by writing 1
@@ -86,11 +87,12 @@ void send_write(Machine& m, int cpu, u32, u32 v) {
 u32 recv_read(Machine& m, int cpu, u32) {
     Ipc& p = m.ipc;
     IpcFifo& recv = p.fifo[1 - cpu];
-    if (recv.count == 0 || !p.fifo_enable[cpu]) {
+    if (recv.count == 0) {
         p.error[cpu] = true;
         return recv.last;
     }
     const u32 v = recv.data[recv.head];
+    if (!p.fifo_enable[cpu]) return v;  // A disabled receiver can peek without consuming the word.
     recv.head = (recv.head + 1) & 15;
     --recv.count;
     recv.last = v;

@@ -34,7 +34,8 @@ constexpr u32 kWavRate = 32728;
 void write_wav(const std::filesystem::path& file, const std::vector<s16>& interleaved, u32 channels, u32 rate);
 // Reads a 16-bit PCM WAV (mono or stereo, any rate) into mono floats in -1..1 and its rate; false when it is another format.
 bool read_wav_mono(const std::filesystem::path& file, std::vector<float>& samples, u32& rate);
+bool read_wav_stereo(const std::filesystem::path& file, std::vector<s16>& interleaved, u32& rate);
 // What the sound was: per-second levels, clipping, silence, the first sound and the dominant frequencies, as JSON (the `audio` command and `run --audio-wav`).
-void audio_analyse(const std::vector<s16>& interleaved, JsonWriter& json, double rate = 32728.498);
+void audio_analyse(const std::vector<s16>& interleaved, JsonWriter& json, double rate = 33513982.0 / 1024, bool dac = true);
 
 }  // namespace ndogs

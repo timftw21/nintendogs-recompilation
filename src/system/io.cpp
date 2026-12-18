@@ -6,7 +6,11 @@
 // Registers whose behaviour is intentionally ignored are marked `ignored` and recorded with their evidence in knowledge/platform-bindings.tsv.
 
 #include <algorithm>
+#ifdef _WIN32
 #include <intrin.h>
+#else
+#include <x86intrin.h>
+#endif
 
 #include "cpu/stop.h"
 #include "system/devices.h"
@@ -22,7 +26,7 @@ const char* io_device_of(int cpu, u32 a) {
     if (a >= 0x04800000) return "wireless";
     if (a >= 0x04100000) return a == 0x04100000 ? "ipc" : "card";
     if (a < 0x04000060) return "display";
-    if (a < 0x04000070) return arm7 ? "display" : "geometry";
+    if (a < 0x04000064 && !arm7) return "geometry";
     if (a < 0x040000B0) return "display";
     if (a < 0x04000100) return "dma";
     if (a < 0x04000120) return "timers";

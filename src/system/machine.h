@@ -31,7 +31,8 @@ namespace ndogs {
 inline constexpr u64 kMasterClockHz = 33'513'982;
 inline constexpr u32 kCyclesPerLine = 2130, kLinesPerFrame = 263, kVisibleLines = 192;
 inline constexpr u64 kCyclesPerFrame = static_cast<u64>(kCyclesPerLine) * kLinesPerFrame;  // 560,190: 59.8261 Hz
-inline constexpr u32 kHBlankStartCycle = 256 * 6;  // 256 visible dots of 6 master cycles (GBATEK, LCD dimensions)
+// GBATEK, DS LCD timings. DISPSTAT changes after the last visible dot, at different times on the two CPUs.
+inline constexpr u32 kHBlankStartCycle[2] = {1606, 1613};
 
 // ---- interrupt request bits (IE, IF), the same on both CPUs where they exist --------------------------------------------------------
 namespace irq {
@@ -47,7 +48,7 @@ inline constexpr u32 Lid = 1u << 22, Spi = 1u << 23, Wifi = 1u << 24;  // ARM7: 
 // ---- events -------------------------------------------------------------------------------------------------------------------------
 enum class EventKind : u32 {
     Line,     // the start of a scanline (arg: the line)
-    HBlank,   // the start of horizontal blank on a visible line (arg: the line)
+    HBlank,   // the start of horizontal blank on any line (arg: CPU index)
     Wake,     // a CPU's timed wait ends (arg: the CPU index)
     Timer,    // a timer overflows (arg: cpu * 4 + timer; stale when its sequence is no longer the timer's)
     Spi,      // an SPI byte transfer ends (arg: unused)
@@ -113,6 +114,7 @@ class Machine;
 struct Arm7State;
 struct SoundState;
 class Mic;
+struct MicClip;
 struct CardState;
 struct GeometryState;
 struct Observer;
@@ -178,8 +180,7 @@ struct MachineOptions {
     std::vector<u64> screenshot_frames;
     std::filesystem::path screenshot_dir;
     bool profile = false;                      // time the scheduler, the events and the I/O handlers (costs about 30 ns a measurement)
-    std::filesystem::path save_path;  // the backup image the card serves (a headless run uses a scratch image)
-    std::vector<u8> save_image;       // or this image, when it is not empty (play: the player's save, kept by its SaveWriter)
+    std::vector<u8> save_image;  // private copy of the initial flash contents
     std::filesystem::path touch_trace_file;      // run --touch-trace: every touch controller conversion and every EXTKEYIN read between these VBlanks, written here at the end
     u64 touch_trace_first = 0, touch_trace_last = 0;
     class PresentRing* present_ring = nullptr;   // play: every composed frame's screens go to this ring for the presenter (graphics/present_ring.h)
@@ -212,13 +213,14 @@ public:
     Context* ctx[2] = {};   // 0: ARM9, 1: ARM7
     CpuRun cpu[2];
     static int index_of(const Context& c) { return c.cpu == 7 ? 1 : 0; }
-    int current_cpu = 0;    // the CPU whose fiber is running (the root fiber when the scheduler is)
+    int current_cpu = -1;    // the CPU whose fiber is running (the root fiber when the scheduler is)
     Fiber* root = nullptr;
 
     // ---- time and events
     u64 now = 0;            // master clock cycles since power on
     u64 token = 0;          // advances whenever anything a polling CPU could be waiting for may have changed
     u64 frames = 0;         // VBlanks counted
+    std::atomic<u64> heartbeat{0};   // published to the watchdog by the scheduler
     u64 schedule(u64 time, EventKind kind, u32 arg);  // returns the event's sequence number
     u32 video_line() const { return static_cast<u32>((now % kCyclesPerFrame) / kCyclesPerLine); }
     u32 video_cycle_in_line() const { return static_cast<u32>(now % kCyclesPerLine); }
@@ -240,7 +242,6 @@ public:
     u32 ime[2] = {}, ie[2] = {}, ifl[2] = {};
     void raise(int cpu, u32 bits);
     void irq_recompute(int cpu);
-    // The ARM7 can leave halt by IE & IF alone; so can the ARM9's wait for interrupt.
     // The ARM7 leaves Halt when IE & IF is nonzero, whatever IME and the CPSR say. The ARM9's CP15 wait needs the interrupt to reach the core:
     // IME set as well (GBATEK, BIOS Halt Functions: it "hangs if IME=0").
     bool wake_condition(int cpu) const { return cpu == 0 ? ((ime[0] & 1) && (ie[0] & ifl[0])) : (ie[1] & ifl[1]) != 0; }
@@ -249,11 +250,6 @@ public:
     u16 dispstat_enable[2] = {};   // bits 3, 4, 5 (VBlank, HBlank, VCount IRQ enable) per CPU
     u16 vcount_target[2] = {};     // bits 8-15 and 7 of DISPSTAT
     u16 dispstat_read(int cpu) const;
-    bool dma_waits_for_hblank(int cpu) const {
-        for (const DmaChannel& d : dma[cpu])
-            if (d.waiting && ((d.control >> 12) & (cpu == 0 ? 7 : 3)) == 2) return true;
-        return false;
-    }
 
     // ---- timers (system/timers.cpp): four per CPU, on the master clock
     struct TimerState {
@@ -281,9 +277,9 @@ public:
     u16 powcnt1 = 0x820F, powcnt2 = 0x0001, wifiwaitcnt = 0x0030;
     u16 keyinput = 0x03FF, extkeyin = 0x007F;    // no key pressed, the lid open
     u16 keycnt[2] = {};
+    std::vector<std::shared_ptr<const MicClip>> script_clips;
     std::unique_ptr<input_script::Script> script;   // run --script: the scripted input (system/input_script.cpp)
-    // Play (nintendogs): the window's input and pacing and the save writer, all optional. `pen_track` holds the stylus events on the virtual clock; `live_ext` the X, Y and lid bits of EXTKEYIN
-    // that live input set (the pen bit is derived at every scanline).
+    // Play (nintendogs): the window's input and pacing and the save writer, all optional. `pen_track` holds the stylus events on the virtual clock.
     LiveInput* live = nullptr;
     Pacer* pacer = nullptr;
     SaveWriter* save_writer = nullptr;
@@ -301,7 +297,7 @@ public:
         if (frames + 1 < options.touch_trace_first || frames + 1 > options.touch_trace_last || touch_trace.size() == touch_trace.capacity()) return;
         touch_trace.push_back({now, io_pc[1], value, kind, channel});
     }
-    u8 live_ext = 0x03;
+    void set_buttons(u16 keys, u8 ext, bool lid_closed);
     size_t script_next = 0, script_applied = 0, script_mic_next = 0;
     u32 dma_fill[4] = {};
     // The display engines' registers (system/video.cpp): engine A at 0x04000000-0x0400006F, engine B at 0x04001000-0x0400106F. Stored for the renderer (step 4).
@@ -341,6 +337,7 @@ public:
     // ---- boot state
     u16 postflg[2] = {};
     u16 exmemcnt = 0;
+    u8 arm7_slot_timing = 0;  // EXMEMSTAT bits 0-6 are private to the ARM7
     bool arm7_halted_by_haltcnt = false;
 
     // ---- I/O registers
@@ -420,7 +417,7 @@ private:
     void fire(const Event& e);
     bool pop_event(Event& e);
     void advance_time();
-    std::unique_ptr<u8[]> context_storage_;
+    std::unique_ptr<Context[]> context_storage_;
 };
 
 // system/threads.cpp: a safe point (cpu/runtime.h irq_service) with the machine installed.

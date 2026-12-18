@@ -1,6 +1,7 @@
 #include "system/compare_command.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <format>
@@ -102,6 +103,7 @@ ScreenDiff diff_screens(const Image& ours, const Image& reference, const std::ve
 // ours | reference | difference, top screen above bottom screen.
 void write_triptych(const fs::path& file, const Image* ours[2], const Image* ref[2], const ScreenDiff diff[2]) {
     const u32 gap = 4, w = 3 * kW + 2 * gap, h = 2 * kH + gap;
+    if (static_cast<u64>(w) * h * 4 >= (1ull << 30)) fail("contact sheet exceeds the 1 GiB memory limit");
     Image sheet(static_cast<size_t>(w) * h, 0xFF606060u);
     auto blit = [&](const Image& src, u32 ox, u32 oy) {
         for (u32 y = 0; y < kH; ++y)
@@ -133,26 +135,39 @@ std::vector<Scene> read_scenes(const fs::path& refs) {
     const std::vector<u8> bytes = read_file(refs);
     const JsonValue doc = parse_json(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
     std::vector<Scene> scenes;
+    std::set<std::string> ids;
+    auto integer = [](double n, int lo, int hi) {
+        if (!(n >= lo && n <= hi && std::trunc(n) == n)) fail("invalid integer {} in reference catalogue", n);
+        return static_cast<int>(n);
+    };
     for (const JsonValue& e : doc.list("references")) {
         Scene s;
         s.id = e.str("id"), s.scene = e.str("scene");
+        if (s.id.empty() || s.id.find_first_of("/\\:") != std::string::npos || !ids.insert(s.id).second)
+            fail("invalid or duplicate reference id '{}'", s.id);
         const JsonValue* inputs = e.find("inputs");
         if (inputs) s.script = inputs->str("script");
         const JsonValue* ref = e.find("reference");
         if (!ref) fail("{}: reference '{}' has no \"reference\" (the frame and the directory of the melonDS images)", display(refs), s.id);
-        s.frame = static_cast<u64>(ref->num("frame")), s.directory = ref->str("directory");
+        s.frame = integer(ref->num("frame"), 1, INT32_MAX), s.directory = ref->str("directory");
         if (!s.frame || s.directory.empty()) fail("{}: reference '{}': \"reference\" needs a frame and a directory", display(refs), s.id);
         if (const JsonValue* ours = e.find("ours")) {
             const auto& w = ours->list("search");
-            if (w.size() == 2) s.lo = static_cast<u64>(w[0].number), s.hi = static_cast<u64>(w[1].number);
-            s.offset = static_cast<long>(ours->num("offset"));
-            s.sequence = static_cast<int>(ours->num("sequence", 4));
+            if (!w.empty()) {
+                if (w.size() != 2) fail("invalid search window for '{}'", s.id);
+                s.lo = integer(w[0].number, 1, INT32_MAX);
+                s.hi = integer(w[1].number, static_cast<int>(s.lo), INT32_MAX);
+            }
+            s.offset = integer(ours->num("offset"), INT32_MIN, INT32_MAX);
+            s.sequence = integer(ours->num("sequence", 4), 0, INT32_MAX / 2);
         }
-        s.tolerance = static_cast<int>(e.num("tolerance"));
+        s.tolerance = integer(e.num("tolerance"), 0, 255);
         for (const JsonValue& m : e.list("masks")) {
             Mask k;
+            if (m.str("screen") != "top" && m.str("screen") != "bottom") fail("unknown mask screen for '{}'", s.id);
             k.screen = m.str("screen") == "bottom" ? 1 : 0;
-            k.x = static_cast<int>(m.num("x")), k.y = static_cast<int>(m.num("y")), k.w = static_cast<int>(m.num("w")), k.h = static_cast<int>(m.num("h"));
+            k.x = integer(m.num("x"), 0, kW - 1), k.y = integer(m.num("y"), 0, kH - 1);
+            k.w = integer(m.num("w"), 1, kW - k.x), k.h = integer(m.num("h"), 1, kH - k.y);
             k.why = m.str("why");
             s.masks.push_back(k);
         }
@@ -164,6 +179,7 @@ std::vector<Scene> read_scenes(const fs::path& refs) {
 std::string frame_file(u64 frame, const char* screen) { return std::format("frame_{:06}_{}.png", frame, screen); }
 
 int compare_pair(const CompareOptions& o, const fs::path& out, JsonWriter& result) {
+    if (o.tolerance < 0 || o.tolerance > 255) fail("--tolerance must be between 0 and 255");
     Image a, b;
     if (!load_screen(utf8_path(o.images[0]), a)) fail("cannot read {}", o.images[0]);
     if (!load_screen(utf8_path(o.images[1]), b)) fail("cannot read {}", o.images[1]);
@@ -171,7 +187,10 @@ int compare_pair(const CompareOptions& o, const fs::path& out, JsonWriter& resul
     if (!o.rect.empty()) {
         // Only the rectangle counts: the four strips around it are masked.
         int x = 0, y = 0, w = 0, h = 0;
-        if (std::sscanf(o.rect.c_str(), "%d,%d,%d,%d", &x, &y, &w, &h) != 4 || w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > static_cast<int>(kW) || y + h > static_cast<int>(kH))
+        std::istringstream values(o.rect);
+        char a1, a2, a3;
+        if (!(values >> x >> a1 >> y >> a2 >> w >> a3 >> h) || values.peek() != EOF || a1 != ',' || a2 != ',' || a3 != ',' ||
+            w <= 0 || h <= 0 || x < 0 || y < 0 || x > static_cast<int>(kW) - w || y > static_cast<int>(kH) - h)
             fail("--rect wants x,y,w,h inside 256x192, not '{}'", o.rect);
         const int W = static_cast<int>(kW), H = static_cast<int>(kH);
         masks.push_back({0, 0, 0, W, y, "outside --rect"});
@@ -203,12 +222,14 @@ int compare_catalogue(const InstallPaths& paths, const CompareOptions& o, const 
         at = end + 1;
     }
     fs::create_directories(out);
+    std::set<std::string> missing = only;
     int worst = 0;
     u32 matched = 0, total = 0;
     result.field("catalogue", display(refs)).field("ours", display(ours_dir)).key("scenes").begin_array();
     for (const Scene& s : read_scenes(refs)) {
         if (!only.empty() && !only.contains(s.id)) continue;
         if (!o.script.empty() && s.script != o.script) continue;
+        missing.erase(s.id);
         ++total;
         result.begin_object().field("id", s.id).field("scene", s.scene);
         const fs::path ref_dir = utf8_path(s.directory);
@@ -224,9 +245,9 @@ int compare_catalogue(const InstallPaths& paths, const CompareOptions& o, const 
         // The frames of our run whose two screens equal the reference's, then the one whose neighbours agree best: a steady scene matches over a run of frames, an animated one in one place.
         struct Candidate { u64 frame; int agree; };
         std::vector<Candidate> candidates;
-        for (u64 f = s.lo; f <= hi; ++f) {
-            const auto it = ours.find(f);
-            if (it == ours.end() || !(it->second == want)) continue;
+        for (auto it = ours.lower_bound(s.lo); it != ours.end() && it->first <= hi; ++it) {
+            const u64 f = it->first;
+            if (!(it->second == want)) continue;
             int agree = 0;
             for (int k = -s.sequence; k <= s.sequence; ++k) {
                 const auto a = ours.find(f + static_cast<u64>(static_cast<long>(k))), b = ref_table.find(s.frame + static_cast<u64>(static_cast<long>(k)));
@@ -239,7 +260,8 @@ int compare_catalogue(const InstallPaths& paths, const CompareOptions& o, const 
         if (!candidates.empty()) {
             std::stable_sort(candidates.begin(), candidates.end(), [&](const Candidate& a, const Candidate& b) {
                 if (a.agree != b.agree) return a.agree > b.agree;
-                const long da = std::labs(static_cast<long>(a.frame) - static_cast<long>(s.frame) - s.offset), db = std::labs(static_cast<long>(b.frame) - static_cast<long>(s.frame) - s.offset);
+                const s64 target = static_cast<s64>(s.frame) + s.offset;
+                const s64 da = std::abs(static_cast<s64>(a.frame) - target), db = std::abs(static_cast<s64>(b.frame) - target);
                 return da != db ? da < db : a.frame < b.frame;
             });
             chosen = candidates.front().frame;
@@ -248,14 +270,16 @@ int compare_catalogue(const InstallPaths& paths, const CompareOptions& o, const 
         } else {
             // No frame of ours equals it: the nearest by pixels among the images we have in the window.
             u32 best = ~0u;
-            for (u64 f = s.lo; f <= hi; ++f) {
+            for (auto it = ours.lower_bound(s.lo); it != ours.end() && it->first <= hi; ++it) {
+                const u64 f = it->first;
                 Image t, b;
                 if (!load_screen(ours_dir / frame_file(f, "top"), t) || !load_screen(ours_dir / frame_file(f, "bottom"), b)) continue;
+                if (!(it->second == Hashes{hash_image(t), hash_image(b)})) continue;
                 const u32 n = diff_screens(t, ref_img[0], s.masks, 0, s.tolerance).differing + diff_screens(b, ref_img[1], s.masks, 1, s.tolerance).differing;
                 if (n < best) best = n, chosen = f;
             }
             if (!chosen) {
-                result.field("status", "no frame of ours is identical and none of the window's images exist: run with --screenshots refs").field("window", std::format("{}-{}", s.lo, hi)).end_object();
+                result.field("status", "no matching pair of screenshots and frame hashes in this window").field("window", std::format("{}-{}", s.lo, hi)).end_object();
                 worst = 1;
                 continue;
             }
@@ -265,6 +289,11 @@ int compare_catalogue(const InstallPaths& paths, const CompareOptions& o, const 
         Image mine[2];
         if (!load_screen(ours_dir / frame_file(chosen, "top"), mine[0]) || !load_screen(ours_dir / frame_file(chosen, "bottom"), mine[1])) {
             result.field("status", "our image missing").field("our_frame", chosen).end_object();
+            worst = 1;
+            continue;
+        }
+        if (!(ours.at(chosen) == Hashes{hash_image(mine[0]), hash_image(mine[1])})) {
+            result.field("status", "screenshots disagree with frames.tsv").field("our_frame", chosen).end_object();
             worst = 1;
             continue;
         }
@@ -283,6 +312,8 @@ int compare_catalogue(const InstallPaths& paths, const CompareOptions& o, const 
         else worst = 1;
     }
     result.end_array().field("scenes_compared", total).field("scenes_matching", matched);
+    if (!missing.empty()) fail("no matching reference scene '{}'", *missing.begin());
+    if (!total) fail("no reference scenes selected");
     return worst;
 }
 
@@ -290,7 +321,8 @@ int contact_sheet(const CompareOptions& o, JsonWriter& result) {
     if (o.frames.empty() || o.out.empty()) fail("compare --sheet needs --frames and --out");
     const fs::path dir = utf8_path(o.sheet);
     const std::set<u64> frames = parse_frame_list(o.frames, "--frames");
-    const u32 cols = static_cast<u32>(std::max(1, o.cols)), rows = static_cast<u32>((frames.size() + cols - 1) / cols), gap = 4;
+    if (frames.empty() || frames.size() > (1ull << 30) / (kW * kH * 8)) fail("empty or oversized contact sheet");
+    const u32 cols = std::min(static_cast<u32>(frames.size()), static_cast<u32>(std::max(1, o.cols))), rows = static_cast<u32>((frames.size() + cols - 1) / cols), gap = 4;
     const u32 w = cols * (kW + gap) - gap, h = rows * (2 * kH + gap + gap) - gap;
     Image sheet(static_cast<size_t>(w) * h, 0xFF303030u);
     u32 n = 0, missing = 0;
@@ -309,7 +341,7 @@ int contact_sheet(const CompareOptions& o, JsonWriter& result) {
     }
     write_png(utf8_path(o.out), w, h, sheet.data());
     result.field("sheet", o.out).field("frames", frames.size()).field("images_missing", missing);
-    return 0;
+    return missing ? 1 : 0;
 }
 
 }  // namespace
@@ -321,6 +353,7 @@ std::set<u64> reference_windows(const fs::path& refs, const std::string& script)
         if (!s.hi) fail("{}: reference '{}' has no \"ours\": {{\"search\": [first, last]}} window", display(refs), s.id);
         for (u64 f = s.lo; f <= s.hi; ++f) frames.insert(f);
     }
+    if (frames.empty()) fail("no reference scenes selected");
     return frames;
 }
 
@@ -332,6 +365,7 @@ int command_compare(const InstallPaths& paths, const CompareOptions& o, JsonWrit
         for (const Scene& s : read_scenes(refs))
             if (o.script.empty() || s.script == o.script) frames.insert(s.frame);
         std::string text;
+        if (frames.empty()) fail("no reference scenes selected");
         for (u64 f : frames) text += (text.empty() ? "" : ",") + std::to_string(f);
         fs::create_directories(out);
         write_text(out / "reference_frames.txt", text);

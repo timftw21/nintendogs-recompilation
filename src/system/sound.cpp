@@ -2,7 +2,11 @@
 // write, and the audio sink. The hardware itself is audio/spu.cpp.
 
 #include <bit>
+#ifdef _WIN32
 #include <intrin.h>
+#else
+#include <x86intrin.h>
+#endif
 
 #include "cpu/arena.h"
 #include "system/devices.h"

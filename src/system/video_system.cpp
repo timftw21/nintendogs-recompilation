@@ -31,6 +31,7 @@
 #include "system/devices.h"
 #include "system/input_script.h"
 #include "system/hostmem.h"
+#include "system/observe.h"
 #include "video/compare.h"
 #include "video/frontend.h"
 #include "video/ppu_reference.h"
@@ -115,7 +116,7 @@ const std::vector<u32>& video_screen_image(const video::FrameInput& in, const vi
 void video_configure(Machine& m) {
     VideoSystem& v = *m.video;
     const MachineOptions& o = m.options;
-    v.gpu = o.video_gpu;
+    v.gpu = o.video_gpu || (!o.video_reference && (!o.screenshot_frames.empty() || !o.frame_hashes_file.empty() || !o.vram_hash_frames.empty()));
     v.reference = o.video_reference || o.video_check;
     v.check = o.video_check;
     v.verify_mirror = o.video_check;
@@ -135,7 +136,6 @@ void video_configure(Machine& m) {
         v.input->palette_versions.reserve(video::kHeight + 1);
         v.input->oam_versions.reserve(video::kHeight + 1);
     }
-    if ((v.gpu || v.check || !v.screenshot_frames.empty() || v.hash_all) && !v.reference && !v.gpu) v.gpu = true;   // screenshots without a renderer chosen: the GPU
     if (v.gpu) {
         g_machine = &m;
         g_owner = &v;
@@ -183,11 +183,12 @@ void video_sync_captures(Machine& m) {
 
 // A guest access to a page the machine protected: either a display capture's result the GPU still owns (synced here), or the destination of a capture that is running in this frame
 // (the window above). Returns true when the access can go on.
-bool video_capture_fault(Machine& m, int cpu, u32 guest_address, bool write) {
+bool video_capture_fault(Machine& m, u64 host, int cpu, u32 guest_address, bool write) {
     if (!m.video) return false;
     VideoSystem& v = *m.video;
-    if (!v.owned_pages && !v.window_pages) return false;
-    if (v.window_pages) {
+    const u32 page = (m.mem.protected_offset(host) - phys::kVram) / kPageBytes;
+    if (page >= video::kVramBytes / kPageBytes) return false;
+    if ((v.window_bits[page >> 6] >> (page & 63)) & 1) {
         // The capture's destination is being written: a guest access now sees or changes a half-captured bitmap on the hardware. Count it; the reference and check runs stop.
         ++v.stats.capture_window_accesses;
         if (v.stats.capture_window_first.empty()) {
@@ -212,9 +213,13 @@ bool video_capture_fault(Machine& m, int cpu, u32 guest_address, bool write) {
             guest_stop(*m.ctx[cpu < 0 ? 0 : cpu], StopReason::UnsupportedVideo, d);
         }
     }
-    if (v.owned_pages) {
+    if (v.owned(page)) {
         ++v.stats.capture_faults;
         video_sync_captures(m);
+        // A read of an older capture must leave the current capture's destination guarded.
+        if (v.window_pages)
+            for (u32 p = 0; p < video::kVramBytes / kPageBytes; ++p)
+                if ((v.window_bits[p >> 6] >> (p & 63)) & 1) m.mem.protect_physical(phys::kVram + p * kPageBytes, kPageBytes, true);
     }
     return true;
 }
@@ -224,7 +229,7 @@ namespace {
 LONG CALLBACK capture_fault_handler(PEXCEPTION_POINTERS info) {
     if (info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || !g_machine) return EXCEPTION_CONTINUE_SEARCH;
     const u64 address = info->ExceptionRecord->ExceptionInformation[1];
-    return video_capture_fault(*g_machine, -1, static_cast<u32>(address), info->ExceptionRecord->ExceptionInformation[0] == 1) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+    return video_capture_fault(*g_machine, address, -1, static_cast<u32>(address), info->ExceptionRecord->ExceptionInformation[0] == 1) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
 }
 }  // namespace
 void video_install_capture_fault_handler(Machine& m) {
@@ -253,6 +258,7 @@ void video_scanline(Machine& m, u32 line) {
     if (!v.track) return;
     if (line == 0) {
         const auto t = Clock::now();
+        if (m.obs->snapshots) video_sync_captures(m);
         begin_frame(m, v);
         // A capture that runs in this frame (DISPCAPCNT bit 31 set at scanline 0): its destination is protected until VBlank so that a guest access in between is found.
         if ((m.display_io[video::kDispcapcnt + 3] & 0x80) && m.mem.physical_protected_supported()) {
@@ -302,6 +308,7 @@ void video_vblank(Machine& m) {
     video::FrameInput& in = *v.input;
     const u64 frame = m.frames;
     ++v.stats.frames;
+    in.vram_own.clear();
     in.borrowed_vram = v.shadow.data();
     in.polygons3d = m.gx->polygons;
     if (in.polygons3d && !in.polygons3d->empty()) {
@@ -469,6 +476,8 @@ void video_vblank(Machine& m) {
     }
     // Display capture ran during this frame: the game sees its result. Only the bytes the capture wrote are copied into the guest's VRAM (the CPUs may have written elsewhere).
     if (in.capture && problems.empty()) {
+        // snapshot_write runs after capture. Its renderer input must still describe scanline zero.
+        if (m.obs->snapshots) in.vram_own = v.shadow;
         video::ByteRange ranges[2];
         const int n = video::capture_ranges(in.dispcapcnt, ranges);
         u8* live = m.mem.physical(phys::kVram);
@@ -555,17 +564,12 @@ static void check_video_stop(Machine& m, VideoSystem& v) {
 
 void video_report(Machine& m, JsonWriter& json) {
     VideoSystem& v = *m.video;
-    if (!v.hash_frames.empty() && v.track) {   // the end of the run is hashed too
+    if (!v.hash_frames.empty() && v.track && (v.vram_hashes.empty() || v.vram_hashes.back().first != m.frames)) {   // the end of the run is hashed too
         video_sync_captures(m);
         v.vram_hashes.emplace_back(m.frames, hex(Sha256::of(std::span<const u8>(m.mem.physical(phys::kVram), video::kVramBytes))).substr(0, 16));
     }
-    if (v.hash_all) {
-        std::ofstream(v.frame_hashes_file, std::ios::binary) << v.frame_hashes_text;
-    }
-    if (!v.capture_summary_file.empty()) {
-        std::filesystem::create_directories(v.capture_summary_file.parent_path());
-        std::ofstream(v.capture_summary_file, std::ios::binary) << v.capture_summary_text;
-    }
+    if (v.hash_all) write_text(v.frame_hashes_file, v.frame_hashes_text);
+    if (!v.capture_summary_file.empty()) write_text(v.capture_summary_file, v.capture_summary_text);
     json.key("video").begin_object();
     json.field("tracking", v.track).field("renderers", std::string(v.reference ? "reference " : "") + (v.gpu ? "gpu" : ""));
     const auto& s = v.stats;

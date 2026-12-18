@@ -59,14 +59,20 @@ void control_write(Machine& m, int cpu, u32 address, u32 v) {
     const int n = static_cast<int>((address - 0x04000100) / 4);
     Machine::TimerState& t = m.timer[cpu][n];
     const bool was_running = t.running;
+    const u16 control = static_cast<u16>(v & (n ? 0xC7 : 0xC3));
+    observe_timer(m, cpu, n, 0, control, false);
+    // Changing only the IRQ bit does not restart the prescaler or shift the next overflow.
+    if (((control ^ t.control) & 0x87) == 0) {
+        t.control = control;
+        return;
+    }
     if (was_running) settle(m, cpu, n);
-    t.control = static_cast<u16>(v & 0xC7);
-    observe_timer(m, cpu, n, 0, t.control, false);
+    t.control = control;
     const bool enable = (t.control >> 7) & 1;
     if (enable && !was_running) {
         t.base = t.reload;
-        t.start = m.now;
     }
+    if (enable) t.start = m.now;
     t.running = enable;
     if (!enable) {
         t.seq = 0;

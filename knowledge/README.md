@@ -374,6 +374,59 @@ with the RTC set to `2000-01-01T00:00:00`. Both screens matched the pre-audit
 hashes throughout. The GPU and CPU reference renderer also agreed on every frame.
 This route does not cover the entire game or establish physical DS timing.
 
+## System correctness audit (Windows x64)
+
+Reviewed all 41 translation units and 28 headers in `src/system`. Each name below covers both extensions where present. The shared frame-list parser in `src/common` also needed a fix because advancing a range past the largest frame number could wrap and never finish.
+
+| Area | Files by base name | What was checked |
+| --- | --- | --- |
+| Boot and firmware | `boot`, `boot_plan`, `firmware`, `bios`, `hints`, `hardware_names` | Boot copies, reset state, BIOS calls, image checks, address hints and register names |
+| Execution | `machine`, `fiber`, `threads`, `host`, `hostmem`, `memory_map`, `pacer`, `run` | Memory views, interrupts, scheduling, clock pacing, thread switching, faults and shutdown |
+| Devices | `devices`, `io`, `ipc`, `dma`, `timers`, `math`, `arm7`, `card`, `wifi`, `save_file` | Register widths, transfer requests, counters, FIFO edges, SPI, RTC, flash and file replacement |
+| Input and audio | `input_script`, `live_input`, `touch_command`, `mic`, `sound`, `sound_log`, `sound_command`, `audio_sink`, `audio_wav`, `audio_command` | Input order, calibration, conversion timing, mixing, capture, log replay and WAV files |
+| Graphics and evidence | `geometry`, `video`, `video_system`, `video_commands`, `observe`, `frame_command`, `compare_command` | Geometry queue, display state, capture, video memory, snapshots, pixel traces and reference comparisons |
+| Built-in checks | `device_selftest`, `system_selftest` | Expected values, test setup and agreement with register definitions |
+
+### Findings and evidence
+
+- The ARM9 was decoding DMA timing one bit too high. The interrupt bit could change when a copy ran. The ARM9 now uses bits 27–29 and the ARM7 uses bits 28–29. The count register returns the programmed value, display sync and card requests reach the right channels, and main-memory DMA bypasses private CPU memory. Two existing self-test inputs encoded the same error. See [GBATEK on DS DMA](https://mgba-emu.github.io/gbatek/#ds-dma-transfers).
+- HBlank starts 1,606 master cycles into a line on ARM9 and 1,613 on ARM7. HBlank interrupt requests and visible-line DMA are separate. Engine B ignores engine A’s extra display modes and addresses. See [DS display timing](https://mgba-emu.github.io/gbatek/#dispstatvcount) and [display control](https://mgba-emu.github.io/gbatek/#ds-video-bg-modes--control).
+- The verified US AD5E cartridge header at offset `0x60` specifies a leading gap of 1,623 clocks and a one-clock gap per 512 bytes, at five master cycles per clock. The second gap was missing. The bus now also retains the reset-release bit. See [ROMCTRL](https://mgba-emu.github.io/gbatek/#40001a4h---nds7nds9---romctrl---gamecard-bus-romctrl-rw). The SPI clock divisors and sector timing were cross-checked against melonDS 1.1 in `SPI.cpp` and `NDSCart.cpp`.
+- A partial page write used to erase untouched save bytes. Page Write now replaces only the addressed bytes and Page Program can only clear bits. Transfers wrap inside the same 256-byte page. The file writer checks size, flush and close before replacement. Shutdown can save a completed operation even if the next command is in progress. A headless run that reads its own scratch save writes the result to `run_scratch_next.sav` to protect the input. See the [M45PE20 datasheet, Page Write and Page Program](https://dtsheet.com/doc/1384674/m45pe20).
+- Disabled IPC reads now peek, and clearing the FIFO resets the last received word. Timer interrupt changes preserve the prescaler phase. Button and lid edges use the same logic for live and scripted input. Touch conversions keep the most significant bits in eight-bit mode. The RTC preserves a programmed weekday and sets the afternoon flag in both clock modes. See [IPC FIFO notes](https://mgba-emu.github.io/gbatek/#4000184h---nds9nds7---ipcfifocnt---ipc-fifo-control-register-rw) and [RTC time registers](https://mgba-emu.github.io/gbatek/#time-registers).
+- BIOS CpuSet copies in increasing address order, including overlapping regions, and routes device addresses through the I/O table. Boot hints, memory views and firmware-copy bounds are checked before use. The watchdog reads an atomic progress counter. Exit and error paths release fibers, sampling handles and exception handlers.
+- Snapshot replay receives the VRAM from the start of the visible lines, before capture overwrites it. Snapshots retain every parameter of multiword geometry commands. Fault handlers check the actual protected page, and the page benchmark only handles its own write. Static I/O coverage checks the access direction. An empty comparison, a missing sheet image or stale screenshots cannot pass as a match.
+- WAV analysis keeps both channels and their original levels. Malformed lengths and sample rates are rejected. The script loader decodes microphone clips before running the guest. Sound logs check their format and record widths, and the sequencer comparison assembles registers written in pieces.
+
+
+### Verification and limits
+
+The release build and the US AD5E cartridge verification passed on Windows x64. These were headless checks. Linux, physical DS timing, live microphone and controller input remain unverified.
+
+| Check | Result |
+| --- | --- |
+| Built-in checks and touch calibration | All 577 self-tests passed. All 196,608 touch samples over 49,152 pixels converted correctly. The boot plan, geometry checks, dirty-page benchmark and Vulkan validation also passed. |
+| Two runs of `tests/scripts/first_set.txt` | Both reached frame 9,200 with identical screen hashes and identical 262,144-byte saves. The checked run had no CPU/GPU differences on either screen. It executed 930,374 DMA transfers and 32 flash programs. |
+| Capture and replay | Lazy and eager capture produced identical VRAM hashes at five checkpoints through frame 3,600. Two 240-frame runs produced identical state hashes. Replaying the snapshot at frame 176 matched both live screens. |
+| Saving and restarting | The portrait at frame 9,150 matched the portrait after restart at frame 2,800. Comparing against a title frame failed as expected. Starting both emulators with the saved dog gave four exact touch-screen matches at frames 600, 1,500, 2,100 and 2,600. |
+| Audio files and error paths | A 25% signal peaked at 8,192. Opposite-phase stereo retained its peak and both clipped samples. Invalid lengths, zero sample rate, impossible dates and an unknown scene all failed. |
+| Sound hardware | The 3,600-frame game log replayed exactly for 1,969,270 mixer steps against the recorded run and the melonDS 1.1 mixer with identical writes. Twelve synthetic runs of 150,000 steps passed. Of the six runs using GBATEK rules, 2,050 steps differed from melonDS in total. Switching to its documented rule choices accounted for all of them. |
+
+**Independent sound playback still differs.** With the two emulators running the game independently over the 3,600-frame comparison window, the log comparison counted 535 channel starts here and 590 in melonDS. Only 147 matched in order on the same channel. Identical mixer output given the same commands does not establish equal note timing.
+
+**The cold-start reference comparison regressed from 43 to 36 matches out of 43.** The same comparator passed the archived run. All 31 scenes marked deterministic still matched. The seven differences below are on the touch screen. The inputs, masks and reference images for this comparison were unchanged.
+
+| Scenes | Differing pixels per scene | Bounds, inclusive |
+| --- | ---: | --- |
+| `dog-details` | 1,382 | (41, 106)–(214, 141) |
+| `dog-confirm`, `dog-chosen`, `new-life`, `saving` | 319 | (41, 136)–(213, 141) |
+| `home-nervous` | 290 | (80, 59)–(174, 68) |
+| `home-whistle-tip` | 37 | (164, 85)–(176, 92) |
+
+For a separate timing check, I delayed only the breed selection from frame 2,700 to 2,701 in a temporary copy of the script. Both the native run and melonDS then changed the puppy description and the narrow strip below it, in the same regions as the first five differences. Moving the initial clock forward 30 seconds in melonDS alone left all seven reference touch screens unchanged. The four bytes at `0x021A28D8` at frame 2,700 still agreed with the earlier seed observations for each emulator.
+
+With the saved dog, melonDS reproduced both differing home messages from the native cold start, pixel for pixel, at frames 1,600 and 2,000 of the restart. These observations point to different puppy traits. They do not identify the exact event that changed the puppy selection. The seven scenes remain recorded as failures.
+
 ## Findings from step 3, phase 1: the machine (2026-12-15)
 
 - **What runs.** `nintendogs-tool run` boots the translated game on a machine: both CPUs' fixed-base 4 GiB views with the DS's physical

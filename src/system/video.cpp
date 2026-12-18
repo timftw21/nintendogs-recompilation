@@ -70,6 +70,8 @@ void register_video(std::vector<IoReg>& regs) {
                 for (const Reg& q : kRegs)
                     if (q.offset == (off & 0xFFF) && (off < 0x1000 || !q.engine_a_only)) {
                         u32 val = v & q.mask;
+                        // Engine B has no 3D BG0, VRAM display, large bitmap boundary or base offsets.
+                        if (off == 0x1000) val &= 0xC0B1FFF7;
                         if (off == 0x060) {   // DISP3DCNT: bits 12 and 13 are status flags the game clears by writing 1 (GBATEK, DS 3D Display Control; melonDS GPU3D.cpp Write16)
                             val = (val & 0x4FFF) | (load(m, 0x060, 2) & 0x3000);
                             val &= ~(v & 0x3000);

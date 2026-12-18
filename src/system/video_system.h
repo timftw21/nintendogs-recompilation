@@ -100,7 +100,7 @@ void video_configure(Machine& m);
 // Display capture results the GPU still owns: the first access to such a page faults and lands here (system/run.cpp's fault handler, or the one video_install_capture_fault_handler
 // installs). Returns true when there was something to sync: the access can be repeated. video_sync_captures brings every owned page into the guest's VRAM (waiting, with a time limit,
 // for the GPU) and lifts the protection; the snapshot, hash and screenshot paths call it before they read VRAM.
-bool video_capture_fault(Machine& m, int cpu, u32 guest_address, bool write);
+bool video_capture_fault(Machine& m, u64 host, int cpu, u32 guest_address, bool write);
 void video_sync_captures(Machine& m);
 void video_install_capture_fault_handler(Machine& m);
 void video_report(Machine& m, JsonWriter& json);

@@ -82,9 +82,7 @@ struct Wifi {
 };
 
 Wifi& W(Machine& m) {
-    static Wifi* instance = nullptr;
     if (m.wifi_state) return *static_cast<Wifi*>(m.wifi_state.get());
-    (void)instance;
     m.wifi_state = std::shared_ptr<void>(new Wifi, [](void* p) { delete static_cast<Wifi*>(p); });
     return *static_cast<Wifi*>(m.wifi_state.get());
 }
@@ -287,7 +285,7 @@ bool wifi_access(Machine& m, int cpu, bool write, u32 address, u32 width, u32& v
     if (!(m.powcnt2 & 2)) wifi_stop(m, address, width, value, write, "the wireless hardware is unpowered (POWCNT2 bit 1 clear)");
     const bool in_ram = address >= 0x04804000 && address < 0x04808000;
     const bool in_reg = address >= 0x04808000 && address < 0x04809000;
-    if (!in_ram && !in_reg) wifi_stop(m, address, width, value, write, "an access to the unused part of the wireless address range");
+    if (width > (in_ram ? 0x04808000u : 0x04809000u) - address || (!in_ram && !in_reg)) wifi_stop(m, address, width, value, write, "an access to the unused part of the wireless address range");
     if (write && width == 1) wifi_stop(m, address, width, value, true, "a byte write to the wireless hardware (GBATEK: ignored on the hardware, and the game never does it)");
     u32 done = 0, out = 0;
     while (done < width) {

@@ -366,7 +366,7 @@ u32 bind_a9_0206cc0c(Context& c, GuestFn translated) {
     ++row->matched;
     const u32 base = m->bios_window_base, window = static_cast<u32>(m->bios_window.size());
     const u32 source = c.r[0], destination = c.r[1], size = c.r[2];
-    if (source < base || (source & 3) || (size & 3) || source - base + size > window) {
+    if (source < base || (source & 3) || (size & 3) || static_cast<u64>(source - base) + size > window) {
         StopDetail d;
         d.pc = row->address;
         d.address = source;

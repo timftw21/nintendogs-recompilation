@@ -62,13 +62,15 @@ void execute(Machine& m, GeometryState& g, const Command& c, u64 start) {
     ++g.executed;
     ++m.stats.geometry_commands;
     observe_gx(m, c.id, c.params ? params[0] : 0);
+    if (m.obs->snapshots)
+        for (u32 i = 1; i < n; ++i) observe_gx(m, c.id, params[i]);
     if (!g.tick_origin) g.tick_origin = __rdtsc(), g.clock_origin = std::chrono::steady_clock::now();
     const u64 t0 = __rdtsc();
     g.engine.command(c.id, params);
     g.engine_ticks += __rdtsc() - t0;
     ++g.engine_commands_timed;
     switch (c.id) {
-        case 0x11: case 0x12: case 0x13: case 0x14: g.stack_busy_until = start + c.cycles; break;   // the matrix stack is busy while it moves matrices (GXSTAT bit 14)
+        case 0x11: case 0x12: --g.stack_queued; g.stack_busy_until = start + c.cycles; break;   // the matrix stack is busy while it moves matrices (GXSTAT bit 14)
         case 0x50: {
             ++g.swaps;
             ++m.stats.geometry_swaps;
@@ -81,7 +83,7 @@ void execute(Machine& m, GeometryState& g, const Command& c, u64 start) {
             g.engine_time = std::max(g.engine_time, next_vblank_at_or_after(start + c.cycles));  // the engine is held until the VBlank (GBATEK: the swap happens then)
             return;
         }
-        case 0x70: case 0x71: case 0x72: g.test_busy_until = start + c.cycles; break;           // GXSTAT bit 0: a test command is running
+        case 0x70: case 0x71: case 0x72: g.test_queued -= n; g.test_busy_until = start + c.cycles; break;           // GXSTAT bit 0: a test command is running
     }
     // DISP3DCNT bit 13: polygon or vertex RAM overflowed (the engine dropped a polygon).
     if (g.engine.ram_overflowed()) {
@@ -127,6 +129,8 @@ void push(Machine& m, GeometryState& g, u8 cmd, u32 param) {
         guest_stop(*m.ctx[0], StopReason::UnimplementedRegisterBit, d);
     }
     g.ring[(g.head + g.size) % GeometryState::kRing] = {cmd, param, m.now};
+    if (cmd == 0x11 || cmd == 0x12) ++g.stack_queued;
+    if (cmd >= 0x70 && cmd <= 0x72) ++g.test_queued;
     ++g.size;
     m.stats.geometry_fifo_high = std::max<u64>(m.stats.geometry_fifo_high, g.size);
 }
@@ -138,11 +142,11 @@ u32 geometry_status(Machine& m) {
     advance(m, m.now);
     const u32 count = fifo_count(g);
     u32 v = 0;
-    if (m.now < g.test_busy_until) v |= 1u;
+    if (g.test_queued || m.now < g.test_busy_until) v |= 1u;
     if (g.engine.box_test_result()) v |= 2u;
     v |= g.engine.position_stack_level() << 8;
     v |= g.engine.projection_stack_level() << 13;
-    if (m.now < g.stack_busy_until) v |= 1u << 14;
+    if (g.stack_queued || m.now < g.stack_busy_until) v |= 1u << 14;
     if (g.engine.stack_error()) v |= 1u << 15;
     v |= count << 16;
     if (count < 128) v |= 1u << 25;
@@ -188,9 +192,7 @@ void geometry_write(Machine& m, int cpu, u8 cmd, u32 value) {
         // The GXFIFO: a packed word of up to four command bytes, each followed (in order) by its parameters.
         if (g.params_left) {
             push(m, g, g.current_cmd, value);
-            if (--g.params_left == 0) {
-                // the command is complete: go on with the packed word's next command
-            }
+            --g.params_left;
         } else if (!g.packed_left) {
             g.packed = value;
             g.packed_left = 4;

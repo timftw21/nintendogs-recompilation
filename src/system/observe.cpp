@@ -174,7 +174,7 @@ u64 io_state_hash(Machine& m) {
         h.word(m.ifl[c]);
         h.word(m.dispstat_enable[c]);
         h.word(m.vcount_target[c]);
-        h.word(m.keycnt[c]);
+        h.word(m.keycnt[c]), h.word(m.postflg[c]);
         for (int n = 0; n < 4; ++n) {
             const auto& d = m.dma[c][n];
             h.word(d.source), h.word(d.destination), h.word(d.count), h.word(d.control), h.word(d.current_source), h.word(d.current_destination), h.word(d.current_count), h.word(d.waiting);
@@ -184,6 +184,9 @@ u64 io_state_hash(Machine& m) {
     }
     for (int i = 0; i < 9; ++i) h.word(m.vramcnt[i]);
     h.word(m.wramcnt), h.word(m.exmemcnt), h.word(m.powcnt1), h.word(m.powcnt2), h.word(m.wifiwaitcnt), h.word(m.keyinput), h.word(m.extkeyin);
+    h.word(m.arm7_slot_timing);
+    for (const IoReg& r : m.regs)
+        if (r.address >= 0x04000280 && r.address < 0x040002C0 && r.read) h.word(r.read(m, 0, r.address));
     for (u32 f : m.dma_fill) h.word(f);
     h.bytes(m.display_io, sizeof m.display_io);
     // the IPC
@@ -200,6 +203,8 @@ u64 io_state_hash(Machine& m) {
     h.bytes(a.power_regs, sizeof a.power_regs), h.word(a.power_phase), h.word(a.power_index), h.word(a.tsc_stream), h.word(a.touch_down), h.word(a.touch_x), h.word(a.touch_y), h.word(m.mic->conversions());
     h.word(a.rtc_io), h.word(a.rtc_cs), h.word(a.rtc_sck), h.word(a.rtc_bits), h.word(a.rtc_phase), h.word(a.rtc_shift), h.word(a.rtc_command), h.word(a.rtc_out), h.word(a.rtc_bytes_left);
     h.bytes(a.rtc_buffer, sizeof a.rtc_buffer), h.word(a.rtc_status1), h.word(a.rtc_status2), h.word(a.rtc_free), h.word(a.rtc_adjust), h.word(static_cast<u64>(a.rtc_offset_seconds)), h.word(a.rcnt);
+    h.bytes(a.rtc_alarm1, sizeof a.rtc_alarm1), h.bytes(a.rtc_alarm2, sizeof a.rtc_alarm2);
+    h.word(a.rtc_weekday_offset), h.word(a.rtc_int1_freq), h.word(a.rtc_byte), h.word(a.rtc_buffer_at), h.word(a.power_read);
     // sound
     const SoundState& s = *m.snd;
     h.word(s.spu.control()), h.word(s.spu.bias()), h.word(s.steps), h.word(s.next_index), h.word(s.mixer_scheduled), h.word(s.spu.steps());
@@ -218,6 +223,8 @@ u64 io_state_hash(Machine& m) {
     const CardState& c = *m.card;
     h.word(c.auxcnt), h.word(c.romctrl), h.bytes(c.command, sizeof c.command), h.word(c.busy), h.word(c.word_ready), h.word(c.word), h.word(c.block_bytes), h.word(c.delivered), h.word(c.kind), h.word(c.address);
     h.word(c.spi_in), h.word(c.spi_busy), h.word(static_cast<u64>(c.flash)), h.word(c.flash_command), h.word(c.flash_address), h.word(c.write_enable), h.word(c.write_in_progress), h.word(c.deep_power_down);
+    h.word(c.flash_address_bytes), h.word(c.page_start), h.word(c.page_bytes);
+    for (u32 i = 0; i < c.page_bytes; ++i) h.word(c.page[(c.page_start + i) & 255]);
     h.bytes(c.save.data(), c.save.size());
     // geometry
     const GeometryState& g = *m.gx;
@@ -251,9 +258,9 @@ void Machine::configure_observer() {
         if (token == "first-display") o.snapshot_first_display = true;
         else if (token == "first-swap") o.snapshot_first_swap = true;
         else {
-            char* stop = nullptr;
-            const u64 frame = std::strtoull(token.c_str(), &stop, 0);
-            if (!stop || *stop || !frame) fail("--snapshot: '{}' is neither a frame number (from 1) nor first-display nor first-swap", token);
+            bool valid;
+            const u64 frame = parse_number(token, &valid);
+            if (!valid || !frame) fail("--snapshot: '{}' is neither a frame number (from 1) nor first-display nor first-swap", token);
             o.snapshot_frames.push_back(frame);
         }
     }
@@ -262,7 +269,7 @@ void Machine::configure_observer() {
         const int name = t.column("name"), cpu = t.column("cpu"), address = t.column("address"), indirect = t.column("through_pointer"), width = t.column("width"), evidence = t.column("evidence");
         if (name < 0 || cpu < 0 || address < 0 || indirect < 0 || width < 0) fail("watch.tsv: needs the columns name, cpu, address, through_pointer and width");
         for (const auto& row : t.rows) {
-            if (row.size() <= static_cast<size_t>(std::max({name, cpu, address, indirect, width}))) continue;
+            if (row.size() <= static_cast<size_t>(std::max({name, cpu, address, indirect, width}))) fail("incomplete watch.tsv row");
             Observer::Watch w;
             w.name = row[name];
             w.cpu = row[cpu] == "arm7" ? 1 : 0;
@@ -305,7 +312,7 @@ void observe_vblank(Machine& m) {
     // Watched variables.
     for (Observer::Watch& w : o.watches) {
         u32 address = w.address;
-        auto in_main_ram = [](u32 a, u32 width) { return a >= 0x02000000 && a + width <= 0x03000000; };
+        auto in_main_ram = [](u32 a, u32 width) { return a >= 0x02000000 && a <= 0x03000000 - width; };
         u32 value = 0xFFFFFFFF;
         bool ok = in_main_ram(address, w.indirect ? 4 : w.width);
         if (ok && w.indirect) {
@@ -328,8 +335,10 @@ void observe_vblank(Machine& m) {
     for (int screen = 0; screen < 2; ++screen)
         if (o.first_display_frame[screen] < 0 && screen_enabled(m, screen)) {
             o.first_display_frame[screen] = static_cast<s64>(f);
-            if (!first_display_now) o.state_first_display = describe_video_state(m);
-            first_display_now = true;
+            if (o.state_first_display.empty()) {
+                o.state_first_display = describe_video_state(m);
+                first_display_now = true;
+            }
         }
     if (o.swap_pending) {
         if (o.first_swap_effect_frame < 0) {
@@ -358,6 +367,8 @@ void observe_vblank(Machine& m) {
         row.io = io_state_hash(m);
         Hasher all;
         for (u64 v : {row.now, row.main_ram, row.shared_wram, row.arm7_wram, row.vram, row.palette, row.oam, row.io}) all.word(v);
+        all.word(region(phys::kItcm, phys::kItcmSize));
+        all.word(region(phys::kDtcm, phys::kDtcmSize));
         row.all = all.h;
         o.hashes.push_back(row);
     }
@@ -383,7 +394,7 @@ void observe_vblank(Machine& m) {
                 const s32 px = m.options.debug_pixel->load(std::memory_order_relaxed);
                 if (px >= 0) {
                     const std::string text = std::format("screen\tx\ty\n{}\t{}\t{}\n", (px >> 16) ? "bottom" : "top", px & 0xFF, (px >> 8) & 0xFF);
-                    std::ofstream(m.options.debug_dir / std::format("frame_{:06}_f9", f) / "pixel.tsv", std::ios::binary) << text;
+                    write_text(m.options.debug_dir / std::format("frame_{:06}_f9", f) / "pixel.tsv", text);
                 }
             }
             o.debug_tracking = false;

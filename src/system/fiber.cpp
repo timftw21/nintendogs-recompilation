@@ -1,6 +1,7 @@
 #include "system/fiber.h"
 
 #include <cstdlib>
+#include <stdexcept>
 #include <cstdio>
 
 #ifdef _WIN32
@@ -27,8 +28,8 @@ struct Fiber {
 };
 
 namespace {
-Fiber* g_current = nullptr;
-Fiber g_root;
+thread_local Fiber* g_current = nullptr;
+thread_local Fiber g_root;
 
 VOID CALLBACK fiber_main(LPVOID parameter) {
     Fiber* self = static_cast<Fiber*>(parameter);
@@ -43,6 +44,7 @@ VOID CALLBACK fiber_main(LPVOID parameter) {
 Fiber* fiber_init() {
     if (g_root.handle) return &g_root;
     g_root.handle = IsThreadAFiber() ? GetCurrentFiber() : ConvertThreadToFiberEx(nullptr, FIBER_FLAG_FLOAT_SWITCH);
+    if (!g_root.handle) throw std::runtime_error("cannot initialise the emulation thread's root fiber");
     g_root.root = true;
     g_current = &g_root;
     return &g_root;
@@ -84,8 +86,8 @@ struct Fiber {
 };
 
 namespace {
-Fiber* g_current = nullptr;
-Fiber g_root;
+thread_local Fiber* g_current = nullptr;
+thread_local Fiber g_root;
 
 void fiber_main(unsigned lo, unsigned hi) {
     Fiber* self = reinterpret_cast<Fiber*>((static_cast<unsigned long long>(hi) << 32) | lo);
@@ -124,7 +126,10 @@ Fiber* fiber_create(size_t stack_bytes, void (*entry)(void*), void* argument) {
 void fiber_switch(Fiber* to) {
     Fiber* from = g_current;
     g_current = to;
-    swapcontext(&from->context, &to->context);
+    if (swapcontext(&from->context, &to->context) != 0) {
+        g_current = from;
+        throw std::runtime_error("cannot switch emulation fibers");
+    }
 }
 
 Fiber* fiber_current() { return g_current; }

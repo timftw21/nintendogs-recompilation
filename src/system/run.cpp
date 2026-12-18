@@ -18,6 +18,7 @@
 #include <fstream>
 #include <sstream>
 #include <map>
+#include <mutex>
 #include <print>
 #include <set>
 #include <thread>
@@ -69,7 +70,7 @@ std::unordered_map<uintptr_t, size_t> g_symbol_at;  // the host address a genera
 
 void build_symbols() {
     const GuestTables* t = tables_installed();
-    if (!t) return;
+    if (!t || !g_symbols.empty()) return;
     auto add = [&](const DispatchTable& table, int cpu, int overlay) {
         for (u32 i = 0; i < table.count; ++i)
             if (table.entries[i].fn) g_symbols.push_back({reinterpret_cast<uintptr_t>(table.entries[i].fn), table.entries[i].address & ~1u, cpu, overlay});
@@ -145,7 +146,11 @@ struct RunState {
     } samples;
     u64 module_base = 0;
 };
-RunState* g_run = nullptr;
+thread_local RunState* g_run = nullptr;
+#ifdef _WIN32
+std::mutex sample_lock;
+HANDLE sample_thread = nullptr;
+#endif
 
 const char* wait_name(Wait w) {
     switch (w) {
@@ -194,8 +199,9 @@ std::map<std::string, DeviceCoverage> coverage_by_device(const Machine* m, const
     const std::vector<IoReg>& regs = m ? m->regs : table;
     const Tsv census = read_tsv(paths.knowledge / "io_registers.tsv");
     const int c_cpu = census.column("cpu"), c_addr = census.column("address"), c_loads = census.column("loads"), c_stores = census.column("stores");
+    if (std::min({c_cpu, c_addr, c_loads, c_stores}) < 0) fail("incomplete I/O census header");
     for (const auto& row : census.rows) {
-        if (row.size() <= static_cast<size_t>(std::max({c_cpu, c_addr, c_loads, c_stores}))) continue;
+        if (row.size() <= static_cast<size_t>(std::max({c_cpu, c_addr, c_loads, c_stores}))) fail("incomplete I/O census row");
         const int cpu = row[c_cpu] == "arm7" ? 1 : 0;
         const u32 address = static_cast<u32>(parse_number(row[c_addr]));
         DeviceCoverage& d = out[io_device_of(cpu, address)];
@@ -206,7 +212,7 @@ std::map<std::string, DeviceCoverage> coverage_by_device(const Machine* m, const
         if (cpu == 1 && address >= 0x04800000 && address < 0x04810000 && wifi_models(address)) {  // the wireless window is modelled outside the table (wifi.cpp)
             ++d.implemented;
             if (m && wifi_touched(*const_cast<Machine*>(m), address)) ++d.hit;
-        } else if (found && (found->read || found->write)) {
+        } else if (found && (!parse_number(row[c_loads]) || found->read) && (!parse_number(row[c_stores]) || found->write)) {
             ++d.implemented;
             if (found->ignored) ++d.ignored;
             if (found->reads[cpu] + found->writes[cpu]) ++d.hit;
@@ -317,7 +323,7 @@ void write_report(JsonWriter& json, const RunState& rs, const char* outcome, con
             .field("spi_bytes", d.spi_bytes).field("rtc_commands", d.rtc_commands).field("sound_mixer_steps", d.sound_steps)
             .field("sound_mixer_steps_if_it_ran_all_the_time", m.now / 1024).field("sound_channel_starts", d.sound_channel_starts).field("sound_capture_starts", d.sound_capture_starts).field("sound_steps_taken_with_the_master_disabled", d.sound_steps_master_off)
             .field("card_rom_blocks", d.card_blocks).field("card_rom_bytes", d.card_bytes)
-            .field("backup_spi_bytes", d.backup_bytes).field("backup_programs", d.backup_programs)
+            .field("backup_spi_bytes", d.backup_bytes).field("backup_programs", d.backup_programs).field("backup_erases", d.backup_erases)
             .field("geometry_commands", d.geometry_commands).field("geometry_swap_buffers", d.geometry_swaps).field("swaps_with_w_buffering", m.stats.swaps_w_buffering).field("swap_depth_mode_changes", m.stats.swap_depth_mode_changes).field("swap_depth_mode_first_change", m.stats.swap_depth_mode_changes ? std::format("swap {} (frame {})", m.stats.swap_depth_mode_first_change_swap, m.stats.swap_depth_mode_first_change_frame) : std::string("none")).field("geometry_fifo_high_water", d.geometry_fifo_high)
             .field("wifi_baseband_transfers", d.wifi_bb).field("wifi_rf_transfers", d.wifi_rf)
             .field("mirror_canary_violations", m.mirror_canary_violations())
@@ -360,7 +366,7 @@ void write_report(JsonWriter& json, const RunState& rs, const char* outcome, con
     observe_finish(m);
     observe_report(m, json);
     video_report(m, json);
-    if (m.options.profile) {
+    if (m.options.profile && !stop_report) {
         const Machine::Profile& p = m.prof;
         const double seconds = m.host_seconds, ticks_per_second = p.loop_ticks && seconds > 0 ? static_cast<double>(p.loop_ticks) / seconds : 1.0;
         json.key("profile").begin_object();
@@ -416,8 +422,7 @@ void write_report(JsonWriter& json, const RunState& rs, const char* outcome, con
     json.end_array();
 }
 
-void emit_run_json(const char* outcome, const std::string* stop_report) {
-    RunState& rs = *g_run;
+void emit_run_json(RunState& rs, const char* outcome, const std::string* stop_report) {
     JsonWriter json;
     json.begin_object().field("command", "run");
     write_report(json, rs, outcome, stop_report);
@@ -433,7 +438,7 @@ void emit_run_json(const char* outcome, const std::string* stop_report) {
 
 void stop_hook(const std::string& report) {
     if (g_run && !g_run->finished.exchange(true)) {
-        emit_run_json("stopped", &report);
+        emit_run_json(*g_run, "stopped", &report);
         if (g_run->options.play && g_run->options.play->stopped) g_run->options.play->stopped(report);
     }
 }
@@ -453,14 +458,14 @@ LONG CALLBACK fault_handler(PEXCEPTION_POINTERS info) {
         const u64 base = reinterpret_cast<u64>(arena_ptr(i == 0 ? Cpu::arm9 : Cpu::arm7, 0));
         if (address >= base && address < base + layout::kSpace) cpu = i, guest = address - base;
     }
-    if (video_capture_fault(m, cpu, static_cast<u32>(guest), write)) return EXCEPTION_CONTINUE_EXECUTION;   // a page of a display capture (owned by the GPU, or being written by the capture now): the access goes on
+    if (info->ExceptionRecord->ExceptionInformation[0] <= 1 && video_capture_fault(m, address, cpu, static_cast<u32>(cpu < 0 ? address : guest), write)) return EXCEPTION_CONTINUE_EXECUTION;   // a page of a display capture (owned by the GPU, or being written by the capture now): the access goes on
     StopDetail d;
     const Symbol* s = symbol_of(info->ContextRecord->Rip);
     d.pc = s ? s->guest : 0;
     d.value = static_cast<u32>(info->ContextRecord->Rip & 0xFFFFFFFF);
     if (cpu < 0) {
         d.address = static_cast<u32>(address);
-        d.text = "the host faulted outside the guest address spaces (a bug in the runtime); value is the low half of the faulting host address";
+        d.text = "the host faulted outside the guest address spaces (a bug in the runtime); value is the low half of the host instruction pointer";
         guest_stop(*m.ctx[m.current_cpu < 0 ? 0 : m.current_cpu], StopReason::Internal, d);
     }
     d.address = static_cast<u32>(guest);
@@ -473,10 +478,9 @@ LONG CALLBACK fault_handler(PEXCEPTION_POINTERS info) {
 
 // ---- the hang watchdog -----------------------------------------------------------------------------------------------------------------------
 
-u64 progress_of(const Machine& m) { return m.scheduler_rounds + m.token + m.events_fired + m.now + (m.pacer ? m.pacer->heartbeat() : 0); }
+u64 progress_of(const Machine& m) { return m.heartbeat.load(std::memory_order_relaxed) + (m.pacer ? m.pacer->heartbeat() : 0); }
 
-void watchdog_main() {
-    RunState& rs = *g_run;
+void watchdog_main(RunState& rs) {
     const Machine& m = *rs.machine;
     u64 last = progress_of(m);
     auto since = std::chrono::steady_clock::now();
@@ -538,16 +542,15 @@ void watchdog_main() {
         report.key("host_stack_guest_functions").json(stack);
         report.end_object().end_object();
         std::fprintf(stderr, "%s\n", report.text().c_str());
-        emit_run_json("hang", &report.text());
+        emit_run_json(rs, "hang", &report.text());
         std::fflush(stderr);
         std::_Exit(kStopExitCode);
     }
 }
 
 // `run --profile`: samples where the emulation thread's instruction pointer is, a few thousand times a second, from another thread.
-void profile_main() {
+void profile_main([[maybe_unused]] RunState& rs) {
 #ifdef _WIN32
-    RunState& rs = *g_run;
     HANDLE thread = static_cast<HANDLE>(rs.emulation_thread);
     rs.module_base = reinterpret_cast<u64>(GetModuleHandleW(nullptr));
     while (!rs.finished.load()) {
@@ -556,7 +559,9 @@ void profile_main() {
         if (SuspendThread(thread) == static_cast<DWORD>(-1)) continue;
         CONTEXT context{};
         context.ContextFlags = CONTEXT_CONTROL;
-        if (GetThreadContext(thread, &context)) {
+        const BOOL captured = GetThreadContext(thread, &context);
+        ResumeThread(thread);
+        if (captured) {
             ++rs.samples.total;
             DWORD64 image_base = 0;
             PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
@@ -576,7 +581,6 @@ void profile_main() {
                 ++rs.samples.foreign[narrow];
             }
         }
-        ResumeThread(thread);
     }
 #endif
 }
@@ -595,13 +599,14 @@ void write_static_frontier(JsonWriter& json, const InstallPaths& paths) {
     std::map<std::string, Row> devices;
     const Tsv census = read_tsv(paths.knowledge / "io_registers.tsv");
     const int c_cpu = census.column("cpu"), c_addr = census.column("address"), c_name = census.column("register"), c_loads = census.column("loads"), c_stores = census.column("stores");
+    if (std::min({c_cpu, c_addr, c_name, c_loads, c_stores}) < 0) fail("incomplete I/O census header");
     for (const auto& row : census.rows) {
-        if (row.size() <= static_cast<size_t>(std::max({c_cpu, c_addr, c_name, c_loads, c_stores}))) continue;
+        if (row.size() <= static_cast<size_t>(std::max({c_cpu, c_addr, c_name, c_loads, c_stores}))) fail("incomplete I/O census row");
         const int cpu = row[c_cpu] == "arm7" ? 1 : 0;
         const u32 address = static_cast<u32>(parse_number(row[c_addr]));
         bool implemented = false;
         for (const IoReg& r : table)
-            if ((r.cpus & (1u << cpu)) && address >= r.address && address < r.address + r.width && (r.read || r.write)) implemented = true;
+            if ((r.cpus & (1u << cpu)) && address >= r.address && address < r.address + r.width && (!parse_number(row[c_loads]) || r.read) && (!parse_number(row[c_stores]) || r.write)) implemented = true;
         if (cpu == 1 && address >= 0x04800000 && address < 0x04810000 && wifi_models(address)) implemented = true;
         if (implemented) continue;
         Row& d = devices[io_device_of(cpu, address)];
@@ -628,20 +633,16 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
     rs.paths = &paths;
     rs.options = options;
     rs.start = std::chrono::steady_clock::now();
-    g_run = &rs;
     build_symbols();
-    stop_set_backtrace_provider(backtrace_of_this_stack);
-    stop_set_hook(stop_hook);
     dispatch_trace_enable();
 
     // A headless run saves to a scratch backup image of its own, blank (0xFF: erased flash), never the player's save: the card device (phase 2) serves it.
     // (--save starts it from a given .sav instead: a copy, the file itself is never touched. Play serves the player's own save instead, kept by its SaveWriter.)
     PlayHooks* const play = options.play;
     const fs::path scratch_save = paths.local / "run_scratch.sav";
-    if (!play) write_file(scratch_save, options.save.empty() ? std::vector<u8>(kSaveBytes, 0xFF) : save_load(utf8_path(options.save), true));
     MachineOptions mo;
+    if (!play) mo.save_image = options.save.empty() ? std::vector<u8>(kSaveBytes, 0xFF) : save_load(utf8_path(options.save), true);
     mo.survey = options.survey;
-    mo.save_path = scratch_save;
     if (play) {
         mo.save_image = play->save_image;
         mo.present_ring = play->ring;
@@ -680,7 +681,9 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         at = end + 1;
         const size_t colon = item.find(':');
         if (colon == std::string::npos || colon == 0 || colon + 1 >= item.size()) fail("--ram-dump wants FRAME:FILE, not '{}'", item);
-        mo.ram_dumps.emplace_back(std::strtoull(item.c_str(), nullptr, 10), utf8_path(item.substr(colon + 1)));
+        const u64 frame = parse_number(item.substr(0, colon));
+        if (!frame) fail("--ram-dump requires a positive frame number");
+        mo.ram_dumps.emplace_back(frame, utf8_path(item.substr(colon + 1)));
     }
     for (size_t at = 0; at < options.vram_hashes.size();) {
         size_t end = options.vram_hashes.find(',', at);
@@ -688,7 +691,7 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         const std::string token = options.vram_hashes.substr(at, end - at);
         at = end + 1;
         if (token.empty()) continue;
-        const u64 frame = std::strtoull(token.c_str(), nullptr, 0);
+        const u64 frame = parse_number(token);
         if (!frame) fail("--vram-hashes: '{}' is not a frame number", token);
         mo.vram_hash_frames.push_back(frame);
     }
@@ -701,19 +704,30 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
     if (!options.touch_trace.empty()) {
         mo.touch_trace_file = utf8_path(options.touch_trace);
         mo.touch_trace_first = 1, mo.touch_trace_last = 1000000;
-        if (!options.touch_trace_frames.empty() && std::sscanf(options.touch_trace_frames.c_str(), "%llu-%llu", reinterpret_cast<unsigned long long*>(&mo.touch_trace_first), reinterpret_cast<unsigned long long*>(&mo.touch_trace_last)) != 2) fail("--touch-trace-frames wants A-B, not '{}'", options.touch_trace_frames);
+        if (!options.touch_trace_frames.empty()) {
+            const std::string_view range = options.touch_trace_frames;
+            const size_t dash = range.find('-');
+            if (dash == range.npos) fail("--touch-trace-frames wants A-B");
+            mo.touch_trace_first = parse_number(range.substr(0, dash));
+            mo.touch_trace_last = parse_number(range.substr(dash + 1));
+            if (mo.touch_trace_first > mo.touch_trace_last) fail("--touch-trace-frames range is reversed");
+        }
     }
     {
-        // YYYY-MM-DDTHH:MM:SS to seconds since 2000-01-01 (days from civil dates, after Howard Hinnant's algorithm).
-        int y = 2000, mo_ = 1, d = 1, h = 0, mi = 0, s = 0;
-        if (std::sscanf(options.rtc.c_str(), "%d-%d-%dT%d:%d:%d", &y, &mo_, &d, &h, &mi, &s) < 3 || y < 2000 || y > 2099 || mo_ < 1 || mo_ > 12 || d < 1 || d > 31) fail("--rtc wants YYYY-MM-DDTHH:MM:SS between 2000 and 2099, not '{}'", options.rtc);
-        const int yy = mo_ <= 2 ? y - 1 : y;
-        const int era = yy / 400, yoe = yy - era * 400, doy = (153 * (mo_ + (mo_ > 2 ? -3 : 9)) + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-        const long long days = static_cast<long long>(era) * 146097 + doe - 719468 - 10957;  // 10957 days from 1970-01-01 to 2000-01-01
-        mo.rtc_start_seconds = static_cast<u64>(days * 86400 + h * 3600 + mi * 60 + s);
+        using namespace std::chrono;
+        const std::string_view t = options.rtc;
+        const bool with_time = t.size() == 19;
+        if ((t.size() != 10 && !with_time) || t[4] != '-' || t[7] != '-' ||
+            (with_time && (t[10] != 'T' || t[13] != ':' || t[16] != ':')) || !t.starts_with("20"))
+            fail("--rtc wants YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS between 2000 and 2099");
+        auto two = [&](size_t pos) { return static_cast<unsigned>(parse_number(t.substr(pos, 2))); };
+        const year_month_day date{year{2000 + static_cast<int>(two(2))}, month{two(5)}, day{two(8)}};
+        const unsigned h = with_time ? two(11) : 0, mi = with_time ? two(14) : 0, s = with_time ? two(17) : 0;
+        if (!date.ok() || h >= 24 || mi >= 60 || s >= 60) fail("--rtc invalid date or time '{}'", t);
+        mo.rtc_start_seconds = static_cast<u64>((sys_days{date} - sys_days{year{2000}/1/1}).count()) * 86400 + h * 3600 + mi * 60 + s;
     }
     if (!options.frames && !play) mo.max_cycles = 30 * kMasterClockHz;  // no frame target: thirty virtual seconds (play runs until the player quits)
-    mo.host_memory_limit = options.memory_limit_mb << 20;
+    mo.host_memory_limit = std::min<u64>(1024, options.memory_limit_mb) << 20;
     BootData data;
     std::unique_ptr<Machine> machine_ptr = boot_machine(paths, mo, data);
     rs.machine = machine_ptr.get();
@@ -723,18 +737,6 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         machine_ptr->save_writer = play->save_writer;
     }
     std::println(stderr, "run: booted; {} view mappings in {:.2f} s", machine_ptr->mem.map_calls(), std::chrono::duration<double>(std::chrono::steady_clock::now() - rs.start).count());
-
-#ifdef _WIN32
-    HANDLE self = nullptr;
-    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &self, 0, FALSE, DUPLICATE_SAME_ACCESS);
-    rs.emulation_thread = self;
-#endif
-#ifdef _WIN32
-    AddVectoredExceptionHandler(1, fault_handler);
-#endif
-    std::thread watchdog(watchdog_main);
-    std::thread sampler;
-    if (options.profile) sampler = std::thread(profile_main);
 
     std::vector<SoundLogRecord> sound_records;
     if (!options.sound_log.empty()) {
@@ -747,8 +749,61 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         wav = std::make_unique<WavSink>(static_cast<u64>(options.frames ? options.frames : 1800) * 548);
         sound_set_sink(*machine_ptr, wav.get());
     }
-    if (play && play->booted) play->booted(*machine_ptr);   // the host starts the pacer here: the boot's seconds are not the guest's
+    // Keep the machine and its sinks alive until all observers have gone away, including on errors.
+    struct RunGuard {
+        RunState& state;
+        std::thread watchdog, sampler;
+#ifdef _WIN32
+        void* handler = nullptr;
+#endif
+        explicit RunGuard(RunState& run) : state(run) {}
+        void finish() {
+            state.finished = true;
+            if (watchdog.joinable()) watchdog.join();
+            if (sampler.joinable()) sampler.join();
+            if (PlayHooks* hooks = state.options.play) {
+                state.options.play = nullptr;
+                if (hooks->finished) hooks->finished();
+                if (hooks->save_writer) hooks->save_writer->poll(*state.machine, true);
+            }
+        }
+        ~RunGuard() {
+            finish();
+            stop_set_hook(nullptr);
+            stop_set_backtrace_provider(nullptr);
+            g_run = nullptr;
+#ifdef _WIN32
+            if (handler) RemoveVectoredExceptionHandler(handler);
+            std::lock_guard lock(sample_lock);
+            sample_thread = nullptr;
+            if (state.emulation_thread) CloseHandle(state.emulation_thread);
+#endif
+        }
+    } guard(rs);
+    g_run = &rs;
+    stop_set_backtrace_provider(backtrace_of_this_stack);
+    stop_set_hook(stop_hook);
+#ifdef _WIN32
+    guard.handler = AddVectoredExceptionHandler(1, fault_handler);
+    if (!guard.handler || !DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &rs.emulation_thread, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        fail("cannot install the emulation thread diagnostics (Windows error {})", GetLastError());
+    {
+        std::lock_guard lock(sample_lock);
+        sample_thread = rs.emulation_thread;
+    }
+#endif
+    if (play && play->booted) play->booted(*machine_ptr);
+    guard.watchdog = std::thread(watchdog_main, std::ref(rs));
+    if (options.profile) guard.sampler = std::thread(profile_main, std::ref(rs));
     const Machine::Exit why = machine_ptr->run();
+    guard.finish();
+    if (!play) {
+        std::error_code ec;
+        const bool same_file = !options.save.empty() && fs::equivalent(utf8_path(options.save), scratch_save, ec);
+        const fs::path output = same_file ? paths.local / "run_scratch_next.sav" : scratch_save;
+        save_write_atomic(output, machine_ptr->card->save);
+        result.field("scratch_save", display(output));
+    }
     if (!mo.touch_trace_file.empty()) {
         std::string text = "time\tframe\tkind\tchannel\tvalue\tpc\n";
         for (const Machine::TouchTraceRow& r : machine_ptr->touch_trace)
@@ -779,17 +834,8 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         sound_flush(*machine_ptr);
         write_wav(utf8_path(options.audio_wav), wav->samples(), 2, kWavRate);
     }
-    if (play && play->finished) play->finished();
-    rs.finished = true;
-    if (watchdog.joinable()) watchdog.join();
-    if (sampler.joinable()) sampler.join();
-    if (play) {
-        if (play->save_writer) play->save_writer->poll(*machine_ptr);   // a sequence that finished since the last VBlank
-    } else {
-        card_save_flush(*machine_ptr, scratch_save);
-    }
     const bool done = why == Machine::Exit::FramesDone;
-    write_report(result, rs, done ? "frames_completed" : "virtual_time_limit", nullptr);
+    write_report(result, rs, done ? "frames_completed" : play ? "player_exit" : "virtual_time_limit", nullptr);
     u64 unchecked = 0;
     for (size_t i = 0; i < machine_ptr->overlay_loads.size(); ++i)
         if (i >= machine_ptr->overlay_checked.size() || !machine_ptr->overlay_checked[i]) ++unchecked;
@@ -800,11 +846,11 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
             return a.text();
         }()).end_object();
     }
-    const bool ok = done && machine_ptr->frontier.empty() && unchecked == 0;  // a run that loaded an overlay without a passing image check fails
+    const auto& video = machine_ptr->video->stats;
+    const bool ok = (done || (play && !options.frames)) && !options.survey && machine_ptr->frontier.empty() && unchecked == 0 &&
+                    !machine_ptr->mirror_canary_violations() && !video.frames_with_problems && !video.mismatches;
     result.field("ok", ok);
     std::println(stderr, "run: {} frames, {:.3f} virtual s, {:.2f} host s", machine_ptr->frames, static_cast<double>(machine_ptr->now) / static_cast<double>(kMasterClockHz), machine_ptr->host_seconds);
-    g_run = nullptr;
-    stop_set_hook(nullptr);
     return ok ? 0 : 1;
 }
 
@@ -815,8 +861,10 @@ std::string sample_emulation_thread(double seconds, size_t top, const std::atomi
     json.begin_object();
 #ifdef _WIN32
     HANDLE thread = nullptr;
-    if (RunState* rs = g_run; rs && rs->emulation_thread && !rs->finished.load())
-        DuplicateHandle(GetCurrentProcess(), static_cast<HANDLE>(rs->emulation_thread), GetCurrentProcess(), &thread, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    {
+        std::lock_guard lock(sample_lock);
+        if (sample_thread) DuplicateHandle(GetCurrentProcess(), sample_thread, GetCurrentProcess(), &thread, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    }
     if (!thread) {
         json.field("error", "the game is not running").end_object();
         return json.text();
@@ -832,7 +880,9 @@ std::string sample_emulation_thread(double seconds, size_t top, const std::atomi
         if (SuspendThread(thread) == static_cast<DWORD>(-1)) break;   // the thread has ended
         CONTEXT context{};
         context.ContextFlags = CONTEXT_CONTROL;
-        if (GetThreadContext(thread, &context)) {
+        const BOOL captured = GetThreadContext(thread, &context);
+        ResumeThread(thread);
+        if (captured) {
             ++total;
             DWORD64 image_base = 0;
             PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
@@ -849,7 +899,6 @@ std::string sample_emulation_thread(double seconds, size_t top, const std::atomi
                 ++foreign[narrow];
             }
         }
-        ResumeThread(thread);
     }
     CloseHandle(thread);
     auto sorted = [&](const auto& map) {

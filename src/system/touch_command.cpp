@@ -12,6 +12,7 @@
 #include "system/devices.h"
 #include "system/hints.h"
 #include "system/machine.h"
+#include "system/save_file.h"
 
 namespace ndogs {
 
@@ -26,7 +27,10 @@ constexpr u32 kScratch = 0x02300000;   // main RAM the sweep borrows (saved and 
 void load_addresses(const InstallPaths& paths) {
     const Tsv t = read_tsv(paths.knowledge / "hints" / "sdk_functions.tsv");
     const int kind = t.column("kind"), address = t.column("address");
+    if (kind < 0 || address < 0) fail("sdk_functions.tsv needs kind and address columns");
+    kGetCalibratedPoint = kTpState = 0;
     for (const auto& row : t.rows) {
+        if (row.size() <= static_cast<size_t>(std::max(kind, address))) fail("sdk_functions.tsv: incomplete row");
         if (row[kind] == "tp_get_calibrated_point") kGetCalibratedPoint = static_cast<u32>(parse_number(row[address]));
         if (row[kind] == "tp_state") kTpState = static_cast<u32>(parse_number(row[address]));
     }
@@ -74,13 +78,12 @@ int command_touch_sweep(const InstallPaths& paths, JsonWriter& result) {
     mo.max_frames = 200;
     mo.video_gpu = false;   // nothing is drawn before the game sets its calibration
     mo.rtc_start_seconds = 0;
-    mo.save_path = paths.local / "touch_scratch.sav";
+    mo.save_image.assign(kSaveBytes, 0xFF);
     mo.report_dir = paths.local / "reports";
     mo.watch_file = paths.knowledge / "hints" / "watch.tsv";
     mo.snapshot_dir = paths.local / "snapshots";
     mo.screenshot_dir = paths.local / "screenshots";
     mo.host_memory_limit = 1ull << 30;
-    write_file(mo.save_path, std::vector<u8>(256 * 1024, 0xFF));
     BootData data;
     std::unique_ptr<Machine> machine = boot_machine(paths, mo, data);
     Machine& m = *machine;

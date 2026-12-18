@@ -59,13 +59,23 @@ HostMemory::HostMemory() {
     section_ = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, phys::kTotal, nullptr);
     if (!section_) fail("cannot create the {} KiB of DS memory (Windows error {})", phys::kTotal / 1024, GetLastError());
     base_ = static_cast<u8*>(MapViewOfFile(section_of(section_), FILE_MAP_ALL_ACCESS, 0, 0, 0));
-    if (!base_) fail("cannot map the DS memory into the process (Windows error {})", GetLastError());
+    if (!base_) {
+        const DWORD error = GetLastError();
+        CloseHandle(section_of(section_));
+        fail("cannot map the DS memory into the process (Windows error {})", error);
+    }
 #else
     const int fd = memfd_create("nintendogs-ds-memory", 0);
-    if (fd < 0 || ftruncate(fd, phys::kTotal) != 0) fail("cannot create the {} KiB of DS memory", phys::kTotal / 1024);
+    if (fd < 0 || ftruncate(fd, phys::kTotal) != 0) {
+        if (fd >= 0) close(fd);
+        fail("cannot create the {} KiB of DS memory", phys::kTotal / 1024);
+    }
     section_ = reinterpret_cast<void*>(static_cast<intptr_t>(fd));
     void* p = mmap(nullptr, phys::kTotal, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (p == MAP_FAILED) fail("cannot map the DS memory into the process");
+    if (p == MAP_FAILED) {
+        close(fd);
+        fail("cannot map the DS memory into the process");
+    }
     base_ = static_cast<u8*>(p);
 #endif
     std::memset(base_ + phys::kEmptySlot, 0xFF, phys::kEmptySlotSize);
@@ -94,7 +104,7 @@ HostMemory::~HostMemory() {
     if (section_) CloseHandle(section_of(section_));
 #else
     if (base_) munmap(base_, phys::kTotal);
-    if (section_) close(static_cast<int>(reinterpret_cast<intptr_t>(section_)));
+    close(static_cast<int>(reinterpret_cast<intptr_t>(section_)));
 #endif
 }
 
@@ -103,6 +113,24 @@ std::vector<View> HostMemory::zone(Cpu cpu, u32 begin, u32 end) const {
     for (const View& v : views_[index_of(cpu)])
         if (v.guest >= begin && v.guest < end) out.push_back(v);
     return out;
+}
+
+u32 HostMemory::protected_offset(u64 host) const {
+    if (!protected_count_) return phys::kTotal;
+    u64 offset = host - reinterpret_cast<u64>(base_);
+    if (offset >= phys::kTotal) {
+        for (int c = 0; c < 2; ++c) {
+            const u64 guest = host - reinterpret_cast<u64>(arena_ptr(c == 0 ? Cpu::arm9 : Cpu::arm7, 0));
+            if (guest >= (1ull << 32)) continue;
+            for (const View& v : views_[c]) {
+                if (guest - v.guest >= v.size) continue;
+                offset = v.offset + (guest - v.guest);
+                break;
+            }
+            break;
+        }
+    }
+    return offset < phys::kTotal && protected_[offset / 4096] ? static_cast<u32>(offset) : phys::kTotal;
 }
 
 bool HostMemory::physical_protected_supported() const {

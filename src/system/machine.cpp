@@ -1,7 +1,11 @@
 #include "system/machine.h"
 
 #include <algorithm>
+#ifdef _WIN32
 #include <intrin.h>
+#else
+#include <x86intrin.h>
+#endif
 #include <chrono>
 #include <new>
 
@@ -31,13 +35,13 @@ void machine_install(Machine* m) {
     stop_set_pc_hint(m ? [](const Context& c) -> u32 { return g_machine ? g_machine->io_pc[c.cpu == 7 ? 1 : 0] : 0; } : nullptr);
 }
 
-Machine::Machine(const MachineOptions& o) : options(o) {
+Machine::Machine(const MachineOptions& o) try : options(o) {
     arena_reserve(Cpu::arm9);
     arena_reserve(Cpu::arm7);
     // Both contexts in one cache-line aligned block.
-    context_storage_.reset(new (std::align_val_t(alignof(Context))) u8[sizeof(Context) * 2]);
-    ctx[0] = new (context_storage_.get()) Context;
-    ctx[1] = new (context_storage_.get() + sizeof(Context)) Context;
+    context_storage_ = std::make_unique<Context[]>(2);
+    ctx[0] = &context_storage_[0];
+    ctx[1] = &context_storage_[1];
     context_init(*ctx[0], 9);
     context_init(*ctx[1], 7);
     cpu[0].ctx = ctx[0];
@@ -57,18 +61,26 @@ Machine::Machine(const MachineOptions& o) : options(o) {
     video = std::make_unique<VideoSystem>();
     configure_observer();
     video_configure(*this);
-    if (!options.script_file.empty()) script = std::make_unique<InputScript>(parse_input_script(options.script_file));
+    if (!options.script_file.empty()) install_input_script(*this, parse_input_script(options.script_file));
     register_devices();
     if (const std::string e = remap_all(); !e.empty()) fail("the initial memory map: {}", e);
-    // Line 0 is current at time 0; the first line start to come is line 1.
+    // A CPU can enable HBlank interrupts or DMA after line start, even on the first line.
+    for (u32 i = 0; i < 2; ++i) schedule(kHBlankStartCycle[i], EventKind::HBlank, i);
     schedule(kCyclesPerLine, EventKind::Line, 1);
+} catch (...) {
+    // HostMemory has already unmapped its views. The destructor will not run after a failed construction.
+    arena_release(Cpu::arm9);
+    arena_release(Cpu::arm7);
+    throw;
 }
 
 Machine::~Machine() {
-    // Fibers are abandoned where they wait: the process ends right after a run, and they hold no resources.
-    if (g_machine == this) g_machine = nullptr;
-    // Context storage was allocated with an aligned new: release it with the matching delete.
-    ::operator delete[](context_storage_.release(), std::align_val_t(alignof(Context)));
+    if (g_machine == this) machine_install(nullptr);
+    for (CpuRun& s : cpu) {
+        fiber_destroy(s.fiber);
+        for (const ParkedThread& p : s.parked) fiber_destroy(p.fiber);
+        for (Fiber* f : s.graveyard) fiber_destroy(f);
+    }
     mem.unmap_all();
     arena_release(Cpu::arm9);
     arena_release(Cpu::arm7);
@@ -209,18 +221,18 @@ void Machine::fire(const Event& e) {
             if (line == 0 && !options.ram_dumps.empty())
                 for (const auto& [frame, file] : options.ram_dumps)
                     if (frame == frames) write_file(file, std::span<const u8>(mem.physical(phys::kMainRam), phys::kMainRamSize));
+            dma_display_start(*this, line);
             if (line < kVisibleLines) video_scanline(*this, line);
             for (int i = 0; i < 2; ++i) {
                 if ((dispstat_enable[i] & 0x20) && vcount_target[i] == line) raise(i, irq::VCount);
-                if (line < kVisibleLines && ((dispstat_enable[i] & 0x10) || dma_waits_for_hblank(i))) schedule(e.time + kHBlankStartCycle, EventKind::HBlank, line);
+                schedule(e.time + kHBlankStartCycle[i], EventKind::HBlank, i);
             }
             schedule(e.time + kCyclesPerLine, EventKind::Line, (line + 1) % kLinesPerFrame);
             break;
         }
         case EventKind::HBlank:
-            for (int i = 0; i < 2; ++i)
-                if (dispstat_enable[i] & 0x10) raise(i, irq::HBlank);
-            dma_trigger(*this, 2);
+            if (dispstat_enable[e.arg] & 0x10) raise(e.arg, irq::HBlank);
+            if (e.arg == 0 && video_line() < kVisibleLines) dma_trigger(*this, 2);
             break;
         case EventKind::Wake:
             break;  // the timed wait's end: cpu_runnable compares the clock
@@ -258,7 +270,7 @@ u16 Machine::dispstat_read(int i) const {
     const u32 line = video_line();
     u16 v = dispstat_enable[i] & 0x38;
     if (line >= kVisibleLines && line < kLinesPerFrame - 1) v |= 1;                 // VBlank: lines 192-261
-    if (video_cycle_in_line() >= kHBlankStartCycle && line < kLinesPerFrame - 1) v |= 2;  // HBlank: from dot 256 of every line but the last
+    if (video_cycle_in_line() >= kHBlankStartCycle[i]) v |= 2;
     if (line == vcount_target[i]) v |= 4;
     v |= static_cast<u16>((vcount_target[i] & 0xFF) << 8) | static_cast<u16>((vcount_target[i] & 0x100) >> 1);
     return v;
@@ -329,6 +341,10 @@ void Machine::advance_time() {
 
 Machine::Exit Machine::run() {
     root = fiber_init();
+    if (now == 0) {
+        input_script_line(*this, 0);
+        if (live) live_input_line(*this, 0);
+    }
     const auto start = std::chrono::steady_clock::now();
     run_start = start;
     const bool profiling = options.profile;
@@ -336,7 +352,10 @@ Machine::Exit Machine::run() {
     for (;;) {
         if (stop_requested) break;
         ++scheduler_rounds;
-        if ((scheduler_rounds & 0xFF) == 0) host_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        if ((scheduler_rounds & 0xFF) == 0) {
+            heartbeat.store(scheduler_rounds, std::memory_order_relaxed);
+            host_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        }
         if ((scheduler_rounds & 0xFF) == 0 && host_private_bytes() > options.host_memory_limit) {
             StopDetail d;
             d.value = static_cast<u32>(host_private_bytes() >> 20);

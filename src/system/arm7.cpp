@@ -28,8 +28,6 @@ Arm7State& A(Machine& m) { return *m.a7; }
 
 // ---- SPI ---------------------------------------------------------------------------------------------------------------------------------
 
-constexpr u32 kBaudHz[4] = {4'000'000, 2'000'000, 1'000'000, 524'288};
-
 // The firmware flash (GBATEK, DS Firmware): READ 03h with a 24-bit address, RDSR 05h, WREN 06h, WRDI 04h; a write or erase stops (the synthesised
 // firmware is never changed: the game's settings writes are not part of the boot).
 u8 firmware_transfer(Machine& m, u8 in) {
@@ -50,7 +48,7 @@ u8 firmware_transfer(Machine& m, u8 in) {
             if (++a.flash_address_bytes == 3) a.flash = Arm7State::Flash::data;
             return 0;
         case Arm7State::Flash::data: {
-            const u8 v = a.flash_address < flash.size() ? flash[a.flash_address] : 0xFF;
+            const u8 v = flash[a.flash_address % flash.size()];
             ++a.flash_address;
             return v;
         }
@@ -105,7 +103,7 @@ u8 touch_transfer(Machine& m, u8 in) {
             case 7: value = 0x6D0; break;                                   // temperature 1
         }
         if (m.touch_tracing) m.trace_touch(1, static_cast<u8>(channel), static_cast<u16>(value));
-        if (in & 8) a.tsc_stream = (value & 0xFF) << 23;                    // 8-bit mode: a dummy bit, then 8 bits
+        if (in & 8) a.tsc_stream = (value & 0xFF0) << 19;                    // 8-bit mode: a dummy bit, then 8 bits
         else a.tsc_stream = (value & 0xFFF) << 19;                          // 12-bit mode: a dummy bit, then 12 bits
     }
     return reply;
@@ -168,7 +166,7 @@ void spidata_write(Machine& m, int, u32, u32 v) {
     switch ((a.spicnt >> 8) & 3) {
         case 0: a.spi_in = power_transfer(m, in); break;
         case 1:
-            if (!m.firmware) stop_device(m, 1, 0x040001C2, 1, in, "no firmware is loaded");
+            if (!m.firmware || m.firmware->empty()) stop_device(m, 1, 0x040001C2, 1, in, "no firmware is loaded");
             a.spi_in = firmware_transfer(m, in);
             break;
         case 2: a.spi_in = touch_transfer(m, in); break;
@@ -178,12 +176,11 @@ void spidata_write(Machine& m, int, u32, u32 v) {
     if (!hold) {  // the chip select is released after this byte
         a.flash = Arm7State::Flash::idle;
         a.power_phase = 0;
-        if (((a.spicnt >> 8) & 3) != 2) a.tsc_stream = 0;
+        a.tsc_stream = 0;
     }
     ++m.stats.spi_bytes;
     a.spi_busy = true;
-    const u32 cycles_per_bit = (kMasterClockHz + kBaudHz[a.spicnt & 3] / 2) / kBaudHz[a.spicnt & 3];
-    a.spi_seq = m.schedule(m.now + 8ull * cycles_per_bit, EventKind::Spi, 0);
+    a.spi_seq = m.schedule(m.now + spi_byte_cycles(a.spicnt), EventKind::Spi, 0);
 }
 
 // ---- the RTC -------------------------------------------------------------------------------------------------------------------------------
@@ -237,14 +234,13 @@ void rtc_load_parameters(Machine& m, Arm7State& a, u8 index) {
     civil_from_seconds(rtc_now(m), y, mo, d, w, h, mi, s);
     const bool mode24 = (a.rtc_status1 >> 1) & 1;
     auto hour_byte = [&](u32 hh) -> u8 {
-        if (mode24) return bcd(hh);
-        return static_cast<u8>(bcd(hh % 12) | (hh >= 12 ? 0x40 : 0));
+        return static_cast<u8>(bcd(mode24 ? hh : hh % 12) | (hh >= 12 ? 0x40 : 0));
     };
     switch (index) {
         case 0: a.rtc_buffer[0] = a.rtc_status1; a.rtc_bytes_left = 1; a.rtc_status1 &= 0x0F; break;  // the flags clear on read
         case 4: a.rtc_buffer[0] = a.rtc_status2; a.rtc_bytes_left = 1; break;
         case 2:
-            a.rtc_buffer[0] = bcd(y % 100), a.rtc_buffer[1] = bcd(mo), a.rtc_buffer[2] = bcd(d), a.rtc_buffer[3] = bcd(w), a.rtc_buffer[4] = hour_byte(h), a.rtc_buffer[5] = bcd(mi), a.rtc_buffer[6] = bcd(s);
+            a.rtc_buffer[0] = bcd(y % 100), a.rtc_buffer[1] = bcd(mo), a.rtc_buffer[2] = bcd(d), a.rtc_buffer[3] = static_cast<u8>((w + a.rtc_weekday_offset) % 7), a.rtc_buffer[4] = hour_byte(h), a.rtc_buffer[5] = bcd(mi), a.rtc_buffer[6] = bcd(s);
             a.rtc_bytes_left = 7;
             break;
         case 6: a.rtc_buffer[0] = hour_byte(h), a.rtc_buffer[1] = bcd(mi), a.rtc_buffer[2] = bcd(s); a.rtc_bytes_left = 3; break;
@@ -267,7 +263,9 @@ void rtc_store_parameter(Machine& m, Arm7State& a, u8 index, int at, u8 value) {
                 u32 h = unbcd(a.rtc_buffer[4] & 0x3F);
                 if (!((a.rtc_status1 >> 1) & 1) && (a.rtc_buffer[4] & 0x40)) h = h % 12 + 12;
                 const u32 mi = unbcd(a.rtc_buffer[5] & 0x7F), s = unbcd(a.rtc_buffer[6] & 0x7F);
-                a.rtc_offset_seconds = static_cast<s64>(seconds_from_civil(y, mo, d, h, mi, s)) - static_cast<s64>(rtc_base(m));
+                const u64 date = seconds_from_civil(y, mo, d, h, mi, s);
+                a.rtc_weekday_offset = static_cast<u8>(((a.rtc_buffer[3] & 7) + 7 - (date / 86400 + 6) % 7) % 7);
+                a.rtc_offset_seconds = static_cast<s64>(date) - static_cast<s64>(rtc_base(m));
             }
             break;
         case 6:
@@ -299,10 +297,9 @@ u32 rtc_read(Machine& m, int, u32) {
 
 void rtc_write(Machine& m, int, u32, u32 v) {
     Arm7State& a = A(m);
-    (void)0;
     const bool cs = (v >> 2) & 1, sck = (v >> 1) & 1, write_direction = (v >> 4) & 1, data = v & 1;
     const bool was_cs = a.rtc_cs, was_sck = a.rtc_sck;
-    a.rtc_io = static_cast<u16>(v & 0x7F);
+    a.rtc_io = static_cast<u16>(v);
     if (cs && !was_cs) {  // a new transaction
         a.rtc_phase = 0;
         a.rtc_bits = 0;
@@ -360,6 +357,19 @@ void rtc_write(Machine& m, int, u32, u32 v) {
 
 void spi_event(Machine& m, u64 time) { spi_complete(m, time); }
 
+void Machine::set_buttons(u16 keys, u8 ext, bool lid_closed) {
+    for (int i = 0; i < 2; ++i) {
+        const u16 cnt = keycnt[i], mask = cnt & 0x3FF;
+        if (!(cnt & 0x4000)) continue;
+        const auto match = [&](u16 state) { return (cnt & 0x8000) ? (state & mask) == 0 : (state & mask) != mask; };
+        if (!match(keyinput) && match(keys)) raise(i, irq::Keypad);
+    }
+    if ((extkeyin & 0x80) && !lid_closed) raise(1, irq::Lid);
+    keyinput = keys & 0x3FF;
+    extkeyin = static_cast<u16>((extkeyin & 0x40) | (ext & 3) | 0x3C | (lid_closed ? 0x80 : 0));
+    note_change();
+}
+
 void register_sound(std::vector<IoReg>& regs);
 
 void register_arm7_devices(std::vector<IoReg>& regs) {
@@ -379,24 +389,22 @@ void register_arm7_devices(std::vector<IoReg>& regs) {
     };
     add(0x040001C0, 2, 2, "SPICNT", "spi", spicnt_read, spicnt_write);
     add(0x040001C2, 2, 2, "SPIDATA", "spi", spidata_read, spidata_write, true);
-    add(0x04000138, 2, 2, "RTC", "rtc", rtc_read, rtc_write);  // 16 bits: the unused I/O lines are bits 3 and 8-11 (GBATEK)
+    add(0x04000138, 2, 2, "RTC", "rtc", rtc_read, rtc_write, true);  // 16 bits: the unused I/O lines are bits 3 and 8-11 (GBATEK)
     // RCNT: the serial port's mode and the general-purpose lines (the RTC's interrupt line is among them). Stored; the SIO itself is not modelled.
     add(0x04000134, 2, 2, "RCNT", "input", [](Machine& m, int, u32) -> u32 { return A(m).rcnt; }, [](Machine& m, int, u32, u32 v) { A(m).rcnt = static_cast<u16>(v); }, false, true);
-    // The keys: nothing pressed (the input layer arrives with step 5); KEYINPUT on both CPUs, EXTKEYIN (X, Y, pen, hinge) on the ARM7.
-    add(0x04000130, 2, 3, "KEYINPUT", "input", [](Machine& m, int, u32) -> u32 { return m.keyinput; }, nullptr);
-    // KEYCNT: the key interrupt's condition; stored. No key changes in a headless run (the input layer is step 5), so the interrupt never fires.
-    add(0x04000132, 2, 3, "KEYCNT", "input", [](Machine& m, int c, u32) -> u32 { return m.keycnt[c]; }, [](Machine& m, int c, u32, u32 v) { m.keycnt[c] = static_cast<u16>(v); }, false, true);
+    add(0x04000130, 2, 3, "KEYINPUT", "input", [](Machine& m, int, u32) -> u32 { return m.keyinput; }, nullptr, true);
+    add(0x04000132, 2, 3, "KEYCNT", "input", [](Machine& m, int c, u32) -> u32 { return m.keycnt[c]; }, [](Machine& m, int c, u32, u32 v) { m.keycnt[c] = static_cast<u16>(v & 0xC3FF); }, true);
     add(0x04000136, 2, 2, "EXTKEYIN", "input", [](Machine& m, int, u32) -> u32 {
         if (m.touch_tracing) m.trace_touch(2, 0, m.extkeyin);
         return m.extkeyin;
-    }, nullptr);
+    }, nullptr, true);
     // Power: POWCNT2 gates the sound and the wireless hardware, WIFIWAITCNT is the wireless bus timing (not modelled).
     add(0x04000304, 2, 2, "POWCNT2", "system", [](Machine& m, int, u32) -> u32 { return m.powcnt2; }, [](Machine& m, int, u32, u32 v) {
         m.powcnt2 = static_cast<u16>(v & 3);
         sound_power_changed(m);
     });
     // EXMEMSTAT (the ARM7's view of EXMEMCNT): bits 0-6 are the ARM7's to write (the GBA slot timing, not modelled), bits 7-15 read as the ARM9 set them.
-    add(0x04000204, 2, 2, "EXMEMSTAT", "system", [](Machine& m, int, u32) -> u32 { return m.exmemcnt; }, [](Machine& m, int, u32, u32 v) { m.exmemcnt = static_cast<u16>((m.exmemcnt & ~0x7F) | (v & 0x7F)); }, false, true);
+    add(0x04000204, 2, 2, "EXMEMSTAT", "system", [](Machine& m, int, u32) -> u32 { return (m.exmemcnt & 0xFF80) | m.arm7_slot_timing; }, [](Machine& m, int, u32, u32 v) { m.arm7_slot_timing = static_cast<u8>(v & 0x7F); }, false, true);
     add(0x04000206, 2, 2, "WIFIWAITCNT", "system", [](Machine& m, int, u32) -> u32 { return m.wifiwaitcnt; }, [](Machine& m, int, u32, u32 v) { m.wifiwaitcnt = static_cast<u16>(v); }, false, true);
 }
 

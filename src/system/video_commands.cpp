@@ -130,11 +130,13 @@ bool capture_sync_test(bool validation, JsonWriter& json) {
 
 // How the machine learns which pages of VRAM the CPUs wrote (knowledge/README.md, "Display capture and dirty pages"): the costs of the candidates on this host, measured.
 #ifdef _WIN32
+thread_local u8* bench_page = nullptr;
 LONG CALLBACK bench_fault(PEXCEPTION_POINTERS info) {
-    if (info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    const auto& record = *info->ExceptionRecord;
+    if (!bench_page || record.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || record.ExceptionInformation[0] != 1 ||
+        record.ExceptionInformation[1] != reinterpret_cast<u64>(bench_page)) return EXCEPTION_CONTINUE_SEARCH;
     DWORD old = 0;
-    VirtualProtect(reinterpret_cast<void*>(info->ExceptionRecord->ExceptionInformation[1] & ~0xFFFull), 4096, PAGE_READWRITE, &old);
-    return EXCEPTION_CONTINUE_EXECUTION;
+    return VirtualProtect(bench_page, 4096, PAGE_READWRITE, &old) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
 }
 #endif
 
@@ -143,8 +145,24 @@ void measure_dirty_tracking(JsonWriter& json) {
 #ifdef _WIN32
     constexpr u32 kBytes = 0xA4000, kPages = kBytes / 4096;
     HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, kBytes, nullptr);
+    if (!section) fail("cannot create the dirty-page benchmark mapping");
     std::vector<u8*> views;
-    for (int i = 0; i < 16; ++i) views.push_back(static_cast<u8*>(MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, kBytes)));
+    struct Cleanup {
+        HANDLE file;
+        std::vector<u8*>& views;
+        void* handler = nullptr;
+        ~Cleanup() {
+            if (handler) RemoveVectoredExceptionHandler(handler);
+            for (u8* view : views) UnmapViewOfFile(view);
+            CloseHandle(file);
+        }
+    } cleanup{section, views};
+    views.reserve(16);
+    for (int i = 0; i < 16; ++i) {
+        auto* view = static_cast<u8*>(MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, kBytes));
+        if (!view) fail("cannot map benchmark view {}", i);
+        views.push_back(view);
+    }
     // 1. GetWriteWatch only exists for memory allocated with MEM_WRITE_WATCH, which a view of a file mapping is not.
     {
         void* addresses[8];
@@ -177,26 +195,31 @@ void measure_dirty_tracking(JsonWriter& json) {
     {
         json.key("write_protect_pages").begin_array();
         for (int mirrors : {1, 4, 8, 16}) {
-            DWORD old = 0;
-            const double protect_us = timed([&](int i) { for (int v = 0; v < mirrors; ++v) VirtualProtect(views[v] + (i % kPages) * 4096, 4096, PAGE_READONLY, &old); }, 4000);
+            auto protect = [](u8* page, DWORD flags) {
+                DWORD old = 0;
+                if (!VirtualProtect(page, 4096, flags, &old)) fail("cannot set benchmark page protection (Windows error {})", GetLastError());
+            };
+            const double protect_us = timed([&](int i) { for (int v = 0; v < mirrors; ++v) protect(views[v] + (i % kPages) * 4096, PAGE_READONLY); }, 4000);
             for (u32 p = 0; p < kPages; ++p)
-                for (int v = 0; v < mirrors; ++v) VirtualProtect(views[v] + p * 4096, 4096, PAGE_READWRITE, &old);
-            void* handler = AddVectoredExceptionHandler(1, bench_fault);
+                for (int v = 0; v < mirrors; ++v) protect(views[v] + p * 4096, PAGE_READWRITE);
+            cleanup.handler = AddVectoredExceptionHandler(1, bench_fault);
+            if (!cleanup.handler) fail("cannot install the write benchmark fault handler");
             // Protect a page in the mirrors, write it through the first view: the handler lifts the protection of that view only (the rest stay for the next write).
             const double fault_us = timed([&](int i) {
                 const u32 p = i % kPages;
-                for (int v = 0; v < mirrors; ++v) VirtualProtect(views[v] + p * 4096, 4096, PAGE_READONLY, &old);
-                *reinterpret_cast<volatile u8*>(views[0] + p * 4096) = 1;
+                for (int v = 0; v < mirrors; ++v) protect(views[v] + p * 4096, PAGE_READONLY);
+                bench_page = views[0] + p * 4096;
+                *static_cast<volatile u8*>(bench_page) = 1;
+                bench_page = nullptr;
             }, 4000);
-            RemoveVectoredExceptionHandler(handler);
+            RemoveVectoredExceptionHandler(cleanup.handler);
+            cleanup.handler = nullptr;
             for (u32 p = 0; p < kPages; ++p)
-                for (int v = 0; v < mirrors; ++v) VirtualProtect(views[v] + p * 4096, 4096, PAGE_READWRITE, &old);
+                for (int v = 0; v < mirrors; ++v) protect(views[v] + p * 4096, PAGE_READWRITE);
             json.begin_object().field("views_showing_each_page", mirrors).field("microseconds_to_protect_one_page_in_all_views", protect_us).field("microseconds_protect_plus_first_write_fault_unprotect", fault_us).end_object();
         }
         json.end_array();
     }
-    for (u8* v : views) UnmapViewOfFile(v);
-    CloseHandle(section);
 #else
     json.field("skipped", "measured on Windows only");
 #endif
@@ -341,7 +364,7 @@ int command_replay(const InstallPaths& paths, const ReplayOptions& options, Json
         for (int e = 0; e < 2; ++e)
             for (u32 y = 0; y < video::kHeight; ++y) {
                 video::LineRegs& l = in.line[e][y];
-                l.w[video::kLwDispcnt] = (l.w[video::kLwDispcnt] & ~0xFF00u) | keep;
+                l.w[video::kLwDispcnt] &= ~0xFF00u | keep;
                 l.w[video::kLwBld] &= ~0xC0u;
             }
     }

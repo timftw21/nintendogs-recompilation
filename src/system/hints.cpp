@@ -42,7 +42,9 @@ u64 parse_number(std::string_view text, bool* ok) {
     int base = 10;
     if (text.starts_with("0x") || text.starts_with("0X")) text.remove_prefix(2), base = 16;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), v, base);
-    if (ok) *ok = error == std::errc{} && end == text.data() + text.size() && !text.empty();
+    const bool valid = error == std::errc{} && end == text.data() + text.size() && !text.empty();
+    if (ok) *ok = valid;
+    else if (!valid) fail("invalid number '{}'", text);
     return v;
 }
 

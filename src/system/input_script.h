@@ -16,6 +16,9 @@ using InputScript = input_script::Script;
 // Parses a script; throws Failure naming the file, the line and what is wrong.
 InputScript parse_input_script(const std::string& file);
 
+// Decode clips before starting the guest. An unreadable clip fails setup before input is applied.
+void install_input_script(Machine& m, InputScript script);
+
 // The machine's side: applies every event due at (frame, line). Called at every scanline.
 void input_script_line(Machine& m, u32 line);
 

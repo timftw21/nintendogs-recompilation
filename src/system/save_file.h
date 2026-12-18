@@ -35,7 +35,7 @@ public:
     // Hands over a copy of the image to write (the newest pending one wins: writing more often than the disk keeps up with loses nothing that matters). Returns at once.
     void request(const std::vector<u8>& image);
     // The emulation thread's check, at each VBlank: when the game has finished a write or erase sequence since the last handover, hands the image over.
-    void poll(Machine& m);
+    void poll(Machine& m, bool final = false);
     struct Stats {
         u64 requests = 0, writes = 0, failures = 0, retries = 0;
         bool failing = false;   // the newest image is not on disk: the last attempt failed and a retry is waiting
