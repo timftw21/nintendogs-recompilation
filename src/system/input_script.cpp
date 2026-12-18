@@ -9,7 +9,7 @@
 namespace ndogs {
 
 InputScript parse_input_script(const std::string& file) {
-    const std::vector<u8> bytes = read_file(utf8_path(file));
+    const std::vector<u8> bytes = read_file(utf8_path(file), input_script::kMaxScriptBytes);
     try {
         return input_script::parse(std::string(bytes.begin(), bytes.end()), file);
     } catch (const std::runtime_error& e) {

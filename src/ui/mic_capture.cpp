@@ -7,10 +7,14 @@ namespace ndogs {
 
 MicCapture::MicCapture(std::unique_ptr<MicBackend> backend) : backend_(std::move(backend)) { sessions_.reserve(256); }
 
-MicCapture::~MicCapture() { finish(last_sampling_seen_ > 0 ? last_sampling_seen_ : 0); }
+MicCapture::~MicCapture() { finish(last_update_); }
 
 void MicCapture::configure(const Config& config) {
-    if (config.device != config_.device) reopen_ = true;   // the next update closes the open device; the one after opens the new one
+    if (config.device != config_.device || config.enabled != config_.enabled) {
+        reopen_ = true;
+        open_failed_ = false;
+        next_retry_ = 0;
+    }
     config_ = config;
     gain_.store(std::max(0.0f, config.gain), std::memory_order_relaxed);
     gate_.store(std::clamp(config.gate, 0.0f, 1.0f), std::memory_order_relaxed);
@@ -23,16 +27,21 @@ int MicCapture::indicator() const {
 
 void MicCapture::open_device(double host_seconds) {
     if (!backend_ || host_seconds < next_retry_) return;
+    // The previous callback has stopped. A new session must accumulate its own delay.
+    written_.store(0, std::memory_order_release);
+    const u64 at_open = delivered_.load(std::memory_order_relaxed);
     std::string why;
     if (backend_->open(kRate, config_.device, [this](const float* s, size_t n) { deliver(s, n); }, why)) {
         generation_.fetch_add(1, std::memory_order_release);
+        open_failed_ = false;
         device_name_ = backend_->device_name();
         Session s;
         s.opened_at = host_seconds;
-        s.samples_at_open = delivered_.load(std::memory_order_relaxed);
+        s.samples_at_open = at_open;
         sessions_.push_back(s);
         open_.store(true, std::memory_order_release);
     } else {
+        open_failed_ = true;
         last_error_ = why;
         ++open_failures_;
         next_retry_ = host_seconds + 5.0;   // a missing device is tried again in a few seconds, not every frame
@@ -49,21 +58,22 @@ void MicCapture::close_device(double host_seconds, const char* why) {
         s.samples_at_close = delivered_.load(std::memory_order_relaxed);
         s.reason_closed = why;
     }
+    meter_.store(0, std::memory_order_relaxed);
     block_fill_ = 0;
     gate_hold_ = 0;
     sec_sq_ = 0, sec_peak_ = 0, sec_n_ = 0, sec_gated_ = 0;
 }
 
-void MicCapture::update(double host_seconds, u64 game_conversions, bool ptt_held) {
+void MicCapture::update(double host_seconds, u64 game_conversions, bool ptt_held, bool paused) {
+    last_update_ = host_seconds;
     if (game_conversions != last_conversions_) {
         last_conversions_ = game_conversions;
         last_sampling_seen_ = host_seconds;
     }
-    game_sampling_ = host_seconds - last_sampling_seen_ <= kCloseGraceSeconds;
-    ptt_held_ = ptt_held;
+    game_sampling_ = !paused && host_seconds - last_sampling_seen_ <= kCloseGraceSeconds;
     if (reopen_ && open()) close_device(host_seconds, "the device was changed in the settings");
     reopen_ = false;
-    const bool want = (config_.enabled && game_sampling_ && (!config_.push_to_talk || ptt_held)) || recording_.load(std::memory_order_relaxed);
+    const bool want = config_.enabled && ((game_sampling_ && (!config_.push_to_talk || ptt_held)) || recording());
     if (want && !open()) open_device(host_seconds);
     else if (!want && open()) close_device(host_seconds, !config_.enabled ? "the microphone was turned off in the settings" : !game_sampling_ ? "the game stopped sampling" : "the push-to-talk key was released");
 }
@@ -71,12 +81,14 @@ void MicCapture::update(double host_seconds, u64 game_conversions, bool ptt_held
 void MicCapture::finish(double host_seconds) { close_device(host_seconds, "the run ended"); }
 
 void MicCapture::start_recording() {
+    if (recording() || !config_.enabled) return;
     rec_count_.store(0, std::memory_order_relaxed);
     recording_.store(true, std::memory_order_release);
 }
 
 std::vector<float> MicCapture::stop_recording() {
-    recording_.store(false, std::memory_order_release);
+    if (!recording_.exchange(false, std::memory_order_acq_rel)) return {};
+    close_device(last_update_, "clip recording stopped");
     const u32 n = rec_count_.load(std::memory_order_acquire);
     return std::vector<float>(rec_.begin(), rec_.begin() + n);
 }
@@ -85,8 +97,8 @@ std::vector<float> MicCapture::stop_recording() {
 void MicCapture::deliver(const float* samples, size_t count) {
     const float gain = gain_.load(std::memory_order_relaxed), gate = gate_.load(std::memory_order_relaxed);
     for (size_t i = 0; i < count; ++i) {
-        const float raw = samples[i];
-        if (recording_.load(std::memory_order_relaxed)) {
+        const float raw = std::isfinite(samples[i]) ? std::clamp(samples[i], -1.0f, 1.0f) : 0.0f;
+        if (recording_.load(std::memory_order_acquire)) {
             const u32 n = rec_count_.load(std::memory_order_relaxed);
             if (n < rec_.size()) {
                 rec_[n] = std::clamp(raw * gain, -1.0f, 1.0f);
@@ -115,7 +127,7 @@ void MicCapture::deliver(const float* samples, size_t count) {
             peak = 0, sq = 0;
         }
         const u64 w = written_.load(std::memory_order_relaxed);
-        for (u32 k = 0; k < kBlockSamples; ++k) ring_[(w + k) & (kRing - 1)] = block_[k];
+        for (u32 k = 0; k < kBlockSamples; ++k) ring_[(w + k) & (kRing - 1)].store(block_[k], std::memory_order_relaxed);
         written_.store(w + kBlockSamples, std::memory_order_release);
         delivered_.fetch_add(kBlockSamples, std::memory_order_relaxed);
         if (peak > meter_.load(std::memory_order_relaxed)) meter_.store(peak, std::memory_order_relaxed);
@@ -140,29 +152,38 @@ float MicCapture::read(u64 cycle) {
         anchored_ = false;
         return 0.0f;
     }
-    const u64 w = written_.load(std::memory_order_acquire);
     const u32 generation = generation_.load(std::memory_order_acquire);
-    if (w < kDelaySamples) return 0.0f;
-    if (!anchored_ || anchored_generation_ != generation) {
-        anchored_ = true, anchored_generation_ = generation;
-        anchor_cycle_ = cycle;
-        anchor_pos_ = static_cast<double>(w) - kDelaySamples;
+    const u64 w = written_.load(std::memory_order_acquire);
+    if (anchored_generation_ != generation) {
+        anchored_generation_ = generation;
+        anchored_ = false;
+        resume_at_ = kDelaySamples;
     }
+    if (w < resume_at_) return 0.0f;
     double pos = anchor_pos_ + static_cast<double>(cycle - anchor_cycle_) * kRate / static_cast<double>(Mic::kCyclesPerSecond);
-    double lead = static_cast<double>(w) - pos;
-    if (lead < 1.0 || lead > 6.0 * kDelaySamples || lead > kRing - 4) {
-        if (lead < 1.0) underruns_.fetch_add(1, std::memory_order_relaxed);
-        else resyncs_.fetch_add(1, std::memory_order_relaxed);
-        anchor_cycle_ = cycle;
-        anchor_pos_ = static_cast<double>(w) - kDelaySamples;
-        return lead < 1.0 ? 0.0f : read(cycle);
+    const double lead = static_cast<double>(w) - pos;
+    if (anchored_ && lead < 1.0) {
+        // Wait for fresh audio. Anchoring to the same tail would repeat it on each underrun.
+        underruns_.fetch_add(1, std::memory_order_relaxed);
+        anchored_ = false;
+        resume_at_ = w + kDelaySamples;
+        return 0.0f;
     }
-    anchor_pos_ += (lead - kDelaySamples) * 0.0004;   // the drift against the device's clock, taken up slowly
-    pos = anchor_pos_ + static_cast<double>(cycle - anchor_cycle_) * kRate / static_cast<double>(Mic::kCyclesPerSecond);
+    if (!anchored_ || lead > 6.0 * kDelaySamples) {
+        if (anchored_) resyncs_.fetch_add(1, std::memory_order_relaxed);
+        anchored_ = true;
+        anchor_cycle_ = cycle;
+        pos = anchor_pos_ = static_cast<double>(w - kDelaySamples);
+    } else {
+        anchor_pos_ += (lead - kDelaySamples) * 0.0004;   // take up drift slowly
+    }
     const u64 i = static_cast<u64>(pos);
     const float frac = static_cast<float>(pos - static_cast<double>(i));
-    if (i + 1 >= w) return ring_[i & (kRing - 1)];
-    return ring_[i & (kRing - 1)] * (1.0f - frac) + ring_[(i + 1) & (kRing - 1)] * frac;
+    const float a = ring_[i & (kRing - 1)].load(std::memory_order_relaxed);
+    const float b = ring_[(i + 1) & (kRing - 1)].load(std::memory_order_relaxed);
+    if (!open() || generation != generation_.load(std::memory_order_acquire) || written_.load(std::memory_order_acquire) - i >= kRing)
+        return 0.0f;
+    return i + 1 < w ? a * (1.0f - frac) + b * frac : a;
 }
 
 void MicCapture::report(JsonWriter& j) const {

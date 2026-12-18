@@ -2,6 +2,8 @@
 
 #include "ui/overlay.h"
 
+#include "common/local_time.h"
+
 #include <imgui.h>
 
 #include <algorithm>
@@ -111,7 +113,22 @@ SettingsOverlay::SettingsOverlay(const Settings& initial) : running_(initial), w
 void SettingsOverlay::set_open(bool open) {
     std::lock_guard lock(lock_);
     open_.store(open, std::memory_order_relaxed);
+    if (open) {
+        was_open_ = false;
+        shown_message_.clear();
+    }
     if (!open) {
+        back_requested_.store(false, std::memory_order_relaxed);
+        if (has_delivered_capture_) {
+            // A key and F1 can arrive in the same event batch, before the next draw.
+            apply_capture(delivered_capture_);
+            has_delivered_capture_ = false;
+            if (dirty_) {
+                outgoing_ = work_;
+                has_outgoing_ = true;
+                dirty_ = false;
+            }
+        }
         capture_active_.store(false, std::memory_order_relaxed);
         capture_ = {};
     }
@@ -156,13 +173,13 @@ void SettingsOverlay::notify(std::string message, bool error) {
 
 void SettingsOverlay::deliver_capture(const std::string& source) {
     std::lock_guard lock(lock_);
+    if (!is_open() || !capturing()) return;
     delivered_capture_ = source;
     has_delivered_capture_ = true;
     capture_active_.store(false, std::memory_order_relaxed);
 }
 
 void SettingsOverlay::command(OverlayAction action, std::string text) {
-    std::lock_guard lock(lock_);
     commands_.push_back({action, std::move(text)});
 }
 
@@ -177,6 +194,7 @@ void SettingsOverlay::apply_capture(const std::string& source) {
     capture_ = {};
     if (source.empty()) return;   // cancelled
     const bool key = source.starts_with("key:"), pad = source.starts_with("pad:");
+    if ((!key && !pad) || source.size() <= 4) return;
     const std::string name = source.substr(4);
     auto wrong = [&](const char* wanted) { shown_message_ = std::format("That was not {}: the binding is unchanged.", wanted), shown_message_error_ = true; };
     switch (c.kind) {
@@ -225,7 +243,7 @@ void SettingsOverlay::page_display() {
     std::vector<std::string> displays = shown_.displays;
     if (displays.empty()) displays.push_back("The primary display");
     int display = std::clamp(work_.display, 0, static_cast<int>(displays.size()) - 1);
-    if (combo("Display", display, displays)) work_.display = display, changed();
+    if (combo("Display", display, displays)) work_.display = display, work_.window_position.reset(), changed();
     if (ImGui::Checkbox("VSync (Ctrl+F8)", &work_.vsync)) changed();
     help("The game keeps its own 59.83 Hz either way: VSync only decides whether a frame waits for the display's refresh (no tearing) or is shown at once.");
 
@@ -248,7 +266,7 @@ void SettingsOverlay::page_display() {
     }
     int rotation = work_.layout.rotation;
     if (combo("Rotation (F6)", rotation, {"Upright", "A quarter turn clockwise", "Upside down", "A quarter turn anticlockwise"})) work_.layout.rotation = rotation, changed();
-    if (ImGui::SliderInt("Gap between the screens ([ and ])", &work_.layout.gap, 0, 128, "%d pixels")) changed();
+    if (ImGui::SliderInt("Gap between the screens ([ and ])", &work_.layout.gap, 0, 128, "%d pixels", ImGuiSliderFlags_AlwaysClamp)) changed();
     if (ImGui::Checkbox("Integer scaling (F8)", &work_.layout.integer_scale)) changed();
     help("Each DS pixel becomes a whole number of window pixels: sharp and even, with a border.");
     int filter = static_cast<int>(work_.layout.filter);
@@ -262,6 +280,7 @@ void SettingsOverlay::page_display() {
     if (restore_button("Restore the display defaults")) {
         const Settings d;
         work_.layout = d.layout, work_.fullscreen = d.fullscreen, work_.fullscreen_mode = d.fullscreen_mode, work_.display = d.display, work_.vsync = d.vsync;
+        work_.window_position.reset(), work_.second_window_position.reset();
         changed();
     }
 }
@@ -271,15 +290,15 @@ void SettingsOverlay::page_touch() {
     ImGui::SeparatorText("Cursor");
     int cursor = static_cast<int>(work_.cursor);
     if (combo("Cursor over the touch screen", cursor, {"A stylus", "A crosshair", "An arrow", "The system's cursor", "None"})) work_.cursor = static_cast<CursorStyle>(cursor), changed();
-    if (ImGui::SliderFloat("Hide it when still for", &work_.cursor_idle_hide_seconds, 0.0f, 30.0f, work_.cursor_idle_hide_seconds <= 0 ? "never" : "%.1f s")) changed();
+    if (ImGui::SliderFloat("Hide it when still for", &work_.cursor_idle_hide_seconds, 0.0f, 30.0f, work_.cursor_idle_hide_seconds <= 0 ? "never" : "%.1f s", ImGuiSliderFlags_AlwaysClamp)) changed();
     int confine = static_cast<int>(work_.confine);
-    if (combo("Keep the mouse in the window", confine, {"Never", "While the stylus is held", "Always"})) work_.confine = static_cast<Confine>(confine), changed();
+    if (combo("Keep the mouse on the touch screen", confine, {"Never", "While the stylus is held", "Always"})) work_.confine = static_cast<Confine>(confine), changed();
     ImGui::SeparatorText("Controller pointer");
     note("A controller's right stick moves a pointer over the touch screen, a trigger presses it, and the right stick's button puts it in the middle.");
-    if (ImGui::SliderFloat("Dead zone", &work_.pointer_deadzone, 0.0f, 0.9f, "%.2f")) changed();
-    if (ImGui::SliderFloat("Slowest speed", &work_.pointer_base_speed, 1.0f, 500.0f, "%.0f pixels a second")) changed();
-    if (ImGui::SliderFloat("Fastest speed", &work_.pointer_max_speed, 50.0f, 2000.0f, "%.0f pixels a second")) changed();
-    if (ImGui::SliderFloat("Acceleration", &work_.pointer_acceleration, 0.2f, 8.0f, "%.1f")) changed();
+    if (ImGui::SliderFloat("Dead zone", &work_.pointer_deadzone, 0.0f, 0.9f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) changed();
+    if (ImGui::SliderFloat("Slowest speed", &work_.pointer_base_speed, 1.0f, std::min(500.0f, work_.pointer_max_speed), "%.0f pixels a second", ImGuiSliderFlags_AlwaysClamp)) changed();
+    if (ImGui::SliderFloat("Fastest speed", &work_.pointer_max_speed, std::max(50.0f, work_.pointer_base_speed), 2000.0f, "%.0f pixels a second", ImGuiSliderFlags_AlwaysClamp)) changed();
+    if (ImGui::SliderFloat("Acceleration", &work_.pointer_acceleration, 0.2f, 8.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp)) changed();
     help("The exponent of the ramp from the slowest to the fastest speed as the stick moves out: 1 is even, higher keeps small movements fine.");
     if (restore_button("Restore the touch defaults")) {
         const Settings d;
@@ -303,10 +322,10 @@ void SettingsOverlay::page_microphone() {
     ImGui::ProgressBar(level, ImVec2(-1, 0), meter.c_str());
     ImGui::PopStyleColor();
     if (!shown_.mic_device_open.empty()) note(shown_.mic_device_open.c_str());
-    if (ImGui::SliderFloat("Input gain", &work_.mic_gain, 0.1f, 16.0f, "%.2fx", ImGuiSliderFlags_Logarithmic)) changed();
+    if (ImGui::SliderFloat("Input gain", &work_.mic_gain, 0.1f, 16.0f, "%.2fx", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp)) changed();
     if (work_.mic_gain != gain_at_open_)
         ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.3f, 1), "Train a command and use it at the same gain: the game learns the sound as it arrives.");
-    if (ImGui::SliderFloat("Noise gate", &work_.mic_gate, 0.0f, 0.2f, work_.mic_gate <= 0 ? "off" : "%.3f")) changed();
+    if (ImGui::SliderFloat("Noise gate", &work_.mic_gate, 0.0f, 0.2f, work_.mic_gate <= 0 ? "off" : "%.3f", ImGuiSliderFlags_AlwaysClamp)) changed();
     help("10 ms stretches quieter than this fraction of full scale read as silence (after the gain). Try 0.02 in a noisy room.");
     note("The levels at which the game hears a voice or a blow are not known yet, so the meter has no marks.");
 
@@ -318,7 +337,7 @@ void SettingsOverlay::page_microphone() {
     ImGui::TextUnformatted("Blow into the microphone while held:");
     ImGui::SameLine();
     binding_button("blow_key", work_.mic_blow_key, Capture::Kind::action_key, 1);
-    if (ImGui::SliderFloat("Blow strength", &work_.mic_blow_level, 0.05f, 1.0f, "%.2f")) changed();
+    if (ImGui::SliderFloat("Blow strength", &work_.mic_blow_level, 0.05f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) changed();
 
     ImGui::SeparatorText("Voice clips");
     note("A clip is a WAV file in data\\user\\mic bound to a key: pressing the key plays it into the microphone, so the game hears the same sound each time, and a command taught "
@@ -352,12 +371,12 @@ void SettingsOverlay::page_microphone() {
     if (!shown_.mic_recording) {
         if (ImGui::Button(std::format("Record a clip for {} (up to 4 s)", clip_key_).c_str())) command(OverlayAction::record_clip_start, clip_key_);
     } else {
-        if (ImGui::Button(std::format("Stop and save ({:.1f} s)", shown_.mic_recorded_seconds).c_str())) command(OverlayAction::record_clip_stop, clip_key_);
+        if (ImGui::Button(std::format("Stop and save ({:.1f} s)###stop_recording", shown_.mic_recorded_seconds).c_str())) command(OverlayAction::record_clip_stop, clip_key_);
     }
     if (restore_button("Restore the microphone defaults")) {
         const Settings d;
         work_.mic_enabled = d.mic_enabled, work_.mic_device = d.mic_device, work_.mic_gain = d.mic_gain, work_.mic_gate = d.mic_gate, work_.mic_push_to_talk = d.mic_push_to_talk;
-        work_.mic_push_to_talk_key = d.mic_push_to_talk_key, work_.mic_blow_key = d.mic_blow_key, work_.mic_blow_level = d.mic_blow_level;
+        work_.mic_push_to_talk_key = d.mic_push_to_talk_key, work_.mic_blow_key = d.mic_blow_key, work_.mic_blow_level = d.mic_blow_level, work_.mic_diagnostic = d.mic_diagnostic;
         changed();   // the clips stay: they are files the player made
     }
 }
@@ -365,11 +384,11 @@ void SettingsOverlay::page_microphone() {
 void SettingsOverlay::page_audio() {
     if (ImGui::Checkbox("Sound on", &work_.audio_enabled)) changed();
     float percent = work_.audio_volume * 100.0f;
-    if (ImGui::SliderFloat("Volume", &percent, 0.0f, 100.0f, "%.0f%%")) work_.audio_volume = percent / 100.0f, changed();
+    if (ImGui::SliderFloat("Volume", &percent, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) work_.audio_volume = percent / 100.0f, changed();
     if (device_combo("Output device", work_.audio_device, shown_.audio_devices, "The default output device")) changed();
     if (!shown_.audio_device_open.empty()) note(shown_.audio_device_open.c_str());
     int latency = static_cast<int>(work_.audio_latency_ms);
-    if (ImGui::SliderInt("Latency", &latency, 20, 250, "%d ms")) work_.audio_latency_ms = static_cast<u32>(latency), changed();
+    if (ImGui::SliderInt("Latency", &latency, 20, 250, "%d ms", ImGuiSliderFlags_AlwaysClamp)) work_.audio_latency_ms = static_cast<u32>(latency), changed();
     help("How much sound is kept ready ahead of the speakers. Raise it if you hear gaps; lower it for sound closer to the picture.");
     note("The game's sound is the DS's own mixer at 32,728.5 Hz, resampled to the device. Opening this window pauses and mutes the game.");
     if (restore_button("Restore the audio defaults")) {
@@ -386,7 +405,7 @@ void SettingsOverlay::page_controls() {
     if (combo("Gamepad", gamepad, {"By position: east is A, as on the DS", "By the printed letters"})) work_.gamepad_layout = gamepad ? "labels" : "positional", changed();
     if (ImGui::Checkbox("The left stick moves the D-pad", &work_.left_stick_dpad)) changed();
     note("Choose a box and press the key or gamepad button to bind (Escape cancels); Reset goes back to the layout's own.");
-    if (ImGui::BeginTable("bindings", 5, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+    if (ImGui::BeginTable("bindings", 5, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX, ImVec2(0, ImGui::GetFrameHeightWithSpacing() * 17))) {
         ImGui::TableSetupColumn("DS");
         ImGui::TableSetupColumn("Keyboard");
         ImGui::TableSetupColumn("");
@@ -495,7 +514,12 @@ void SettingsOverlay::page_profile() {
         offset_days_ = std::clamp(offset_days_, -36500, 36500);
         offset_hours_ = std::clamp(offset_hours_, -23, 23);
         offset_minutes_ = std::clamp(offset_minutes_, -59, 59);
-        work_.clock_offset_seconds = static_cast<s64>(offset_days_) * 86400 + static_cast<s64>(offset_hours_) * 3600 + static_cast<s64>(offset_minutes_) * 60;
+    }
+    const s64 offset = static_cast<s64>(offset_days_) * 86400 + static_cast<s64>(offset_hours_) * 3600 + static_cast<s64>(offset_minutes_) * 60;
+    if (!valid_clock_offset(offset)) {
+        ImGui::TextWrapped("Choose a date from 2000 through 2099. The clock has not changed.");
+    } else if (edited) {
+        work_.clock_offset_seconds = offset;
         changed();
     }
     if (ImGui::Button("Use this computer's time")) {
@@ -601,11 +625,12 @@ void SettingsOverlay::footer() {
 // ---- the frame
 
 void SettingsOverlay::draw(float scale) {
+    // A close on the main thread must see all edits and commands from this frame.
+    std::lock_guard lock(lock_);
     scale_ = scale;
     std::string capture;
     bool captured = false;
     {
-        std::lock_guard lock(lock_);
         // The settings as the main thread has them, unless this thread holds an edit it has not taken yet (it sends them back once applied).
         if (has_incoming_ && !dirty_ && !has_outgoing_) {
             work_ = incoming_;
@@ -620,7 +645,6 @@ void SettingsOverlay::draw(float scale) {
     const bool opening = is_open() && !was_open_;
     was_open_ = is_open();
     if (opening) {
-        shown_message_.clear();
         std::snprintf(nickname_, sizeof nickname_, "%s", work_.profile.nickname.c_str());
         gain_at_open_ = work_.mic_gain;
         const s64 o = work_.clock_offset_seconds;
@@ -652,7 +676,7 @@ void SettingsOverlay::draw(float scale) {
                 if (ImGui::BeginTabItem(kPageNames[i], nullptr, flags)) {
                     if (!switch_page) page_ = i;
                     const float footer_height = ImGui::GetFrameHeightWithSpacing() * (restart_reason(running_copy_, work_).empty() ? 1.6f : 2.7f) + (shown_message_.empty() ? 0 : ImGui::GetTextLineHeightWithSpacing() * 2);
-                    if (ImGui::BeginChild("page", ImVec2(0, -footer_height), ImGuiChildFlags_NavFlattened)) {
+                    if (ImGui::BeginChild("page", ImVec2(0, -footer_height), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_HorizontalScrollbar)) {
                         ImGui::PushItemWidth(ImGui::GetFontSize() * 20.0f);
                         switch (i) {
                             case 0: page_display(); break;
@@ -681,7 +705,6 @@ void SettingsOverlay::draw(float scale) {
     const bool back = back_requested_.exchange(false) || (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) && !ImGui::IsAnyItemActive());
     if (!keep || (back && !popup && !ImGui::IsAnyItemActive())) open_.store(false, std::memory_order_relaxed);
     if (dirty_) {
-        std::lock_guard lock(lock_);
         outgoing_ = work_;
         has_outgoing_ = true;
         dirty_ = false;

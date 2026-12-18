@@ -4,7 +4,7 @@
 //
 // Short touches and short lifts are made long enough to be sampled: the game samples the touch controller a few times a frame, so a touch that began and ended between two samples would
 // never have happened. A touch lasts at least kMinDownCycles from its start (a lift that comes sooner is delayed to that time, the stylus staying where it was), and a lift lasts at
-// least kMinUpCycles (a touch that begins sooner is delayed to the end of that time). Both are two frames: four samples at the usual two a frame, and shorter than any deliberate tap.
+// least kMinUpCycles (a touch that begins sooner is delayed to the end of that time). Both are two frames, covering the game's pen check and its recheck.
 //
 // A sample is a burst of touch controller conversions (X, Y, pressure) a few microseconds apart: the answer is the same for every conversion within `kBurstCycles` of the first.
 // Pure logic with no host calls; used on the emulation thread only (the host side hands its events over through LiveInput) and allocating nothing.
@@ -31,7 +31,7 @@ public:
     static constexpr u64 kMinUpCycles = 2 * 560190;
 
     // Events come in time order (equal times in arrival order); an event stamped before a sample the game has already taken, or before an earlier event, counts from there.
-    void push(const PenEvent& event);
+    u64 push(const PenEvent& event);   // the effective time, including any minimum down or up interval
     // The stylus at `now`, for a touch controller conversion (a burst shares one answer).
     PenSample sample(u64 now);
     // What the pen line (EXTKEYINPUT bit 6) shows at `now`: down is low.

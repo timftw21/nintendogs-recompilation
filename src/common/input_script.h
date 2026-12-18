@@ -9,7 +9,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
-#include <cstdlib>
+#include <charconv>
+#include <string_view>
 #include <format>
 #include <sstream>
 #include <stdexcept>
@@ -18,6 +19,10 @@
 #include <vector>
 
 namespace ndogs::input_script {
+
+// Leave room for both the expanded edits and the sorted state changes.
+inline constexpr std::size_t kMaxScriptBytes = 16u << 20;
+inline constexpr std::size_t kMaxEdits = 2u << 20;
 
 struct Event {
     std::uint64_t frame = 1;
@@ -77,6 +82,7 @@ struct Edit {
 // Parses the text of a script; `name` is used in messages.
 inline Script parse(const std::string& text, const std::string& name) {
     using namespace detail;
+    if (text.size() > kMaxScriptBytes) throw std::runtime_error(name + ": input script too large");
     Script script;
     script.file = name;
     std::vector<Edit> edits;
@@ -89,30 +95,45 @@ inline Script parse(const std::string& text, const std::string& name) {
     std::string where;
     auto bad = [&](const std::string& what) { throw std::runtime_error(std::format("{}: {}", where, what)); };
     auto num = [&](const std::string& t, long long lo, long long hi, const char* what) {
-        char* end = nullptr;
-        const long long v = std::strtoll(t.c_str(), &end, 0);
-        if (t.empty() || *end || v < lo || v > hi) bad(std::format("{} '{}' is not a number from {} to {}", what, t, lo, hi));
+        std::string_view field(t);
+        const bool hex = field.starts_with("0x");
+        if (hex) field.remove_prefix(2);
+        long long v = 0;
+        const auto [p, ec] = std::from_chars(field.data(), field.data() + field.size(), v, hex ? 16 : 10);
+        if (ec != std::errc{} || p != field.data() + field.size() || v < lo || v > hi) bad(std::format("{} '{}' is not a number from {} to {}", what, t, lo, hi));
         return v;
+    };
+    auto level = [&](const std::string& t) {
+        float v = 0;
+        const auto [p, ec] = std::from_chars(t.data(), t.data() + t.size(), v);
+        if (ec != std::errc{} || p != t.data() + t.size()) bad("invalid microphone level");
+        return v;
+    };
+    auto append = [&](const Edit& e) {
+        if (edits.size() == kMaxEdits) bad("too many expanded input events");
+        edits.push_back(e);
     };
     auto add_key = [&](const std::string& key, bool down, std::uint64_t frame) {
         Edit e;
         e.frame = frame, e.line = line_cursor, e.kind = Kind::key, e.on = down;
         e.bit = key_bit(key, e.ext);
         if (e.bit < 0) bad(std::format("'{}' is not a button (a b select start right left up down r l x y)", key));
-        edits.push_back(e);
+        append(e);
     };
     auto add_stylus = [&](bool down, int x, int y, std::uint64_t frame) {
         Edit e;
         e.frame = frame, e.line = line_cursor, e.kind = Kind::stylus, e.on = down, e.x = x, e.y = y;
-        edits.push_back(e);
+        append(e);
     };
     while (std::getline(in, raw)) {
         ++number;
         where = std::format("{}:{}", name, number);
+        if (raw.find('\0') != std::string::npos) bad("unexpected null character");
         if (const std::size_t hash = raw.find('#'); hash != std::string::npos) raw.resize(hash);
         std::istringstream words(raw);
         std::vector<std::string> w, raw_words;   // lower-cased words, and the words as written (file names keep their case)
         for (std::string t; words >> t;) {
+            if (raw_words.size() == 6) bad("too many arguments");
             raw_words.push_back(t);
             for (char& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             w.push_back(t);
@@ -176,7 +197,7 @@ inline Script parse(const std::string& text, const std::string& name) {
             if (w[1] != "open" && w[1] != "close") bad("'lid open' or 'lid close'");
             Edit e;
             e.frame = cursor, e.line = line_cursor, e.kind = Kind::lid, e.on = w[1] == "close";
-            edits.push_back(e);
+            append(e);
         } else if (c == "mark") {
             need(2);
             script.marks.emplace_back(cursor, w[1]);
@@ -184,7 +205,7 @@ inline Script parse(const std::string& text, const std::string& name) {
             if (w.size() != 2 && w.size() != 3) bad("'clip FILE.wav [gain]'");
             MicEvent e;
             e.frame = cursor, e.line = line_cursor, e.file = raw_words.size() > 1 ? raw_words[1] : w[1];
-            if (w.size() == 3) e.gain = static_cast<float>(std::strtod(w[2].c_str(), nullptr));
+            if (w.size() == 3) e.gain = level(w[2]);
             if (!(e.gain > 0.0f && e.gain <= 8.0f)) bad("the gain of a clip is a number above 0 and up to 8");
             script.mic_events.push_back(e);
         } else if (c == "blow") {
@@ -192,7 +213,7 @@ inline Script parse(const std::string& text, const std::string& name) {
             MicEvent e;
             e.frame = cursor, e.line = line_cursor, e.blow = true;
             e.frames = static_cast<std::uint64_t>(num(w[1], 1, 100000, "the frame count"));
-            if (w.size() == 3) e.gain = static_cast<float>(std::strtod(w[2].c_str(), nullptr));
+            if (w.size() == 3) e.gain = level(w[2]);
             if (!(e.gain > 0.0f && e.gain <= 1.0f)) bad("the level of a blow is a number above 0 and up to 1");
             script.mic_events.push_back(e);
         } else if (c == "mic" || c == "voice") {

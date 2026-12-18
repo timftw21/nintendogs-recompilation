@@ -9,11 +9,13 @@ float ControllerPointer::speed_for(float deflection) const {
     const float dz = s_.pointer_deadzone;
     if (deflection <= dz) return 0.0f;
     const float t = std::min(1.0f, (deflection - dz) / (1.0f - dz));   // 0 at the edge of the dead zone, 1 at full deflection
-    return s_.pointer_base_speed + (s_.pointer_max_speed - s_.pointer_base_speed) * std::pow(t, s_.pointer_acceleration);
+    const float base = std::min(s_.pointer_base_speed, s_.pointer_max_speed);
+    return base + (s_.pointer_max_speed - base) * std::pow(t, s_.pointer_acceleration);
 }
 
 void ControllerPointer::step(float dt, float sx, float sy) {
     moved_ = false;
+    if (!(dt > 0) || !std::isfinite(dt) || !std::isfinite(sx) || !std::isfinite(sy)) return;
     const float mag = std::sqrt(sx * sx + sy * sy);
     const float speed = speed_for(std::min(1.0f, mag));
     if (speed <= 0.0f || mag <= 0.0f) return;

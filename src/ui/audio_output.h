@@ -34,7 +34,7 @@ public:
     // sink then still accepts samples and drops them. The main thread may close and open it again while it is paused (the emulation thread then touches nothing but the pause).
     bool open(const Settings& settings, std::string& why);
     void close();
-    bool is_open() const { return stream_ != nullptr; }
+    bool is_open() const { return active_.load(std::memory_order_acquire); }
     void set_paused(bool paused);   // mutes and empties the ring; unpausing waits for the target fill again
     void set_volume(float volume);
     std::string device_name() const { return device_name_; }
@@ -59,7 +59,7 @@ private:
     bool opened_ = false;
     double device_buffer_ms_ = 0;
     u32 target_frames_ = 1966;
-    std::atomic<bool> paused_{false}, flush_requested_{false};
+    std::atomic<bool> paused_{false}, active_{false};
     bool prefilling_ = true;   // the audio thread's: silence until the ring has reached the target
     u32 last_frame_ = 0;       // the audio thread's: the last frame played (an underrun holds it)
     float ratio_ = 1.0f, fill_ema_ = 0;

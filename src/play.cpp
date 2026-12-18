@@ -182,7 +182,7 @@ int main(int argc, char** argv) {
     } catch (const Failure& f) {
         std::println(stderr, "error: {}", f.what());
 #ifdef _WIN32
-        MessageBoxW(nullptr, utf8_path(std::string("The game could not start.\n\n") + f.what()).wstring().c_str(), L"Nintendogs", MB_OK | MB_ICONERROR);
+        if (!args.hidden && args.script.empty() && args.inject.empty()) MessageBoxW(nullptr, utf8_path(std::string("The game could not start.\n\n") + f.what()).wstring().c_str(), L"Nintendogs", MB_OK | MB_ICONERROR);
 #endif
         return 3;
     } catch (const std::exception& e) {

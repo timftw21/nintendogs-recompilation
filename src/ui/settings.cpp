@@ -1,10 +1,13 @@
 #include "ui/settings.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 #include "common/file.h"
 #include "common/json.h"
 #include "common/json_read.h"
+#include "common/local_time.h"
 
 namespace ndogs {
 
@@ -40,10 +43,18 @@ double get_num(const JsonValue& obj, std::string_view key, double fallback, cons
     if (v->kind != JsonValue::Kind::number) fail("settings: {} must be a number", what);
     return v->number;
 }
+s64 get_integer(const JsonValue& obj, std::string_view key, int fallback, const char* what,
+                s64 lo = std::numeric_limits<int>::min(), s64 hi = std::numeric_limits<int>::max()) {
+    const double n = get_num(obj, key, fallback, what);
+    if (n != std::trunc(n) || n < static_cast<double>(lo) || n > static_cast<double>(hi))
+        fail("settings: {} must be a whole number from {} to {}", what, lo, hi);
+    return static_cast<s64>(n);
+}
 std::string get_str(const JsonValue& obj, std::string_view key, const std::string& fallback, const char* what) {
     const JsonValue* v = obj.find(key);
     if (!v) return fallback;
     if (v->kind != JsonValue::Kind::string) fail("settings: {} must be text", what);
+    if (v->string.contains('\0')) fail("settings: {} contains a null character", what);
     return v->string;
 }
 
@@ -82,13 +93,13 @@ std::u16string utf16_nickname(const std::string& s, size_t limit) {
     for (size_t i = 0; i < s.size() && out.size() < limit;) {
         const u8 c = static_cast<u8>(s[i]);
         u32 cp = '?';
-        size_t n = 1;
-        if (c < 0x80) cp = c;
-        else if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) cp = ((c & 0x1Fu) << 6) | (static_cast<u8>(s[i + 1]) & 0x3Fu), n = 2;
-        else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) cp = ((c & 0x0Fu) << 12) | ((static_cast<u8>(s[i + 1]) & 0x3Fu) << 6) | (static_cast<u8>(s[i + 2]) & 0x3Fu), n = 3;
-        else if ((c & 0xF8) == 0xF0) n = 4;   // outside the firmware's character set
+        const size_t n = utf8_scalar_size(std::string_view(s).substr(i));
+        if (n == 1) cp = c;
+        else if (n == 2) cp = ((c & 0x1Fu) << 6) | (static_cast<u8>(s[i + 1]) & 0x3Fu);
+        else if (n == 3) cp = ((c & 0x0Fu) << 12) | ((static_cast<u8>(s[i + 1]) & 0x3Fu) << 6) | (static_cast<u8>(s[i + 2]) & 0x3Fu);
+        // Malformed input and characters outside the firmware's character set become '?'.
         out.push_back(cp < 0x10000 && cp >= 0x20 ? static_cast<char16_t>(cp) : u'?');
-        i += n;
+        i += n ? n : 1;
     }
     return out;
 }
@@ -157,6 +168,8 @@ std::string settings_to_json(const Settings& s) {
     j.field("integer_scale", s.layout.integer_scale).field("filter", filter_name(s.layout.filter));
     j.end_object();
     j.key("window").begin_object().field("width", s.window_width).field("height", s.window_height).field("second_width", s.second_window_width).field("second_height", s.second_window_height);
+    if (s.window_position) j.field("x", s.window_position->x).field("y", s.window_position->y);
+    if (s.second_window_position) j.field("second_x", s.second_window_position->x).field("second_y", s.second_window_position->y);
     j.field("fullscreen", s.fullscreen).field("fullscreen_mode", fullscreen_mode_name(s.fullscreen_mode)).field("display", s.display).field("vsync", s.vsync).end_object();
     j.key("buttons").begin_object().field("keyboard_layout", s.keyboard_layout).field("gamepad_layout", s.gamepad_layout).field("left_stick_dpad", s.left_stick_dpad);
     j.key("keys").begin_object();
@@ -187,13 +200,14 @@ std::string settings_to_json(const Settings& s) {
 Settings settings_from_json(std::string_view text) {
     const JsonValue root = parse_json(text);
     if (root.kind != JsonValue::Kind::object) fail("settings: the file must hold a JSON object");
+    get_integer(root, "version", 1, "version", 1, 1);
     Settings s;
     if (const JsonValue* l = root.find("layout")) {
         if (l->kind != JsonValue::Kind::object) fail("settings: layout must be an object");
         s.layout.kind = parse_enum(*l, "kind", kKinds, layout_name, s.layout.kind, "layout.kind");
-        s.layout.rotation = static_cast<int>(get_num(*l, "rotation", 0, "layout.rotation"));
+        s.layout.rotation = static_cast<int>(get_integer(*l, "rotation", 0, "layout.rotation"));
         if (s.layout.rotation < 0 || s.layout.rotation > 3) fail("settings: layout.rotation is {}: 0 to 3 quarter turns", s.layout.rotation);
-        s.layout.gap = static_cast<int>(get_num(*l, "gap", 0, "layout.gap"));
+        s.layout.gap = static_cast<int>(get_integer(*l, "gap", 0, "layout.gap"));
         if (s.layout.gap < 0 || s.layout.gap > 128) fail("settings: layout.gap is {}: 0 to 128 pixels", s.layout.gap);
         s.layout.horizontal_top_right = get_bool(*l, "horizontal_top_right", false, "layout.horizontal_top_right");
         s.layout.focus_top = get_bool(*l, "focus_top", false, "layout.focus_top");
@@ -203,13 +217,20 @@ Settings settings_from_json(std::string_view text) {
     }
     if (const JsonValue* w = root.find("window")) {
         if (w->kind != JsonValue::Kind::object) fail("settings: window must be an object");
-        s.window_width = static_cast<int>(get_num(*w, "width", 0, "window.width"));
-        s.window_height = static_cast<int>(get_num(*w, "height", 0, "window.height"));
-        s.second_window_width = static_cast<int>(get_num(*w, "second_width", 0, "window.second_width"));
-        s.second_window_height = static_cast<int>(get_num(*w, "second_height", 0, "window.second_height"));
+        s.window_width = static_cast<int>(get_integer(*w, "width", 0, "window.width", 0, 32767));
+        s.window_height = static_cast<int>(get_integer(*w, "height", 0, "window.height", 0, 32767));
+        s.second_window_width = static_cast<int>(get_integer(*w, "second_width", 0, "window.second_width", 0, 32767));
+        s.second_window_height = static_cast<int>(get_integer(*w, "second_height", 0, "window.second_height", 0, 32767));
+        auto position = [&](const char* x, const char* y) -> std::optional<Settings::Position> {
+            if (!w->find(x) && !w->find(y)) return {};
+            if (!w->find(x) || !w->find(y)) fail("settings: window position needs both {} and {}", x, y);
+            return Settings::Position{static_cast<int>(get_integer(*w, x, 0, x)), static_cast<int>(get_integer(*w, y, 0, y))};
+        };
+        s.window_position = position("x", "y");
+        s.second_window_position = position("second_x", "second_y");
         s.fullscreen = get_bool(*w, "fullscreen", false, "window.fullscreen");
         s.fullscreen_mode = parse_enum(*w, "fullscreen_mode", kFullscreenModes, fullscreen_mode_name, s.fullscreen_mode, "window.fullscreen_mode");
-        s.display = std::clamp(static_cast<int>(get_num(*w, "display", 0, "window.display")), 0, 15);
+        s.display = std::clamp(static_cast<int>(get_integer(*w, "display", 0, "window.display")), 0, 15);
         s.vsync = get_bool(*w, "vsync", true, "window.vsync");
     }
     if (const JsonValue* b = root.find("buttons")) {
@@ -225,7 +246,7 @@ Settings settings_from_json(std::string_view text) {
                 bool known = false;
                 for (u8 i = 0; i < static_cast<u8>(DsButton::Count); ++i) known = known || name == button_name(static_cast<DsButton>(i));
                 if (!known) fail("settings: buttons.keys names '{}', which is not a DS button", name);
-                if (v.kind != JsonValue::Kind::string) fail("settings: buttons.keys.{} must be text (key names separated by commas)", name);
+                if (v.kind != JsonValue::Kind::string || v.string.contains('\0')) fail("settings: buttons.keys.{} must be text (key names separated by commas)", name);
                 s.key_overrides[name] = v.string;
             }
         }
@@ -235,7 +256,7 @@ Settings settings_from_json(std::string_view text) {
                 bool known = false;
                 for (u8 i = 0; i < static_cast<u8>(DsButton::Count); ++i) known = known || name == button_name(static_cast<DsButton>(i));
                 if (!known) fail("settings: buttons.pad names '{}', which is not a DS button", name);
-                if (v.kind != JsonValue::Kind::string) fail("settings: buttons.pad.{} must be text (gamepad button names separated by commas)", name);
+                if (v.kind != JsonValue::Kind::string || v.string.contains('\0')) fail("settings: buttons.pad.{} must be text (gamepad button names separated by commas)", name);
                 s.pad_overrides[name] = v.string;
             }
         }
@@ -252,13 +273,14 @@ Settings settings_from_json(std::string_view text) {
         s.pointer_deadzone = static_cast<float>(std::clamp(get_num(*t, "pointer_deadzone", 0.18, "touch.pointer_deadzone"), 0.0, 0.9));
         s.pointer_base_speed = static_cast<float>(std::clamp(get_num(*t, "pointer_base_speed", 55, "touch.pointer_base_speed"), 1.0, 5000.0));
         s.pointer_max_speed = static_cast<float>(std::clamp(get_num(*t, "pointer_max_speed", 520, "touch.pointer_max_speed"), 1.0, 5000.0));
+        s.pointer_base_speed = std::min(s.pointer_base_speed, s.pointer_max_speed);
         s.pointer_acceleration = static_cast<float>(std::clamp(get_num(*t, "pointer_acceleration", 2.2, "touch.pointer_acceleration"), 0.2, 8.0));
     }
     if (const JsonValue* a = root.find("audio")) {
         if (a->kind != JsonValue::Kind::object) fail("settings: audio must be an object");
         s.audio_enabled = get_bool(*a, "enabled", true, "audio.enabled");
         s.audio_volume = static_cast<float>(std::clamp(get_num(*a, "volume", 1.0, "audio.volume"), 0.0, 1.0));
-        s.audio_latency_ms = static_cast<u32>(std::clamp(get_num(*a, "latency_ms", 60, "audio.latency_ms"), 20.0, 250.0));
+        s.audio_latency_ms = static_cast<u32>(get_integer(*a, "latency_ms", 60, "audio.latency_ms", 20, 250));
         s.audio_device = get_str(*a, "device", "", "audio.device");
     }
     if (const JsonValue* m = root.find("microphone")) {
@@ -275,14 +297,18 @@ Settings settings_from_json(std::string_view text) {
         if (const JsonValue* c = m->find("clips")) {
             if (c->kind != JsonValue::Kind::object) fail("settings: microphone.clips must be an object (key name: WAV file name)");
             for (const auto& [key, v] : c->object) {
-                if (v.kind != JsonValue::Kind::string) fail("settings: microphone.clips.{} must be text (a WAV file in data/user/mic)", key);
+                if (v.kind != JsonValue::Kind::string || v.string.contains('\0')) fail("settings: microphone.clips.{} must be text (a WAV file in data/user/mic)", key);
+                const fs::path clip = utf8_path(v.string);
+                if (key.empty() || key.contains('\0') || clip.empty() || clip.has_parent_path() || clip.has_root_name() || clip == "." || clip == "..")
+                    fail("settings: microphone.clips needs a key and a file name");
                 s.mic_clips[key] = v.string;
             }
         }
     }
     if (const JsonValue* c = root.find("clock")) {
         if (c->kind != JsonValue::Kind::object) fail("settings: clock must be an object");
-        s.clock_offset_seconds = static_cast<s64>(get_num(*c, "offset_seconds", 0, "clock.offset_seconds"));
+        s.clock_offset_seconds = get_integer(*c, "offset_seconds", 0, "clock.offset_seconds", -36525ll * 86400, 36525ll * 86400);
+        if (!valid_clock_offset(s.clock_offset_seconds)) fail("settings: clock.offset_seconds must keep the DS clock between 2000 and 2099");
     }
     if (const JsonValue* c = root.find("screenshots")) {
         if (c->kind != JsonValue::Kind::object) fail("settings: screenshots must be an object");
@@ -292,14 +318,14 @@ Settings settings_from_json(std::string_view text) {
         if (p->kind != JsonValue::Kind::object) fail("settings: profile must be an object");
         s.profile.nickname = get_str(*p, "nickname", s.profile.nickname, "profile.nickname");
         if (s.profile.nickname.empty() || utf16_nickname(s.profile.nickname, 100).size() > 10) fail("settings: profile.nickname '{}' must have 1 to 10 characters", s.profile.nickname);
-        s.profile.birth_month = static_cast<int>(get_num(*p, "birth_month", 1, "profile.birth_month"));
-        s.profile.birth_day = static_cast<int>(get_num(*p, "birth_day", 1, "profile.birth_day"));
+        s.profile.birth_month = static_cast<int>(get_integer(*p, "birth_month", 1, "profile.birth_month"));
+        s.profile.birth_day = static_cast<int>(get_integer(*p, "birth_day", 1, "profile.birth_day"));
         constexpr int kDays[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
         if (s.profile.birth_month < 1 || s.profile.birth_month > 12 || s.profile.birth_day < 1 || s.profile.birth_day > kDays[s.profile.birth_month - 1])
             fail("settings: profile birthday {}/{} is not a date (month 1-12, then a day of that month)", s.profile.birth_month, s.profile.birth_day);
-        s.profile.colour = static_cast<int>(get_num(*p, "colour", 0, "profile.colour"));
+        s.profile.colour = static_cast<int>(get_integer(*p, "colour", 0, "profile.colour"));
         if (s.profile.colour < 0 || s.profile.colour > 15) fail("settings: profile.colour is {}: 0 to 15", s.profile.colour);
-        s.profile.language = static_cast<int>(get_num(*p, "language", 1, "profile.language"));
+        s.profile.language = static_cast<int>(get_integer(*p, "language", 1, "profile.language"));
         if (s.profile.language < 0 || s.profile.language > 5) fail("settings: profile.language is {}: 0 Japanese, 1 English, 2 French, 3 German, 4 Italian, 5 Spanish", s.profile.language);
     }
     if (const JsonValue* e = root.find("enhancements")) {
@@ -311,8 +337,11 @@ Settings settings_from_json(std::string_view text) {
 
 Settings settings_load(const fs::path& file) {
     std::error_code ec;
-    if (!fs::exists(file, ec)) return Settings{};
-    const std::vector<u8> bytes = read_file(file);
+    if (!fs::exists(file, ec)) {
+        if (ec) fail("cannot check {} ({})", display(file), ec.message());
+        return Settings{};
+    }
+    const std::vector<u8> bytes = read_file(file, 1u << 20);
     try {
         return settings_from_json(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
     } catch (const Failure& f) {
@@ -322,13 +351,13 @@ Settings settings_load(const fs::path& file) {
 
 void settings_save(const fs::path& file, const Settings& s) {
     std::error_code ec;
-    fs::create_directories(file.parent_path(), ec);
     const fs::path temp = fs::path(file).concat(".tmp");
     write_text(temp, settings_to_json(s));
     fs::rename(temp, file, ec);
     if (ec) {
-        fs::remove(file, ec);
-        fs::rename(temp, file);
+        std::error_code ignored;
+        fs::remove(temp, ignored);
+        fail("cannot replace {} ({})", display(file), ec.message());
     }
 }
 

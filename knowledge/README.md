@@ -1051,6 +1051,37 @@ the same, and the four shared-save scenes match on the touch screen (4 of 4). Th
 372-373, the only identical top screens), and from then on the dog walks differently. Starting melonDS's RTC 3 s earlier changes nothing; the movements come from the same random number
 generator as the kennel's puppies, seeded with a time-dependent byte (0x021A28D8). The 3D dog is masked with that reason until the two runs' game states agree (card and CPU timing: step 6).
 
+## Common and UI correctness audit (Windows x64)
+
+The review covered all 18 files in `src/common` and all 22 in `src/ui`. A pair
+in the table includes both the header and the implementation.
+
+| Files | Checks and findings |
+| --- | --- |
+| Common pairs `bytes`, `cpu`, `crc`, `sha256`, plus `selftest.h` | Checked byte order, bounds, UTF-8, CPU feature selection, partial blocks and repeated digest reads. The cartridge header and logo CRCs matched. Software and hardware-enabled SHA-256 agreed when given the header whole and one byte at a time. |
+| Common pairs `file`, `json`, `json_read` | Checked positional reads and write failures. Whole-file reads now check size before allocation. JSON reading follows [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259#section-6) for numeric syntax, escapes and Unicode. The reader rejects duplicate names, unmatched surrogates, excessive nesting and numbers outside the supported range. |
+| `frame_list.h`, `input_script.h` | Checked range arithmetic, stable event ordering, scanline changes and button state. Reject empty list items, partial numbers and excessive expansions. Leading zeroes on script coordinates are decimal. Hexadecimal remains available with `0x`. |
+| `local_time.h` and the UI `settings` pair | Checked dates, settings round trips, numeric conversions and error paths. The offset must keep the [DS clock](https://mgba-emu.github.io/gbatek/#ds-real-time-clock-rtc) within 2000 through 2099. A failed replacement keeps the old settings. Temporary display overrides stay out of the file. |
+| UI pairs `layout`, `pen_track`, `pointer`, `input_devices`, plus `buttons.h` | Checked [DS keypad bits](https://mgba-emu.github.io/gbatek/#4000136h---nds7---extkeyin---key-xy-input-r), rotated layouts, interpolation, lifts and overlapping controls. The player now handles [key events in order](https://wiki.libsdl.org/SDL3/SDL_GetKeyboardState), tracks the pointer that owns the touch, releases held actions on focus or device loss and applies [mouse confinement](https://wiki.libsdl.org/SDL3/SDL_SetWindowMouseRect) to the bottom screen. The recorder retains scanline timing and minimum touch and lift lengths. |
+| UI pairs `audio_output`, `mic_capture`, `mic_sdl` | Checked callback ownership, refill and device changes against [SDL stream locking](https://wiki.libsdl.org/SDL3/SDL_LockAudioStream) and [subsystem lifetime](https://wiki.libsdl.org/SDL3/SDL_Init). Playback no longer reads a changing stream pointer from the emulation thread. Each microphone session waits for fresh samples, including after a dry buffer. Injection keeps the recording device closed. |
+| UI pairs `overlay`, `play_app`, plus `ui_selftest.cpp` | Checked settings handoff, window state, capture, save operations, thread shutdown and diagnostic failures. [Asynchronous file dialogs](https://wiki.libsdl.org/SDL3/SDL_ShowOpenFileDialog) now return results independently of the window's lifetime. Save self-checks create a private temporary directory. |
+
+The ROM check used the AD5E header and the ARM9 touch routines mapped in
+`hints/sdk_functions.tsv` at 0x0200116c, 0x0200129c and 0x02001830. The
+calibration sweep through translated game code covered 196,608 positions
+across 49,152 pixels with zero mismatches. All 577 self-checks passed.
+Additional local checks covered invalid settings, Unicode, numeric limits,
+atomic replacement failure and synthetic microphone input.
+
+The player and headless tool agreed on every frame hash for `live_edges.txt`
+(3,030 frames) and `first_set.txt` (9,200 frames). Paced SDL injection matched
+all 34 individual screens at the 17 checkpoints from `tests/inject.cmd`
+without masking. Both player paths produced the same save as the headless
+run after buying the puppy. All nine settings pages paused and resumed in
+hidden windows with Vulkan validation. Playback used SDL's dummy driver.
+Physical input devices, audible output, monitor placement and native file
+pickers still need manual verification.
+
 ## Open items
 
 - Step 5 phase 2, not done (stopped early at the coordinator's request): the 10-minute paced run (`nintendogs --inject tests/scripts/first_set.txt --frames 36000 --exit --no-save-settings --save-file data/local/playtest/run10.sav --mic-diagnostic data/local/playtest/mic-diagnostic10.json --pacing-trace data/local/playtest/pacing10.tsv`, then read `data/local/reports/nintendogs.json` `audio`, `microphone` and `worst_vblanks`); the game's speech-start and blow thresholds (the voice module around 0x02096ee0 and its globals at 0x02154600-0x021546C4 were not read); the name-teaching scenario as a test and in the melonDS comparison (dropped from phase 2); the sequencer's first two notes differ between emulators (pitch and length: cause not found).

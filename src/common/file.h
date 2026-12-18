@@ -53,7 +53,7 @@ private:
     std::FILE* file_ = nullptr;
 };
 
-std::vector<u8> read_file(const fs::path& path);
+std::vector<u8> read_file(const fs::path& path, u64 limit = 1ull << 30);
 void write_file(const fs::path& path, std::span<const u8> bytes);
 void write_text(const fs::path& path, std::string_view text);
 

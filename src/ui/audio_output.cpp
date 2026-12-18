@@ -15,11 +15,13 @@ constexpr u32 kRate = 32728;
 AudioOutput::~AudioOutput() { close(); }
 
 bool AudioOutput::open(const Settings& settings, std::string& why) {
+    close();
+    why.clear();
     if (!settings.enabled) {
         why = "sound is off in the settings";
         return false;
     }
-    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+    if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         why = SDL_GetError();
         return false;
     }
@@ -34,8 +36,8 @@ bool AudioOutput::open(const Settings& settings, std::string& why) {
         SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count);
         for (int i = 0; ids && i < count; ++i)
             if (const char* name = SDL_GetAudioDeviceName(ids[i]); name && std::string_view(name).find(settings.device) != std::string_view::npos) {
-                device = ids[i];
-                break;
+                if (device == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK || settings.device == name) device = ids[i];
+                if (settings.device == name) break;
             }
         SDL_free(ids);
     }
@@ -44,20 +46,36 @@ bool AudioOutput::open(const Settings& settings, std::string& why) {
         why = SDL_GetError();
         return false;
     }
-    SDL_SetAudioStreamGain(stream_, std::clamp(settings.volume, 0.0f, 1.0f));
+    device_name_.clear();
+    device_buffer_ms_ = 0;
+    if (!SDL_SetAudioStreamGain(stream_, std::clamp(settings.volume, 0.0f, 1.0f))) {
+        why = SDL_GetError();
+        close();
+        return false;
+    }
     if (const char* name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(stream_))) device_name_ = name;
     {
         SDL_AudioSpec device_spec{};
         int device_frames = 0;
         if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device_spec, &device_frames) && device_spec.freq > 0) device_buffer_ms_ = static_cast<double>(device_frames) * 1000.0 / device_spec.freq;
     }
-    opened_ = true;
+    read_.store(write_.load(std::memory_order_acquire), std::memory_order_release);
     prefilling_ = true;
-    SDL_ResumeAudioStreamDevice(stream_);
+    last_frame_ = 0;
+    ratio_ = 1.0f;
+    fill_ema_ = static_cast<float>(target_frames_);
+    if (!SDL_ResumeAudioStreamDevice(stream_)) {
+        why = SDL_GetError();
+        close();
+        return false;
+    }
+    opened_ = true;
+    active_.store(true, std::memory_order_release);
     return true;
 }
 
 void AudioOutput::close() {
+    active_.store(false, std::memory_order_release);
     if (stream_) {
         SDL_DestroyAudioStream(stream_);   // stops the callback before returning
         stream_ = nullptr;
@@ -69,9 +87,16 @@ void AudioOutput::set_volume(float volume) {
 }
 
 void AudioOutput::set_paused(bool paused) {
-    if (paused == paused_.load()) return;
-    if (!paused) flush_requested_.store(true, std::memory_order_release);   // the audio thread empties the ring and waits for the target fill
-    paused_.store(paused, std::memory_order_release);
+    if (paused_.exchange(paused, std::memory_order_acq_rel) == paused || !paused || !stream_) return;
+    // SDL holds this lock around fill(). Discard old samples before the producer resumes.
+    if (SDL_LockAudioStream(stream_)) {
+        SDL_ClearAudioStream(stream_);
+        read_.store(write_.load(std::memory_order_acquire), std::memory_order_release);
+        last_frame_ = 0;
+        prefilling_ = true;
+        prefills_.fetch_add(1, std::memory_order_relaxed);
+        SDL_UnlockAudioStream(stream_);
+    }
 }
 
 void AudioOutput::write_frame(u32 packed) {
@@ -86,15 +111,16 @@ void AudioOutput::write_frame(u32 packed) {
 }
 
 void AudioOutput::push(u16 left, u16 right) {
-    if (paused_.load(std::memory_order_acquire) || !stream_) return;
+    if (paused_.load(std::memory_order_acquire) || !is_open()) return;
     const u32 l = static_cast<u16>(audio_sample_from_10bit(left)), r = static_cast<u16>(audio_sample_from_10bit(right));
     write_frame(l | (r << 16));
 }
 
 void AudioOutput::idle(u64 steps, u16 left, u16 right) {
-    if (paused_.load(std::memory_order_acquire) || !stream_) return;
+    if (paused_.load(std::memory_order_acquire) || !is_open()) return;
     const u32 l = static_cast<u16>(audio_sample_from_10bit(left)), r = static_cast<u16>(audio_sample_from_10bit(right));
     const u32 packed = l | (r << 16);
+    if (steps > kRing) dropped_.fetch_add(steps - kRing, std::memory_order_relaxed);
     for (u64 i = 0; i < steps && i < kRing; ++i) write_frame(packed);
 }
 
@@ -108,11 +134,6 @@ void AudioOutput::fill(SDL_AudioStream* stream, int frames_wanted) {
     constexpr int kChunk = 512;
     u32 buffer[kChunk];
     const bool paused = paused_.load(std::memory_order_acquire);
-    if (flush_requested_.exchange(false, std::memory_order_acq_rel)) {
-        read_.store(write_.load(std::memory_order_acquire), std::memory_order_release);
-        prefilling_ = true;
-        prefills_.fetch_add(1, std::memory_order_relaxed);
-    }
     u64 w = write_.load(std::memory_order_acquire), r = read_.load(std::memory_order_relaxed);
     u32 fill = static_cast<u32>(w - r);
     if (prefilling_ && !paused && fill >= target_frames_) prefilling_ = false;

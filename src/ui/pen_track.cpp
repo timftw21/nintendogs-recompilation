@@ -10,7 +10,7 @@ void PenTrack::clear() {
     have_lift_ = burst_valid_ = false;
 }
 
-void PenTrack::push(const PenEvent& in) {
+u64 PenTrack::push(const PenEvent& in) {
     PenEvent e = in;
     // Causality and order: an event never starts before what has already been read or an event before it.
     e.time = std::max(e.time, floor_);
@@ -25,12 +25,13 @@ void PenTrack::push(const PenEvent& in) {
         last_lift_time_ = e.time;
         have_lift_ = true;
     } else if (!e.down && !was_down) {
-        return;   // a lift of a stylus that is not down: nothing happens
+        return floor_;   // a lift of a stylus that is not down: nothing happens
     }
     if (count_ == kCapacity) pop_front();   // a host that floods events: the oldest go (they are all long past)
     ring_[(first_ + count_) % kCapacity] = e;
     ++count_;
     floor_ = e.time;
+    return floor_;
 }
 
 PenTrack::State PenTrack::state_at(u64 time) const {

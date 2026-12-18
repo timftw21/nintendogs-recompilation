@@ -14,7 +14,8 @@ public:
     ~SdlMic() override { close(); }
 
     bool open(u32 rate, const std::string& device, Deliver deliver, std::string& why) override {
-        if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        why.clear();
+        if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
             why = SDL_GetError();
             return false;
         }
@@ -26,12 +27,16 @@ public:
             if (SDL_AudioDeviceID* devices = SDL_GetAudioRecordingDevices(&count)) {
                 for (int i = 0; i < count; ++i) {
                     const char* n = SDL_GetAudioDeviceName(devices[i]);
-                    if (n && std::string(n).find(device) != std::string::npos) {
-                        id = devices[i];
-                        break;
+                    if (n && std::string_view(n).contains(device)) {
+                        if (id == SDL_AUDIO_DEVICE_DEFAULT_RECORDING || device == n) id = devices[i];
+                        if (device == n) break;
                     }
                 }
                 SDL_free(devices);
+            }
+            if (id == SDL_AUDIO_DEVICE_DEFAULT_RECORDING) {
+                why = "the selected microphone is unavailable";
+                return false;
             }
         }
         SDL_AudioSpec spec{};
@@ -44,7 +49,11 @@ public:
             return false;
         }
         if (const char* n = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(stream_))) name_ = n;
-        SDL_ResumeAudioStreamDevice(stream_);
+        if (!SDL_ResumeAudioStreamDevice(stream_)) {
+            why = SDL_GetError();
+            close();
+            return false;
+        }
         return true;
     }
 

@@ -22,6 +22,12 @@ inline s64 host_local_seconds_since_2000() {
     return static_cast<s64>(as_utc) - 946684800ll;
 }
 
+// The DS stores a two-digit BCD year. There are 25 leap days from 2000 through 2099.
+inline bool valid_clock_offset(s64 offset) {
+    const s64 host = host_local_seconds_since_2000();
+    return offset >= -host && offset < 36525ll * 86400 - host;
+}
+
 // A time in seconds since 2000-01-01 as its civil date and time (the proleptic Gregorian calendar; no zone).
 struct CivilTime {
     int year, month, day, hour, minute, second, weekday;   // weekday 0 Sunday

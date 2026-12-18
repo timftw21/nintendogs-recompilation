@@ -52,7 +52,7 @@ public:
 
     void configure(const Config& config);   // main thread; takes effect at once for the gain and the gate, at the next update for the rest
     // Main thread, every loop iteration: `game_conversions` is Mic::conversions() (the game samples while it grows), `host_seconds` a monotonic clock.
-    void update(double host_seconds, u64 game_conversions, bool push_to_talk_held);
+    void update(double host_seconds, u64 game_conversions, bool push_to_talk_held, bool paused = false);
     bool open() const { return open_.load(std::memory_order_acquire); }
     // For the window's indicator: 0 none, 1 recording, 2 waiting for the push-to-talk key.
     int indicator() const;
@@ -68,7 +68,7 @@ public:
     std::vector<float> stop_recording();
     bool recording() const { return recording_.load(std::memory_order_relaxed); }
     float recorded_seconds() const { return static_cast<float>(rec_count_.load(std::memory_order_relaxed)) / static_cast<float>(kRate); }
-    std::string last_error() const { return last_error_; }
+    std::string last_error() const { return open_failed_ ? last_error_ : std::string{}; }
 
     void finish(double host_seconds);                   // closes the device (main thread)
     void report(JsonWriter& json) const;                // main thread, after finish: the diagnostic report
@@ -92,14 +92,16 @@ private:
     std::atomic<float> gain_{1.0f}, gate_{0.0f};
     std::atomic<bool> open_{false};
     std::atomic<u32> generation_{0};
-    bool ptt_held_ = false, game_sampling_ = false;
+    bool game_sampling_ = false;
+    double last_update_ = 0;
     double last_sampling_seen_ = -1e9;
     u64 last_conversions_ = 0;
     std::string device_name_, last_error_;
+    bool open_failed_ = false;
     u32 open_failures_ = 0;
     double next_retry_ = 0;
     // The ring (written by `deliver`, read by `read`).
-    std::vector<float> ring_ = std::vector<float>(kRing, 0.0f);
+    std::vector<std::atomic<float>> ring_ = std::vector<std::atomic<float>>(kRing);
     std::atomic<u64> written_{0};
     // `deliver`'s own state.
     float block_[kBlockSamples] = {};
@@ -121,7 +123,7 @@ private:
     // `read`'s own state (the emulation thread).
     bool anchored_ = false;
     u32 anchored_generation_ = 0;
-    u64 anchor_cycle_ = 0;
+    u64 anchor_cycle_ = 0, resume_at_ = 0;
     double anchor_pos_ = 0;
     std::atomic<u64> underruns_{0}, resyncs_{0}, reads_{0};
     std::vector<Session> sessions_;

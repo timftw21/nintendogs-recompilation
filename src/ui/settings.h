@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 
 #include "common/bytes.h"
@@ -33,6 +34,8 @@ struct Settings {
     // The window: 0 means the default size for the layout (twice the content, within the desktop).
     int window_width = 0, window_height = 0;
     int second_window_width = 0, second_window_height = 0;
+    struct Position { int x, y; };
+    std::optional<Position> window_position, second_window_position;
     bool fullscreen = false;
     FullscreenMode fullscreen_mode = FullscreenMode::borderless;
     int display = 0;                   // the monitor the window opens on (0 the primary, else SDL's order)

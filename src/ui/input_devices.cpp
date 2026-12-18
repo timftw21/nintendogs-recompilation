@@ -11,6 +11,7 @@ namespace ndogs {
 namespace {
 
 std::vector<std::string> split_names(const std::string& list) {
+    if (list == ",") return {list};   // SDL's name for the comma key
     std::vector<std::string> out;
     size_t at = 0;
     while (at <= list.size()) {
@@ -78,6 +79,11 @@ void Gamepads::open_all() {
     SDL_JoystickID* ids = SDL_GetGamepads(&count);
     for (int i = 0; ids && i < count; ++i) added(ids[i]);
     SDL_free(ids);
+}
+
+void Gamepads::close_all() {
+    for (const auto& pad : pads_) SDL_CloseGamepad(pad.second);
+    pads_.clear();
 }
 
 void Gamepads::added(SDL_JoystickID id) {
@@ -165,8 +171,7 @@ void Gamepads::pointer(float& x, float& y, bool& press) {
     for (const auto& [id, pad] : pads_) {
         (void)id;
         const float rx = static_cast<float>(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX)) / 32767.0f, ry = static_cast<float>(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY)) / 32767.0f;
-        if (std::fabs(rx) > std::fabs(x)) x = rx;
-        if (std::fabs(ry) > std::fabs(y)) y = ry;
+        if (rx * rx + ry * ry > x * x + y * y) x = rx, y = ry;
         if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000 || SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000) press = true;
     }
 }

@@ -11,13 +11,15 @@ namespace ndogs {
 
 inline std::set<u64> parse_frame_list(const std::string& text, const char* option) {
     std::set<u64> frames;
+    // Account for tree nodes and bound the combined work of all ranges, including repeats.
+    u64 remaining = (1ull << 28) / 64;
     size_t at = 0;
     while (at < text.size()) {
         size_t end = text.find(',', at);
         if (end == std::string::npos) end = text.size();
         const std::string item = text.substr(at, end - at);
         at = end + 1;
-        if (item.empty()) continue;
+        if (item.empty() || end + 1 == text.size()) fail("{}: empty frame list item", option);
         const size_t dash = item.find('-'), slash = item.find('/');
         auto number = [&](std::string_view field) {
             const bool hex = field.starts_with("0x") || field.starts_with("0X");
@@ -31,7 +33,8 @@ inline std::set<u64> parse_frame_list(const std::string& text, const char* optio
         const u64 a = number(range.substr(0, dash));
         const u64 b = dash == item.npos ? a : number(range.substr(dash + 1, slash - dash - 1));
         const u64 step = slash == item.npos ? 1 : number(range.substr(slash + 1));
-        if (b < a || (b - a) / step >= (1ull << 30) / (sizeof(u64) + 3 * sizeof(void*))) fail("{}: reversed or oversized frame range '{}'", option, item);
+        if (b < a || (b - a) / step >= remaining) fail("{}: reversed or oversized frame range '{}'", option, item);
+        remaining -= 1 + (b - a) / step;
         for (u64 f = a;; f += step) {
             frames.insert(f);
             if (step > b - f) break;

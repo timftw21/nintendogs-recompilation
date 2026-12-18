@@ -121,7 +121,7 @@ void screen_to_window(const ScreenPlacement& p, float u, float v, float& wx, flo
 namespace {
 
 bool solve(const ScreenPlacement& p, float wx, float wy, float& u, float& v) {
-    if (!p.visible) return false;
+    if (!p.visible || !std::isfinite(wx) || !std::isfinite(wy)) return false;
     const float dx = wx - p.origin[0], dy = wy - p.origin[1];
     const float uu = p.axis_u[0] * p.axis_u[0] + p.axis_u[1] * p.axis_u[1], vv = p.axis_v[0] * p.axis_v[0] + p.axis_v[1] * p.axis_v[1];
     if (uu <= 0 || vv <= 0) return false;

@@ -129,7 +129,11 @@ void InputFile::read(u64 offset, std::span<u8> out) const {
 
 OutputFile::OutputFile(const fs::path& path) : path_(path) {
     check_file_path(path);
-    if (path.has_parent_path()) fs::create_directories(path.parent_path());
+    if (path.has_parent_path()) {
+        std::error_code ec;
+        fs::create_directories(path.parent_path(), ec);
+        if (ec) fail("cannot create directory for {} ({})", display(path), ec.message());
+    }
 #ifdef _WIN32
     file_ = _wfopen(path.c_str(), L"wb");
 #else
@@ -156,8 +160,9 @@ void OutputFile::close() {
     if (result != 0) fail("write error in {}", display(path_));
 }
 
-std::vector<u8> read_file(const fs::path& path) {
+std::vector<u8> read_file(const fs::path& path, u64 limit) {
     const InputFile file(path);
+    if (file.size() > limit) fail("{} exceeds the size limit of {}", display(path), format_size(limit));
     std::vector<u8> bytes(file.size());
     file.read(0, bytes);
     return bytes;

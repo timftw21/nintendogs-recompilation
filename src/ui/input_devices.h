@@ -32,6 +32,7 @@ public:
     // An extra action's gamepad button is held on any pad.
     bool action_held(ExtraAction action) const;
     void open_all();
+    void close_all();
     void added(SDL_JoystickID id);
     void removed(SDL_JoystickID id);
     // The DS buttons held on any pad now (polled: the pads' state is small and changes between events do not matter at this rate).

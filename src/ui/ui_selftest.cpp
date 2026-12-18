@@ -11,7 +11,6 @@
 
 #include "common/file.h"
 #include "common/selftest.h"
-#include "system/devices.h"
 #include "system/live_input.h"
 #include "system/machine.h"
 #include "system/pacer.h"
@@ -426,9 +425,9 @@ void ui_selftests(const CheckFn& check) {
     }
     // ---- the save writer (DESIGN.txt section 3)
     {
-        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "ndogs_save_selftest";
-        std::filesystem::remove_all(dir);
-        std::filesystem::create_directories(dir);
+        // Never remove a pre-existing temp directory or another process's selftest.
+        const auto dir = std::filesystem::temp_directory_path() / std::format("ndogs_save_selftest_{}", Pacer::now_ns());
+        if (!std::filesystem::create_directory(dir)) fail("cannot create a private save selftest directory");
         std::vector<u8> image(kSaveBytes, 0xFF);
         image[0] = 0x12, image[kSaveBytes - 1] = 0x34;
         save_write_atomic(dir / "a.sav", image);
@@ -474,11 +473,9 @@ void ui_selftests(const CheckFn& check) {
             check("saves: when the sequence has finished the image is handed over and the dirty flag cleared", w.stats().requests == 1 && !m.card->save_dirty);
         }   // the writer's destructor writes what is pending
         check("saves: the writer thread wrote the handed-over image to the save file", std::filesystem::exists(dir / "b.sav") && read_file(dir / "b.sav") == m.card->save);
-        std::filesystem::remove_all(dir);
         // A write that cannot happen reaches the player and is retried: a directory sits where the file should be.
         {
-            const std::filesystem::path blocked = std::filesystem::temp_directory_path() / "ndogs_save_fail_selftest";
-            std::filesystem::remove_all(blocked);
+            const auto blocked = dir / "blocked";
             std::filesystem::create_directories(blocked / "c.sav");
             std::vector<u8> img(kSaveBytes, 0xFF);
             img[5] = 0x77;
