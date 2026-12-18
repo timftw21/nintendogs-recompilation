@@ -13,9 +13,9 @@ layout(set = 0, binding = 1, std430) readonly buffer PalOamBuf { uint palOam[]; 
 layout(set = 0, binding = 2, std430) readonly buffer LinesBuf { uint lineRegs[]; };
 // VRAM page maps: [version 0-255][region 0-9][page 0-31] -> offset into `vram` or 0xFFFFFFFF.
 layout(set = 0, binding = 3, std430) readonly buffer PagesBuf { uint pageTable[]; };
-// Per scanline: palette version, OAM version, map version.
+// Per scanline: palette version, OAM version, map version, POWCNT1.
 layout(set = 0, binding = 4, std430) readonly buffer InfoBuf { uvec4 lineInfo[]; };
-// Output: engine A and B screens (8-bit RGBA, R in the low byte) then engine A's composed colour before brightness (r | g << 8 | b << 16).
+// Output: top and bottom screens (8-bit RGBA, R in the low byte) then engine A's composed colour before brightness (r | g << 8 | b << 16).
 layout(set = 0, binding = 5, std430) buffer OutBuf { uint outPixels[]; };
 // The sprite pixel of each engine, line and column: colour (24 bits), valid (24), semi-transparent (25), priority (26-27), OBJ window (28).
 layout(set = 0, binding = 6, std430) buffer ObjBuf { uint objPixels[]; };
@@ -34,7 +34,6 @@ layout(push_constant) uniform Params {
     uint dispcapcnt;   // DISPCAPCNT at line 0
     uint capture;      // the capture runs this frame
     uint hasMmem;      // the frame carries main memory display FIFO data
-    uint powcnt1;
     uint firstLine;
 } pc;
 
@@ -128,9 +127,11 @@ uint displayPixel(uint c, uint mode, uint mb) {
     return 0xFF000000u | widen6(chan(c, 0u)) | (widen6(chan(c, 1u)) << 8) | (widen6(chan(c, 2u)) << 16);
 }
 
-uint displayMode(uint e, uint dispcnt) {
+// POWCNT1 bit 15 puts A on top. Route only the displayed colour, never the source of display capture.
+uint screenBase(uint e, uint y) { return (e ^ ((lineInfo[y].w & 0x8000u) != 0u ? 0u : 1u)) * 49152u; }
+uint displayMode(uint e, uint y, uint dispcnt) {
     uint m = e == 0u ? (dispcnt >> 16) & 3u : (dispcnt >> 16) & 1u;
-    if ((dispcnt & 0x80u) != 0u || (e == 1u && (pc.powcnt1 & 0x200u) == 0u)) m = 0u;
+    if ((dispcnt & 0x80u) != 0u || (e == 1u && (lineInfo[y].w & 0x200u) == 0u)) m = 0u;
     return m;
 }
-bool wantGraphics(uint e, uint dispcnt) { return displayMode(e, dispcnt) == 1u || (e == 0u && pc.capture != 0u); }
+bool wantGraphics(uint e, uint y, uint dispcnt) { return displayMode(e, y, dispcnt) == 1u || (e == 0u && pc.capture != 0u); }

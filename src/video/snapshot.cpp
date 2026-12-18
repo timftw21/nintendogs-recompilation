@@ -104,8 +104,8 @@ LoadedSnapshot load_video_snapshot(const std::filesystem::path& dir) {
     u16 powcnt1 = static_cast<u16>(state[66] | (state[67] << 8));
     u32 dispcapcnt = 0;
     std::vector<std::array<u8, 9>> map_versions;
-    build_line_regs(base, log, latch, in.line, dispcapcnt, powcnt1, vramcnt, in.problems, map_versions, in.map_version);
-    if (dispcapcnt != le32(state, 40) || powcnt1 != (le32(state, 28) & 0xFFFF))
+    build_line_regs(base, log, latch, in.line, dispcapcnt, powcnt1, vramcnt, in.powcnt1, map_versions, in.map_version);
+    if (dispcapcnt != le32(state, 40) || in.powcnt1.back() != (le32(state, 28) & 0xFFFF))
         fail("snapshot {}: reconstructed capture or power register disagrees with state.bin", display(dir));
     // The 3D engine's polygon list and registers.
     if (le32(state, 68) != sizeof(gx::Polygon) || le32(state, 76) != sizeof(gx::RenderRegisters)) fail("snapshot {}: the polygon records are {} and {} bytes, this build's are {} and {}: take the snapshot again", display(dir), le32(state, 68), le32(state, 76), sizeof(gx::Polygon), sizeof(gx::RenderRegisters));
@@ -128,7 +128,6 @@ LoadedSnapshot load_video_snapshot(const std::filesystem::path& dir) {
         fail("snapshot {}: invalid 3D register value", display(dir));
     for (u8 density : in.regs3d.fog_density)
         if (density > 127) fail("snapshot {}: invalid fog density", display(dir));
-    in.powcnt1 = powcnt1;
     in.dispcapcnt = dispcapcnt;
     in.capture = (dispcapcnt >> 31) & 1;
     in.maps.assign(map_versions.size(), VramMap{});

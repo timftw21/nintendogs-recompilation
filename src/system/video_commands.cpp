@@ -395,12 +395,18 @@ int command_replay(const InstallPaths& paths, const ReplayOptions& options, Json
             write_png(file, video::kWidth, video::kHeight, pixels.data());
             result.value(display(file));
         };
-        const int upper = ((in.powcnt1 >> 15) & 1) ? 0 : 1;   // POWCNT1 bit 15: engine A on the upper screen
         const std::string& s = options.screen;
-        if (s == "both" || s == "top") write("top", out.screen[upper]);
-        if (s == "both" || s == "bottom") write("bottom", out.screen[1 - upper]);
-        if (s == "a") write("engine_a", out.screen[0]);
-        if (s == "b") write("engine_b", out.screen[1]);
+        if (s == "both" || s == "top") write("top", out.screen[0]);
+        if (s == "both" || s == "bottom") write("bottom", out.screen[1]);
+        if (s == "a" || s == "b") {
+            const int e = s == "a" ? 0 : 1;
+            std::vector<u32> image(video::kWidth * video::kHeight);
+            for (u32 y = 0; y < video::kHeight; ++y) {
+                const u32 offset = y * video::kWidth;
+                std::memcpy(image.data() + offset, out.screen[in.screen_for(e, y)].data() + offset, video::kWidth * sizeof(u32));
+            }
+            write(e == 0 ? "engine_a" : "engine_b", image);
+        }
         if (s != "both" && s != "top" && s != "bottom" && s != "a" && s != "b") fail("replay: --screen is both, top, bottom, a or b");
     }
     result.end_array();

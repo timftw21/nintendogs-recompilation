@@ -42,10 +42,9 @@ struct PresentScene {
     float background[4] = {0.04f, 0.04f, 0.06f, 1.0f};
 };
 
-// The two screens of a frame as the composer made them, engine A then engine B (256x192 RGBA8 words each, R in the low byte), and which one is on the upper screen.
+// The two screens of a frame as the composer made them, top then bottom (256x192 RGBA8 words each, R in the low byte).
 struct ScreenCapture {
-    std::vector<u32> engine[2];
-    bool engine_a_upper = true;
+    std::vector<u32> screen[2];
     u64 frame = 0;
 };
 struct WindowCapture {

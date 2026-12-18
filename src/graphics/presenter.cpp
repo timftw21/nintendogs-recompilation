@@ -467,7 +467,6 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
     vkCmdSetViewport(cmd, 0, 1, &vp);
     vkCmdSetScissor(cmd, 0, 1, &sc);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &sets_[current_.slot], 0, nullptr);
-    const bool a_upper = (current_.meta & 1) != 0;
     for (int i = 0; i < 2; ++i) {
         const ScreenPlacement& p = scene.layout.screen[i];
         if (!p.visible) continue;
@@ -478,8 +477,7 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
         push.axis_v[0] = p.axis_v[0], push.axis_v[1] = p.axis_v[1];
         push.mode = 0;
         push.filter = static_cast<u32>(scene.filter);
-        const int engine = (i == 0) == a_upper ? 0 : 1;   // the upper screen is engine A when POWCNT1 bit 15 is set
-        push.base = static_cast<u32>(engine) * 256 * 192;
+        push.base = static_cast<u32>(i) * 256 * 192;
         push.prescale = std::max(1.0f, std::floor(p.scale));
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
         vkCmdDraw(cmd, 4, 1, 0, 0);
@@ -611,9 +609,8 @@ void Presenter::read_screens(bool hook) {
     vk_check(vmaInvalidateAllocation(vk().vma, screens_readback_.allocation, 0, VK_WHOLE_SIZE), "vmaInvalidateAllocation");
     ScreenCapture cap;
     const u32* words = static_cast<const u32*>(screens_readback_.mapped);
-    cap.engine[0].assign(words, words + 256 * 192);
-    cap.engine[1].assign(words + 256 * 192, words + 2 * 256 * 192);
-    cap.engine_a_upper = (current_.meta & 1) != 0;
+    cap.screen[0].assign(words, words + 256 * 192);
+    cap.screen[1].assign(words + 256 * 192, words + 2 * 256 * 192);
     cap.frame = current_.frame;
     if (hook) frame_hook_(cap);
     if (screens_request_) {

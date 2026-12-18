@@ -490,7 +490,7 @@ void snapshot_write(Machine& m, const std::string& tag) {
         put(8, 3, 4);                                        // version
         put(12, m.frames, 8);
         put(20, m.now, 8);
-        put(28, in.powcnt1, 2);
+        put(28, in.powcnt1.back(), 2);
         for (int b = 0; b < 9; ++b) state[30 + b] = m.vramcnt[b];
         put(40, in.dispcapcnt, 4);
         state[44] = v.latch_before.active[0], state[45] = v.latch_before.active[1];

@@ -73,7 +73,7 @@ PresentRing::Claim PresentRing::claim(u64 wait_ms) {
     return c;
 }
 
-void PresentRing::publish(const Claim& claim, u64 frame, u32 meta) {
+void PresentRing::publish(const Claim& claim, u64 frame) {
     {
         std::lock_guard lock(lock_);
         if (latest_ >= 0 && latest_ != static_cast<int>(claim.slot)) {
@@ -82,7 +82,6 @@ void PresentRing::publish(const Claim& claim, u64 frame, u32 meta) {
         }
         state_[claim.slot] = State::published;
         frame_of_[claim.slot] = frame;
-        meta_of_[claim.slot] = meta;
         latest_ = static_cast<int>(claim.slot);
         ++stats_.published;
     }
@@ -100,7 +99,6 @@ bool PresentRing::take(Frame& out, u32 timeout_ms) {
     out.slot = s;
     out.value = value_of_[s];
     out.frame = frame_of_[s];
-    out.meta = meta_of_[s];
     out.buffer = buffers_[s].buffer;
     ++stats_.taken;
     cv_.notify_all();

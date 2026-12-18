@@ -170,8 +170,8 @@ void main() {
     gMap = lineInfo[y].z;
     uint dispcnt = LR(gE, y, LW_DISPCNT);
     uint bgmode = dispcnt & 7u;
-    uint mode = displayMode(gE, dispcnt);
-    bool graphics = wantGraphics(gE, dispcnt);
+    uint mode = displayMode(gE, y, dispcnt);
+    bool graphics = wantGraphics(gE, y, dispcnt);
     uint composed = 0u;
     if (graphics && bgmode != 7u && !(gE == 1u && bgmode == 6u)) {
         uint bg[4] = uint[4](0u, 0u, 0u, 0u);
@@ -245,5 +245,5 @@ void main() {
         c = pc.hasMmem != 0u ? from555(mmemPixel(y * 256u + x)) & 0xFFFFFFu : 0u;
     }
     if (gE == 0u) outPixels[2u * 49152u + y * 256u + x] = graphics ? composed : c;
-    outPixels[gE * 49152u + y * 256u + x] = displayPixel(c, mode, LR(gE, y, LW_MASTERBRIGHT));
+    outPixels[screenBase(gE, y) + y * 256u + x] = displayPixel(c, mode, LR(gE, y, LW_MASTERBRIGHT));
 }

@@ -21,7 +21,7 @@ std::string rgb6(u32 c) { return std::format("({}, {}, {})", c & 0xFF, (c >> 8) 
 
 void write_engine(JsonWriter& j, const FrameInput& in, int e) {
     const LineRegs& r0 = in.line[e][0];
-    j.begin_object().field("engine", e == 0 ? "A" : "B").field("screen", (((in.powcnt1 >> 15) & 1) != 0) == (e == 0) ? "top" : "bottom");
+    j.begin_object().field("engine", e == 0 ? "A" : "B").field("screen", in.upper_engine(0) == e ? "top" : "bottom");
     j.field("dispcnt_line0", hex(r0.w[kLwDispcnt])).field("bg_mode", r0.w[kLwDispcnt] & 7).field("display_mode", (r0.w[kLwDispcnt] >> 16) & (e == 0 ? 3 : 1));
     j.key("bgcnt").begin_array();
     for (int n = 0; n < 4; ++n) j.value(hex(r0.w[kLwBgcnt + n] & 0xFFFF));
@@ -30,7 +30,7 @@ void write_engine(JsonWriter& j, const FrameInput& in, int e) {
     // The lines on which any register changes from the line before: where the game used a per-line effect.
     std::vector<u32> changes;
     for (u32 y = 1; y < kHeight; ++y) {
-        bool differs = false;
+        bool differs = in.powcnt1[y] != in.powcnt1[y - 1];
         for (u32 w = 0; w < kLwCount; ++w) {
             if (w == kLwBg2X || w == kLwBg2Y || w == kLwBg3X || w == kLwBg3Y) continue;   // the affine reference points move on every line by definition
             differs = differs || in.line[e][y].w[w] != in.line[e][y - 1].w[w];
@@ -66,8 +66,8 @@ void write_polygon(JsonWriter& j, u32 index, const gx::Polygon& p) {
     j.end_array().end_object();
 }
 
-int engine_of(const FrameInput& in, const std::string& screen) {
-    const int upper = ((in.powcnt1 >> 15) & 1) ? 0 : 1;
+int engine_of(const FrameInput& in, const std::string& screen, u32 y) {
+    const int upper = in.upper_engine(y);
     if (screen == "top") return upper;
     if (screen == "bottom") return 1 - upper;
     if (screen == "a") return 0;
@@ -78,10 +78,10 @@ int engine_of(const FrameInput& in, const std::string& screen) {
 bool trace_pixel(JsonWriter& j, FrameInput& in, const std::string& spec) {
     const size_t c1 = spec.find(','), c2 = c1 == std::string::npos ? c1 : spec.find(',', c1 + 1);
     if (c2 == std::string::npos) fail("frame: --pixel wants screen,x,y (for example top,128,96)");
-    const int engine = engine_of(in, spec.substr(0, c1));
     const u64 px = parse_number(spec.substr(c1 + 1, c2 - c1 - 1)), py = parse_number(spec.substr(c2 + 1));
     if (px >= kWidth || py >= kHeight) fail("frame: the pixel {},{} is outside 256x192", px, py);
     const int x = static_cast<int>(px), y = static_cast<int>(py);
+    const int engine = engine_of(in, spec.substr(0, c1), y);
     Trace2D t2;
     t2.engine = engine, t2.x = x, t2.y = y;
     Trace3D t3;
@@ -97,7 +97,7 @@ bool trace_pixel(JsonWriter& j, FrameInput& in, const std::string& spec) {
     }
     if (!t2.recorded) {
         j.field("composed", false).field("why", "the engine does not compose graphics on this line (display mode 0, 2 or 3, or forced blank)");
-        j.field("final_pixel", hex(out.screen[engine][y * kWidth + x]));
+        j.field("final_pixel", hex(out.screen[in.screen_for(engine, y)][y * kWidth + x]));
         j.end_object();
         return true;
     }
@@ -142,7 +142,12 @@ int command_frame(const InstallPaths&, const FrameOptions& options, JsonWriter& 
     if (!options.pixel.empty()) {
         return trace_pixel(result, in, options.pixel) ? 0 : 1;
     }
-    result.field("powcnt1", hex(in.powcnt1)).field("upper_screen_engine", ((in.powcnt1 >> 15) & 1) ? "A" : "B").field("dispcapcnt", hex(in.dispcapcnt)).field("display_capture_runs", in.capture);
+    result.field("powcnt1", hex(in.powcnt1.front())).field("upper_screen_engine", in.upper_engine(0) == 0 ? "A" : "B").field("dispcapcnt", hex(in.dispcapcnt)).field("display_capture_runs", in.capture);
+    result.key("power_changes").begin_array();
+    for (u32 y = 1; y < kHeight; ++y)
+        if (in.powcnt1[y] != in.powcnt1[y - 1])
+            result.begin_object().field("line", y).field("powcnt1", hex(in.powcnt1[y])).field("upper_screen_engine", in.upper_engine(y) == 0 ? "A" : "B").end_object();
+    result.end_array();
     result.field("palette_versions", in.palette_versions.size()).field("oam_versions", in.oam_versions.size()).field("vram_map_versions", in.maps.size());
     result.key("engines").begin_array();
     for (int e = 0; e < 2; ++e) write_engine(result, in, e);
@@ -159,7 +164,7 @@ int command_frame(const InstallPaths&, const FrameOptions& options, JsonWriter& 
     if (options.lines) {
         result.key("lines").begin_array();
         for (u32 y = 0; y < kHeight; ++y) {
-            result.begin_object().field("line", y).field("palette_version", in.palette_version[y]).field("oam_version", in.oam_version[y]).field("map_version", in.map_version[y]);
+            result.begin_object().field("line", y).field("powcnt1", hex(in.powcnt1[y])).field("palette_version", in.palette_version[y]).field("oam_version", in.oam_version[y]).field("map_version", in.map_version[y]);
             for (int e = 0; e < 2; ++e) {
                 const LineRegs& r = in.line[e][y];
                 result.key(e == 0 ? "engine_a" : "engine_b").begin_array();

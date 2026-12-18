@@ -139,7 +139,7 @@ const char* at(u32 x, u32 y) {
     std::snprintf(t, 24, "(%u,%u)", x, y);
     return t;
 }
-#define EXPECT_PX(o, e, x, y, want) c.eq(std::format("engine {} pixel {}", (e) == 0 ? 'A' : 'B', at(x, y)), px(o, e, x, y), want)
+#define EXPECT_PX(o, e, x, y, want) c.eq(std::format("{} screen pixel {}", (e) == 0 ? "top" : "bottom", at(x, y)), px(o, e, x, y), want)
 
 // DISPCNT: bits 8-11 enable BG0-3, bit 12 OBJ, bit 13-14 WIN0/1, bit 15 OBJ window; bits 16-17 display mode (1 = graphics).
 constexpr u32 kGraphics = 0x10000, kBg0 = 0x100, kBg1 = 0x200, kBg2 = 0x400, kBg3 = 0x800, kObjOn = 0x1000;
@@ -982,12 +982,21 @@ std::vector<Case> effect_cases() {
                      f.all(0, kLwMasterBright, (2u << 14) | 8);
                  },
                  [](const Fixture&, const FrameOutput& o, Checks& c) { EXPECT_PX(o, 0, 5, 5, 0xFFFFFFFFu); }});
-    v.push_back({"engine B is white when powered down",
+    v.push_back({"engine B powers up and the two LCDs swap by scanline",
                  [](Fixture& f) {
-                     f.in.powcnt1 &= ~0x200u;
+                     f.in.powcnt1.fill(0x800F);
+                     f.in.powcnt1[6] = 0x020F;
+                     f.in.powcnt1[7] = 0x820F;
+                     f.bgpal(0, 0, kBlue);
                      f.bgpal(1, 0, kRed);
                  },
-                 [](const Fixture&, const FrameOutput& o, Checks& c) { EXPECT_PX(o, 1, 5, 5, 0xFFFFFFFFu); }});
+                 [](const Fixture&, const FrameOutput& o, Checks& c) {
+                     EXPECT_PX(o, 1, 5, 5, 0xFFFFFFFFu);
+                     EXPECT_PX(o, 0, 5, 6, kPxRed);
+                     EXPECT_PX(o, 1, 5, 6, kPxBlue);
+                     EXPECT_PX(o, 0, 5, 7, kPxBlue);
+                     EXPECT_PX(o, 1, 5, 7, kPxRed);
+                 }});
     v.push_back({"forced blank (DISPCNT bit 7) shows white",
                  [](Fixture& f) {
                      f.dispcnt(0, kGraphics | 0x80);
@@ -1290,7 +1299,7 @@ struct Built {
     u32 dispcapcnt = 0;
     u16 powcnt1 = 0x820F;
     u8 vramcnt[9] = {};
-    std::vector<std::string> problems;
+    std::array<u16, kHeight> line_power{};
     std::vector<std::array<u8, 9>> versions;
     u8 version_of_line[kHeight] = {};
     u8 base[2][kRegBytes] = {};
@@ -1302,7 +1311,7 @@ struct Built {
     void write(u32 line, u32 offset, u32 width, u32 value) { log.push_back({static_cast<u16>(line), static_cast<u16>(offset), static_cast<u8>(width), 0, 0, value}); }
     void run() {
         auto* out = reinterpret_cast<LineRegs(*)[kHeight]>(storage.data());
-        build_line_regs(base, log, latch, out, dispcapcnt, powcnt1, vramcnt, problems, versions, version_of_line);
+        build_line_regs(base, log, latch, out, dispcapcnt, powcnt1, vramcnt, line_power, versions, version_of_line);
     }
 };
 
@@ -1475,15 +1484,15 @@ void video_frontend_tests(const CheckFn& check) {
         Built b;
         b.write(50, kLogPowcnt1, 2, 0x020F);
         b.run();
-        check(name("a POWCNT1 change during the visible lines is reported"), !b.problems.empty());
+        check(name("POWCNT1 switches the screens starting on the next line"), b.line_power[50] == 0x820F && b.line_power[51] == 0x020F && b.line_power.back() == 0x020F);
         Built c;
         c.write(50, kLogPowcnt1, 2, 0x820F);
         c.run();
-        check(name("a POWCNT1 write that changes nothing is not"), c.problems.empty());
+        check(name("writing the same POWCNT1 keeps both screens in place"), c.line_power[50] == c.line_power[51] && c.line_power.back() == 0x820F);
         Built d;
         d.write(195, kLogPowcnt1, 2, 0x020F);
         d.run();
-        check(name("a POWCNT1 change during VBlank swaps the screens for the frame"), d.problems.empty() && d.powcnt1 == 0x020F);
+        check(name("a POWCNT1 change during VBlank swaps the screens for the frame"), d.line_power.front() == 0x020F && d.line_power.back() == 0x020F);
     }
 }
 

@@ -19,7 +19,7 @@ void main() {
     uint base = (gE * 192u + y) * 256u;
     for (uint x = 0u; x < 256u; ++x) objPixels[base + x] = 0u;
     uint dispcnt = LR(gE, y, LW_DISPCNT);
-    if (!wantGraphics(gE, dispcnt) || (dispcnt & 0x1000u) == 0u) return;
+    if (!wantGraphics(gE, y, dispcnt) || (dispcnt & 0x1000u) == 0u) return;
     uint mosaicWord = LR(gE, y, LW_MOSAIC);
     uint budget = (dispcnt & 0x800000u) != 0u ? 1530u : 2124u;   // NITRO Programming Manual, table 5-8
     uint used = 0u;

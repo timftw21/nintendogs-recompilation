@@ -72,8 +72,8 @@ void apply_log(u8 regs[2][kRegBytes], const std::vector<RegWrite>& log) {
     for (const RegWrite& w : log) apply_write(regs, w);
 }
 
-void build_line_regs(const u8 base[2][kRegBytes], const std::vector<RegWrite>& log, WindowLatch& latch, LineRegs out[2][kHeight], u32& dispcapcnt, u16& powcnt1, u8 vramcnt[9],
-                     std::vector<std::string>& problems, std::vector<std::array<u8, 9>>& vramcnt_versions, u8 vramcnt_version[kHeight]) {
+void build_line_regs(const u8 base[2][kRegBytes], const std::vector<RegWrite>& log, WindowLatch& latch, LineRegs out[2][kHeight], u32& dispcapcnt, u16 powcnt1, u8 vramcnt[9],
+                     std::array<u16, kHeight>& line_power, std::vector<std::array<u8, 9>>& vramcnt_versions, u8 vramcnt_version[kHeight]) {
     vramcnt_versions.clear();
     u32 current_version = 0;
     u8 regs[2][kRegBytes];
@@ -92,7 +92,6 @@ void build_line_regs(const u8 base[2][kRegBytes], const std::vector<RegWrite>& l
             const RegWrite& w = log[next++];
             if (w.offset >= kLogPowcnt1) {
                 if (w.offset == kLogPowcnt1) {
-                    if (w.line < kHeight && static_cast<u16>(w.value) != powcnt1) problems.push_back(std::format("POWCNT1 changed on scanline {}: the screen assignment changing during the visible lines is not supported", w.line));
                     powcnt1 = static_cast<u16>(w.value);
                 } else if (w.offset >= kLogVramcnt && w.offset < kLogVramcnt + 9) {
                     vramcnt[w.offset - kLogVramcnt] = static_cast<u8>(w.value);
@@ -128,6 +127,7 @@ void build_line_regs(const u8 base[2][kRegBytes], const std::vector<RegWrite>& l
         }
         if (t < 71) continue;
         const u32 y = t - 71;
+        line_power[y] = powcnt1;
         {
             std::array<u8, 9> now;
             std::memcpy(now.data(), vramcnt, 9);

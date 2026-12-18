@@ -48,7 +48,7 @@ constexpr u32 kMapBytes = video::kRegionCount * 32 * 4, kPagesBytes = kVersions 
 constexpr u32 kInfoBytes = video::kHeight * 16;
 constexpr u32 kMmemBytes = video::kWidth * video::kHeight * 2;
 constexpr u32 kScreenWords = video::kWidth * video::kHeight;
-constexpr u32 kOutBytes = 3 * kScreenWords * 4;                         // engine A, engine B, engine A before brightness
+constexpr u32 kOutBytes = 3 * kScreenWords * 4;                         // top, bottom, engine A before brightness
 constexpr u32 kObjBytes = 2 * video::kHeight * video::kWidth * 4;
 constexpr u32 kFlagBytes = 16;
 // The 3D engine's buffers (graphics/shaders/r3d_common.glsl): the colour, depth and attribute planes (258x194 with a border, two layers), the shadow stencil, the polygon list (112 words a
@@ -80,7 +80,7 @@ void pack_polygon(const gx::Polygon& p, u32* w) {
 }
 
 struct PushConstants {
-    u32 dispcapcnt, capture, has_mmem, powcnt1, first_line;
+    u32 dispcapcnt, capture, has_mmem, first_line;
 };
 
 void full_barrier(VkCommandBuffer cmd) {
@@ -429,7 +429,7 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     std::memcpy(st + kStLines, in.line, kLineBytes);
     static_assert(sizeof(video::LineRegs) * 2 * video::kHeight == kLineBytes);
     for (u32 y = 0; y < video::kHeight; ++y) {
-        u32 info[4] = {in.palette_version[y], in.oam_version[y], in.map_version[y], 0};
+        u32 info[4] = {in.palette_version[y], in.oam_version[y], in.map_version[y], in.powcnt1[y]};
         std::memcpy(st + kStInfo + y * 16, info, 16);
     }
     for (size_t i = 0; i < in.maps.size(); ++i) std::memcpy(st + kStPages + i * kMapBytes, in.maps[i].page, kMapBytes);
@@ -528,7 +528,7 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     vkCmdFillBuffer(cmd, g.flags.buffer, 0, kFlagBytes, 0);
     full_barrier(cmd);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.layout, 0, 1, &g.set, 0, nullptr);
-    PushConstants pc{in.dispcapcnt, in.capture ? 1u : 0u, has_mmem ? 1u : 0u, in.powcnt1, 0};
+    PushConstants pc{in.dispcapcnt, in.capture ? 1u : 0u, has_mmem ? 1u : 0u, 0};
     vkCmdPushConstants(cmd, g.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     if (uses3d) {
         vk_note_dispatch("3d clear", frame, (kR3dBuf + 63) / 64, 1, 1);
@@ -596,7 +596,7 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
         }
     }
     if (g.ring) {
-        // The screens go to the presenter's ring (graphics/present_ring.h): engine A and engine B, the first two thirds of the output buffer.
+        // The screens go to the presenter's ring (graphics/present_ring.h): top and bottom, the first two thirds of the output buffer.
         g.claim = g.ring->claim(kWaitMs);
         g.claimed = true;
         VkBufferCopy c{0, 0, PresentRing::kBytes};
@@ -606,7 +606,7 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     vk_check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
     g.submit(s);
     if (g.claimed) {
-        g.ring->publish(g.claim, frame, (in.powcnt1 >> 15) & 1u);
+        g.ring->publish(g.claim, frame);
         g.claimed = false;
     }
     ++g.frames;

@@ -412,8 +412,8 @@ u32 Engine::blend5(u32 a, u32 b, u32 alpha) {
 }
 
 // Forced blank and a powered-down engine B show white, bypassing master brightness.
-u32 display_mode_for(const FrameInput& in, int engine, u32 dispcnt) {
-    if ((dispcnt & 0x80) || (engine == 1 && !(in.powcnt1 & 0x200))) return 0;
+u32 display_mode_for(const FrameInput& in, int engine, u32 y, u32 dispcnt) {
+    if ((dispcnt & 0x80) || (engine == 1 && !(in.powcnt1[y] & 0x200))) return 0;
     return (dispcnt >> 16) & (engine == 0 ? 3 : 1);
 }
 
@@ -424,7 +424,7 @@ void Engine::line(u32 y, u32* pre, u32* px) {
     const LineRegs& r = regs(y);
     const u32 dispcnt = r.w[kLwDispcnt];
     const u32 bgmode = dispcnt & 7;
-    const u32 display_mode = display_mode_for(in_, e_, dispcnt);
+    const u32 display_mode = display_mode_for(in_, e_, y, dispcnt);
     const bool want_graphics = display_mode == 1 || (e_ == 0 && in_.capture);
     u32 composed[kWidth] = {};
     if (want_graphics) {
@@ -612,7 +612,7 @@ void capture_line(const FrameInput& in, FrameOutput& out, u32 y) {
 bool frame_uses_3d(const FrameInput& in) {
     for (u32 y = 0; y < kHeight; ++y) {
         const u32 dispcnt = in.line[0][y].w[kLwDispcnt];
-        const u32 mode = display_mode_for(in, 0, dispcnt);
+        const u32 mode = display_mode_for(in, 0, y, dispcnt);
         if (!(mode == 1 || in.capture)) continue;
         const u32 bgmode = dispcnt & 7;
         if (((dispcnt >> 8) & 1) && Engine::bg_type(0, bgmode, 0) != 0 && (Engine::bg_type(0, bgmode, 0) == 5 || (dispcnt & 8))) return true;
@@ -649,7 +649,7 @@ std::vector<std::string> frame_problems(const FrameInput& in) {
         const char name = e == 0 ? 'A' : 'B';
         for (u32 y = 0; y < kHeight; ++y) {
             const u32 dispcnt = in.line[e][y].w[kLwDispcnt];
-            const u32 mode = display_mode_for(in, e, dispcnt);
+            const u32 mode = display_mode_for(in, e, y, dispcnt);
             const bool graphics = mode == 1 || (e == 0 && in.capture);
             const u32 bgmode = dispcnt & 7;
             if (graphics) {
@@ -703,8 +703,8 @@ void render_reference(const FrameInput& in, FrameOutput& out, Trace2D* trace2d, 
     if (in.capture) out.vram_after_capture.assign(in.vram_data(), in.vram_data() + kVramBytes);
     Engine a(in, out, 0, trace2d), b(in, out, 1, trace2d);
     for (u32 y = 0; y < kHeight; ++y) {
-        a.line(y, &out.pre_brightness[y * kWidth], &out.screen[0][y * kWidth]);
-        b.line(y, nullptr, &out.screen[1][y * kWidth]);
+        a.line(y, &out.pre_brightness[y * kWidth], &out.screen[in.screen_for(0, y)][y * kWidth]);
+        b.line(y, nullptr, &out.screen[in.screen_for(1, y)][y * kWidth]);
         if (y < lines) capture_line(in, out, y);
     }
     for (u32 bit = 1; bit; bit <<= 1)

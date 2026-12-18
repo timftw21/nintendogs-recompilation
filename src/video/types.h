@@ -29,7 +29,7 @@ enum RegOffset : u32 {
     kDispcnt = 0x00, kBg0cnt = 0x08, kBg0hofs = 0x10, kBg2pa = 0x20, kBg2x = 0x28, kBg2y = 0x2C, kBg3pa = 0x30, kBg3x = 0x38, kBg3y = 0x3C, kWin0h = 0x40, kWin1h = 0x42, kWin0v = 0x44,
     kWin1v = 0x46, kWinin = 0x48, kWinout = 0x4A, kMosaic = 0x4C, kBldcnt = 0x50, kBldalpha = 0x52, kBldy = 0x54, kDisp3dcnt = 0x60, kDispcapcnt = 0x64, kMmemFifo = 0x68, kMasterBright = 0x6C,
 };
-// Non-2D registers the frame depends on, in the same change log: POWCNT1 and VRAMCNT_A-I (a change of POWCNT1 during the visible lines stops the frame).
+// Non-2D registers the frame depends on, in the same change log: POWCNT1 and VRAMCNT_A-I.
 inline constexpr u32 kLogPowcnt1 = 0x2000, kLogVramcnt = 0x2100;
 
 // One logged register write: `line` is the scanline it happened on (0-262), `offset` as above (+0x1000 for engine B).
@@ -111,7 +111,7 @@ struct FrameInput {
     u8 palette_version[kHeight] = {}, oam_version[kHeight] = {};
     std::vector<VramMap> maps;                     // the VRAM page maps in effect: VRAMCNT may be written during the visible lines, then a later line uses a later map
     u8 map_version[kHeight] = {};
-    u16 powcnt1 = 0x820F;                          // bit 15: engine A on the upper screen
+    std::array<u16, kHeight> powcnt1;             // per line, bit 15 sends engine A to the upper LCD
     u32 dispcapcnt = 0;                            // DISPCAPCNT at line 0 of the frame
     bool capture = false;                          // bit 31 of it: the capture runs during this frame
     std::shared_ptr<const std::vector<gx::Polygon>> polygons3d;   // the polygon list the last SWAP_BUFFERS handed to the rendering engine (empty or null: nothing is drawn)
@@ -119,11 +119,15 @@ struct FrameInput {
     std::vector<u16> mmem;                         // the 256x192 words the main memory display FIFO delivered this frame (empty: none)
     std::vector<std::string> problems;             // why the frame cannot be rendered exactly (a feature that stops it)
     FrameInput() {
+        powcnt1.fill(0x820F);
         maps.assign(1, VramMap{});
         std::memset(maps[0].page, 0xFF, sizeof maps[0].page);
         palette_versions.assign(1, Block2K{});
         oam_versions.assign(1, Block2K{});
     }
+    // The swap is its own inverse. With bit 15 set engine A drives the top LCD, otherwise B does.
+    int upper_engine(u32 y) const { return (powcnt1[y] & 0x8000) ? 0 : 1; }
+    int screen_for(int engine, u32 y) const { return engine ^ upper_engine(y); }
     const VramMap& map_at(u32 line) const { return maps[map_version[line]]; }
     // Derive the address from this frame's storage so copies and moves cannot alias an old buffer.
     const u8* vram_data() const {
@@ -138,7 +142,7 @@ struct FrameInput {
 
 // What a composer returns for a frame.
 struct FrameOutput {
-    // 8-bit RGBA (R in the low byte, alpha 0xFF) after master brightness: engine A, engine B (not the physical screens: powcnt1 assigns them).
+    // 8-bit RGBA (R in the low byte, alpha 0xFF) after master brightness: physical top and bottom LCDs, in that order.
     std::vector<u32> screen[2];
     // Engine A's composed graphics screen before master brightness, 6 bits per channel (r | g << 8 | b << 16): what capture reads as source A.
     std::vector<u32> pre_brightness;

@@ -1,6 +1,6 @@
 #pragma once
 // The hand-off of finished frames from the composer (emulation thread) to the presenter (its own thread), by GPU buffers and a timeline semaphore, with no CPU wait on either side's GPU
-// work: after the composer's passes, its command buffer copies the two screens (engine A, engine B: 2 x 256 x 192 RGBA8 words) into a free slot of this ring and the same submit signals
+// work: after the composer's passes, its command buffer copies the two screens (top, bottom: 2 x 256 x 192 RGBA8 words) into a free slot of this ring and the same submit signals
 // the timeline with the frame's value; the presenter's submit waits for that value on the GPU, draws from the slot's buffer and, when its own submit has completed, releases the slot.
 //
 // Slots: a slot is free, being composed, published (the newest frame not yet taken) or busy (taken by the presenter). Normally an unseen published frame is replaced by the next one (the
@@ -34,14 +34,13 @@ public:
         VkBuffer buffer = VK_NULL_HANDLE;
     };
     Claim claim(u64 wait_ms);
-    // After the frame's submit: it is the newest frame. `meta` bit 0: engine A is on the upper screen (POWCNT1 bit 15 as the frame's lines left it).
-    void publish(const Claim& claim, u64 frame, u32 meta);
+    // After the frame's submit: it is the newest frame.
+    void publish(const Claim& claim, u64 frame);
 
     // ---- the presenter's side (one thread)
     struct Frame {
         u32 slot = 0;
         u64 value = 0, frame = 0;
-        u32 meta = 0;
         VkBuffer buffer = VK_NULL_HANDLE;
     };
     // The newest published frame not yet taken, waiting up to `timeout_ms` for one; false when none came. The slot is busy until release().
@@ -63,7 +62,6 @@ private:
     Buffer buffers_[kSlots];
     State state_[kSlots] = {};
     u64 frame_of_[kSlots] = {}, value_of_[kSlots] = {};
-    u32 meta_of_[kSlots] = {};
     u64 next_value_ = 1;
     int latest_ = -1;
     bool woken_ = false;

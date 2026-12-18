@@ -104,7 +104,5 @@ bool video_capture_fault(Machine& m, u64 host, int cpu, u32 guest_address, bool 
 void video_sync_captures(Machine& m);
 void video_install_capture_fault_handler(Machine& m);
 void video_report(Machine& m, JsonWriter& json);
-// Builds engine and screen images of a FrameInput by the engine assignment: screen 0 is the upper screen.
-const std::vector<u32>& video_screen_image(const video::FrameInput& in, const video::FrameOutput& out, int screen);
 
 }  // namespace ndogs

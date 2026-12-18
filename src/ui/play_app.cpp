@@ -1318,8 +1318,8 @@ void App::write_screenshots() {
         done.swap(captures_);
     }
     for (const ScreenCapture& c : done) {
-        const std::vector<u32>& top = c.engine_a_upper ? c.engine[0] : c.engine[1];
-        const std::vector<u32>& bottom = c.engine_a_upper ? c.engine[1] : c.engine[0];
+        const std::vector<u32>& top = c.screen[0];
+        const std::vector<u32>& bottom = c.screen[1];
         std::vector<u32> both(top);
         both.insert(both.end(), bottom.begin(), bottom.end());
         const auto t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
@@ -1967,8 +1967,8 @@ int App::run() {
     init_video();
     if (script_mode_) {
         presenter_->set_frame_hook([this](const ScreenCapture& c) {
-            const std::vector<u32>& top = c.engine_a_upper ? c.engine[0] : c.engine[1];
-            const std::vector<u32>& bottom = c.engine_a_upper ? c.engine[1] : c.engine[0];
+            const std::vector<u32>& top = c.screen[0];
+            const std::vector<u32>& bottom = c.screen[1];
             const std::array<u64, 3> row{c.frame, fnv_screen(top), fnv_screen(bottom)};
             std::lock_guard lock(hash_lock_);
             hashes_.push_back(row);
@@ -2034,8 +2034,8 @@ int App::run() {
     for (const ScreenCapture& c : screen_shots_) {
         std::error_code ec;
         fs::create_directories(shot_dir_, ec);
-        const std::vector<u32>& top = c.engine_a_upper ? c.engine[0] : c.engine[1];
-        const std::vector<u32>& bottom = c.engine_a_upper ? c.engine[1] : c.engine[0];
+        const std::vector<u32>& top = c.screen[0];
+        const std::vector<u32>& bottom = c.screen[1];
         write_png(shot_dir_ / std::format("frame_{:06}_top.png", c.frame), 256, 192, top.data());
         write_png(shot_dir_ / std::format("frame_{:06}_bottom.png", c.frame), 256, 192, bottom.data());
     }

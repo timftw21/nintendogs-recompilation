@@ -93,9 +93,6 @@ void begin_frame(Machine& m, VideoSystem& v) {
     v.frame_open = true;
 }
 
-// The lines of the frame as engine `engine` draws them become the physical screens: POWCNT1 bit 15 puts engine A on the upper screen (GBATEK, DS Power Control).
-int engine_of_screen(u16 powcnt1, int screen) { return ((powcnt1 >> 15) & 1) == (screen == 0 ? 1u : 0u) ? 0 : 1; }
-
 }  // namespace
 
 VideoSystem::VideoSystem() : shadow(video::kVramBytes, 0), input(std::make_unique<video::FrameInput>()) { input->borrowed_vram = shadow.data(); }
@@ -110,8 +107,6 @@ VideoSystem::~VideoSystem() {
 #endif
     }
 }
-
-const std::vector<u32>& video_screen_image(const video::FrameInput& in, const video::FrameOutput& out, int screen) { return out.screen[engine_of_screen(in.powcnt1, screen)]; }
 
 void video_configure(Machine& m) {
     VideoSystem& v = *m.video;
@@ -333,12 +328,10 @@ void video_vblank(Machine& m) {
     // The registers of every line, from the previous VBlank's registers and the log.
     u8 vramcnt[9];
     std::memcpy(vramcnt, v.base_vramcnt, 9);
-    u16 powcnt1 = v.base_powcnt1;
     u32 dispcapcnt = 0;
     v.latch_before = v.latch;
     std::vector<std::array<u8, 9>> versions;
-    video::build_line_regs(v.base_regs, v.log, v.latch, in.line, dispcapcnt, powcnt1, vramcnt, in.problems, versions, in.map_version);
-    in.powcnt1 = powcnt1;
+    video::build_line_regs(v.base_regs, v.log, v.latch, in.line, dispcapcnt, v.base_powcnt1, vramcnt, in.powcnt1, versions, in.map_version);
     in.dispcapcnt = dispcapcnt;
     in.capture = (dispcapcnt >> 31) & 1;
     in.maps.assign(versions.size(), video::VramMap{});
@@ -464,7 +457,7 @@ void video_vblank(Machine& m) {
         auto hash_screen = [&](int screen) {
             u64 h = 0xCBF29CE484222325ull;
             if (shown && problems.empty())
-                for (u32 p : video_screen_image(in, *shown, screen))
+                for (u32 p : shown->screen[screen])
                     for (int shift : {0, 8, 16}) h = (h ^ ((p >> shift) & 0xFF)) * 0x100000001B3ull;
             return h;
         };
@@ -472,7 +465,7 @@ void video_vblank(Machine& m) {
     }
     if (want_screenshot && shown && problems.empty()) {
         for (int screen = 0; screen < 2; ++screen)
-            write_png(v.screenshot_dir / std::format("frame_{:06}_{}.png", frame, screen == 0 ? "top" : "bottom"), video::kWidth, video::kHeight, video_screen_image(in, *shown, screen).data());
+            write_png(v.screenshot_dir / std::format("frame_{:06}_{}.png", frame, screen == 0 ? "top" : "bottom"), video::kWidth, video::kHeight, shown->screen[screen].data());
     }
     // Display capture ran during this frame: the game sees its result. Only the bytes the capture wrote are copied into the guest's VRAM (the CPUs may have written elsewhere).
     if (in.capture && problems.empty()) {

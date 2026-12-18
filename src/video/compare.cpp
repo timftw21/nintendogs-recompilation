@@ -41,7 +41,7 @@ Difference compare_outputs(const FrameOutput& a, const FrameOutput& b) {
 }
 
 std::string describe(const Difference& d) {
-    std::string s = std::format("{} pixels of engine A, {} of engine B, {} of the composed screen before brightness, {} of the 3D image, {} VRAM bytes differ", d.pixels[0], d.pixels[1], d.pre_brightness, d.render3d, d.vram_bytes);
+    std::string s = std::format("{} pixels on the top screen, {} on the bottom screen, {} of the composed screen before brightness, {} of the 3D image, {} VRAM bytes differ", d.pixels[0], d.pixels[1], d.pre_brightness, d.render3d, d.vram_bytes);
     if (d.flags) s += "; the problem flags differ";
     if (d.problems) s += "; one reports a problem";
     if (d.problem_text) s += ", different problems reported";
@@ -49,25 +49,25 @@ std::string describe(const Difference& d) {
     if (d.sprite_limit) s += "; the sprite limit counts differ";
     if (d.example_count) {
         const Difference::Example& e = d.examples[0];
-        s += std::format("; first: engine {} ({}, {}): the reference has 0x{:08x}, the other 0x{:08x}", e.engine == 0 ? 'A' : 'B', e.x, e.y, e.reference, e.other);
+        s += std::format("; first: {} screen ({}, {}): the reference has 0x{:08x}, the other 0x{:08x}", e.screen == 0 ? "top" : "bottom", e.x, e.y, e.reference, e.other);
     }
     return s;
 }
 
 void write_json(JsonWriter& json, const Difference& d) {
     json.begin_object().field("differs", d.any());
-    json.field("pixels_engine_a", d.pixels[0]).field("pixels_engine_b", d.pixels[1]).field("pixels_before_brightness", d.pre_brightness).field("pixels_3d_image", d.render3d).field("vram_bytes_after_capture", d.vram_bytes);
+    json.field("pixels_top", d.pixels[0]).field("pixels_bottom", d.pixels[1]).field("pixels_before_brightness", d.pre_brightness).field("pixels_3d_image", d.render3d).field("vram_bytes_after_capture", d.vram_bytes);
     json.field("problem_flags_differ", d.flags).field("problem_presence_differs", d.problems).field("problem_text_differs", d.problem_text).field("invalid_output_size", d.invalid_size).field("sprite_limit_counts_differ", d.sprite_limit);
     for (int e = 0; e < 2; ++e) {
         if (d.box[e][0] < 0) continue;
-        json.key(e == 0 ? "bounding_box_engine_a" : "bounding_box_engine_b").begin_array();
+        json.key(e == 0 ? "bounding_box_top" : "bounding_box_bottom").begin_array();
         for (int k = 0; k < 4; ++k) json.value(d.box[e][k]);
         json.end_array();
     }
     json.key("first_differing_pixels").begin_array();
     for (u32 i = 0; i < d.example_count; ++i) {
         const Difference::Example& e = d.examples[i];
-        json.begin_object().field("engine", e.engine == 0 ? "A" : "B").field("x", e.x).field("y", e.y).field("reference", std::format("0x{:08x}", e.reference)).field("other", std::format("0x{:08x}", e.other)).end_object();
+        json.begin_object().field("screen", e.screen == 0 ? "top" : "bottom").field("x", e.x).field("y", e.y).field("reference", std::format("0x{:08x}", e.reference)).field("other", std::format("0x{:08x}", e.other)).end_object();
     }
     json.end_array().end_object();
 }

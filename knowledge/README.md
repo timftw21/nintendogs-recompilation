@@ -374,6 +374,19 @@ with the RTC set to `2000-01-01T00:00:00`. Both screens matched the pre-audit
 hashes throughout. The GPU and CPU reference renderer also agreed on every frame.
 This route does not cover the entire game or establish physical DS timing.
 
+## Bath screen transition
+
+Opening the bath with shampoo loads overlay 5. Sixteen frames later the game writes `0x020F` to POWCNT1 on scanline 65, changing the previous value of `0x820F`.
+Only [the screen swap bit](https://mgba-emu.github.io/gbatek/#4000304h---nds9---powcnt1---graphics-power-control-register-rw) changes. The old renderer stopped because it assigned both screens once per frame.
+The same stop occurred at frame 10,373 in play and at 3,704 when starting from a copy of the save, buying short-hair shampoo and confirming the bath.
+
+Both renderers now route each line to the physical LCDs. Following the same timing as the other display writes, engine A feeds the top screen through row 65 and the bottom screen from row 66.
+Display capture still reads engine A before brightness. The presenter and screenshot paths receive the two finished LCD images. Pixel differences are reported by screen, and replay can reconstruct a single engine across a swap.
+The existing snapshot log contains the necessary writes. The frame report gives the initial assignment and lists subsequent changes in `power_changes`.
+
+The checked run completed 4,650 frames with no differences between renderers. The hidden player matched both screens at seven checkpoints, including the swap and both adjacent frames.
+Replaying frame 3,704 matched both screens on the CPU and GPU. A separate 5,250-frame run entered the bath, dragged the stylus and returned home.
+
 ## System correctness audit (Windows x64)
 
 Reviewed all 41 translation units and 28 headers in `src/system`. Each name below covers both extensions where present. The shared frame-list parser in `src/common` also needed a fix because advancing a range past the largest frame number could wrap and never finish.
@@ -616,7 +629,7 @@ Commands: `run --render | --reference | --check-video | --screenshots <frames> |
   the bit clears at scanline 192; a start during the visible lines runs in the next frame. Capture into a bank that is not LCDC, 128-pixel-wide captures (no stride in GBATEK), source A = 3D, a FIFO source with no
   data are refused with the reason.
 - *Per-line state.* Palette and OAM changes between scanlines make a new version from the next scanline (up to 256 versions a frame; `run.json` `video.per_line_state` counts them: frames 1-156 have 1 OAM change on a
-  scanline and none in the palette); VRAMCNT writes during the visible lines make a new page map from the next scanline; POWCNT1 changing then stops the frame. The step 3 snapshot gap is closed for registers, palette,
+  scanline and none in the palette). VRAMCNT writes during the visible lines make a new page map from the next scanline. POWCNT1 now follows the same rule (see [Bath screen transition](#bath-screen-transition)). The step 3 snapshot gap is closed for registers, palette,
   OAM and VRAMCNT (snapshot format 2: `snapshot_format.txt`) and DETECTED for VRAM: VRAM written by a CPU between scanline 0 and VBlank is not in the frame (it is composed from VRAM as it was at scanline 0);
   where the write landed on a page the composition read, the reference (which records the pages it reads) stops the frame; GPU-only runs count such frames (`frames_where_that_cannot_be_told_gpu_only`). Frames 1-156 have none.
   Proposal for step 6: a store-address check in the emitter (`(address >> 26) == 1`, free on the fast path) would log the scanline of each VRAM store and make this exact; it needs the translated code regenerated.
