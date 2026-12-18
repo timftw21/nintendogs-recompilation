@@ -9,6 +9,7 @@ bool printable(u8 b) { return (b >= 0x20 && b < 0x7F) || b == '\t' || b == '\n' 
 }  // namespace
 
 std::string gap_table(const ImageSet& set, const Explored& x, GapSummary& summary) {
+    summary = {};
     std::string out = "cpu\timage\tstart\tsize\tkind\tdetail\n";
     std::set<std::pair<int, u32>> entries;
     for (const FunctionEntry& f : x.functions) entries.insert({f.image, f.address});

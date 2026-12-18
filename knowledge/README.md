@@ -184,7 +184,7 @@ straight-line instructions after it (the unrolled loops of the ARM9 and ARM7 div
   the rule now requires the first flag setter before any conditional instruction.
 - **Jump tables:** 822 (were 789). All 20 `add pc` tables that were unbounded are bounded: 34 by the shape `ADDPL/ADDGE`
   after `SUBS`/`CMP #0` with an earlier range check, 4 by the straight-line run after an `add pc` and a NOP
-  (the Duff-device division loops at ARM9 0x0205DFBC and 0x0205E1B0, ARM7 0x03806FD8 and 0x038071CC, 102 entries each), and
+  (the division loops at ARM9 0x0205DFBC and 0x0205E1B0, ARM7 0x03806FD8 and 0x038071CC, with 102 and 98 entries per CPU), and
   one by a register compare against literals (0x020CC910, 13 entries). A compare bound is used only for the unsigned
   conditions it proves; an `ADDGE` after `CMP idx, #0` is not an upper bound (its old 1-entry table was a mistake). There are
   no Thumb tables: the whole image holds 115 ARM9 and 22 ARM7 Thumb instructions.
@@ -305,6 +305,74 @@ self-checks. Running `cpu --smoke --unicorn --unicorn-functions` gave zero misma
   screen hashes matched the pre-audit build on every one of 9,200 frames. The rebuilt
   run also passed `--check-video`. This checks the scripted route against the earlier
   build and the CPU renderer. Physical DS output was not measured.
+
+## Recompiler correctness audit (Windows x64)
+
+The review covered all 29 files in `src/recompiler`, from image loading and the two
+decoders through code discovery, generation, the census and CPU checks.
+The [cartridge header layout](https://problemkaputt.de/gbatek-ds-cartridge-header.htm)
+and the local AD5E cartridge agree on the two entry points, the two autoload
+hooks and all 30 overlay records. Short reads at ARM9 0x020008D0 and 0x02000F90
+and ARM7 0x0238008C also matched the extracted code. Both startup transfers
+use LR = 0xFFFF0000. The two generated stops at that destination guard a
+return to the untranslated BIOS.
+
+- The analyzer retains a conditional value only for the same condition while
+  the flags still apply. This preserves the ARM7 IRQ call at 0x038065D0.
+  A preceding compare can bound a switch only if its flags and index survive.
+  All 822 tables still resolve. The 1,605 overlay targets now use the final
+  function map. An independent comparison with `functions.tsv` found all
+  candidate lists equal, including 47 corrected lists.
+- A call can change a register that the caller only writes on another path.
+  Reloading every register the caller touches protects the result at a join.
+  The emitter preserves flags across fall-through into another function, I/O
+  and interrupt checks. An interrupt at a taken backward branch saves the
+  target address and its instruction state. The [Arm calling convention](https://github.com/ARM-software/abi-aa/blob/main/aapcs32/aapcs32.rst#core-registers)
+  describes the preserved registers. At ARM9 0x0206C660 the callee saves and
+  restores r7, the base for the two EXMEMCNT accesses after the call at 0x02000F90.
+- [GBATEK on alignment](https://problemkaputt.de/gbatek-arm-cpu-memory-alignments.htm)
+  and [loads into PC](https://mgba-emu.github.io/gbatek/#arm-opcodes-memory-single-data-transfer-ldr-str-pld)
+  guided literal rotation and destination alignment. Loading PC on ARM7 keeps
+  the current instruction state. ARM9 uses bit zero to select Thumb.
+  [DS memory maps](https://mgba-emu.github.io/gbatek/#ds-memory-maps) document
+  ignored ARM9 byte stores to palette, VRAM and OAM and the ARM7 VRAM exception.
+- At ARM9 0x01FFDCAC and ARM7 0x037FB470 a single LDM reads IE and IF as
+  two 32-bit words. The census counts 2,189 I/O sites and 2,191 bus accesses.
+  After the mode switch at ARM7 0x038064B8 the analysis treats r12 as potentially
+  banked. The store at 0x038064F0 still goes through the runtime address check.
+- The loop at 0x02028150 subtracts 24 and writes its own result. The list walk
+  at 0x0207F9CC reads the head only on entry. Neither should yield the CPU.
+  The ARM7 loop at 0x037FA698 does poll 0x04808210 with a timeout. There are
+  162 recognized polling loops after these corrections.
+
+The analysis stage now runs the emitter without writing sources. The census,
+analysis and generation agreed on 457,319 reached instructions in 9,685 functions
+across 36 images. There were no undefined instructions, decoder disagreements,
+code/data conflicts, uncovered instructions or overlay calls without an entry.
+The 507 indirect sites without a static target remain in the census. Generated
+code dispatches 508 sites, including the conditional ARM7 call above, and stops
+if the target is absent from the function map. Static coverage cannot prove all
+possible targets at those sites.
+
+The Windows release build passed 577 self-checks. A repeat generation changed
+none of the 120 game files or 23 test files. Temporary synthetic checks covered
+conditional calls, fall-through flags, explicit return addresses, switch guards,
+interrupt back-edges, rotated literals, both cores' PC loads and video byte writes.
+The operand and analysis decoders also agreed on every standalone Thumb halfword
+for each CPU and 500,000 synthetic ARM words. This checks internal consistency.
+The two decoders share the rejection of undefined instructions.
+
+The CPU run passed 18,000 copy and fill cases, 3,020,000 Unicorn instruction
+comparisons across 969 forms and 8,000 documented-effect checks across the
+remaining 24 forms. All 301 probes ran. The project reference rules applied to
+206,746 cases. Whole-function checks matched in 113,731 cases across 4,658 of
+4,924 selected functions. The harness skipped 83,229 inputs, mainly for unmapped
+memory and alignment differences, leaving 266 functions without comparable inputs.
+
+The final release build replayed `tests/scripts/first_set.txt` for 9,200 frames
+with the RTC set to `2000-01-01T00:00:00`. Both screens matched the pre-audit
+hashes throughout. The GPU and CPU reference renderer also agreed on every frame.
+This route does not cover the entire game or establish physical DS timing.
 
 ## Findings from step 3, phase 1: the machine (2026-12-15)
 

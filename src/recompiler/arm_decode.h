@@ -15,6 +15,12 @@ inline std::string_view mode_name(Mode m) { return m == Mode::arm ? "arm" : "thu
 
 enum class Isa : u8 { v4t, v5te };
 
+// Bit zero encodes the destination state. ARM7 loads into PC retain the current state.
+constexpr u32 load_pc_target(Isa isa, Mode mode, u32 value) {
+    const bool thumb = isa == Isa::v5te ? (value & 1) != 0 : mode == Mode::thumb;
+    return thumb ? value | 1u : value & ~3u;
+}
+
 enum class Flow : u8 {
     normal,            // falls through
     branch,            // direct branch to `target`
@@ -62,6 +68,9 @@ struct MemoryOp {
     u8 rn = kNoReg, rm = kNoReg, rt = kNoReg;  // base, register offset, transfer register
     s32 offset = 0;         // immediate offset (signed)
     u16 reglist = 0;
+    bool swap = false, up = true;
+    Shift shift = Shift::lsl;
+    u8 shift_amount = 0;
 };
 
 struct Coprocessor {
@@ -87,6 +96,7 @@ struct Insn {
     u8 table_index = kNoReg;  // the index register of a jump table
     u16 writes = 0;         // registers written (bit n = Rn)
     bool sets_flags = false;
+    bool writes_control = false;  // MSR CPSR_c can switch register banks
     u8 compare_reg = kNoReg;  // CMP Rn, #imm
     u32 compare_imm = 0;
     bool unusual = false;   // valid but not what compilers emit (lone Thumb BL halves, data processing into PC other than MOV, ADD and SUB)
@@ -96,6 +106,7 @@ struct Insn {
     Coprocessor coprocessor;
     std::string_view why;   // for undefined: which rule
     bool conditional() const { return cond < 14; }
+    u32 literal_start() const { return literal_address & (literal_width >= 4 ? ~3u : ~1u); }
 };
 
 // MOV LR, PC or ADD LR, PC, #0 (ARM state): the first half of the ARMv4T indirect call, "MOV LR, PC; BX Rn". The instruction after it is a call through Rn that returns to

@@ -3,6 +3,7 @@
 #include <array>
 #include <charconv>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -63,9 +64,15 @@ public:
 
     void seed(int image, u32 address, Mode mode, Source source, int from_image, u32 from) {
         if (image < 0 || !set_.images[image].code()) return;
-        if (mode == Mode::arm && (address & 3)) return;
+        if ((address & 1) || (mode == Mode::arm && (address & 3))) {
+            result_.conflicts.push_back({image, address, mode, "misaligned function entry", address});
+            return;
+        }
         const u64 key = (static_cast<u64>(image) << 32) | address;
-        if (!entries_.insert(key).second) return;
+        if (const auto [it, added] = entries_.emplace(key, mode); !added) {
+            if (it->second != mode) result_.conflicts.push_back({image, address, mode, "function entered as ARM and Thumb", address});
+            return;
+        }
         result_.functions.push_back({image, address, mode, source, from_image, from});
         leaders_[image].insert(address);
         pending_.push_back({image, address, mode});
@@ -108,24 +115,23 @@ public:
             for (size_t n = 0; n < deferred_.size(); ++n) {
                 if (decided_[n]) continue;
                 const Deferred& d = deferred_[n];
-                std::string candidates;
                 std::vector<int> seeds;
                 for (size_t k = 0; k < set_.images.size(); ++k) {
                     const Image& o = set_.images[k];
                     if (o.overlay < 0 || !o.contains(d.target)) continue;
                     const int index = static_cast<int>(k);
-                    const bool known = entries_.contains(key(index, d.target));
+                    const auto entry = entries_.find(key(index, d.target));
+                    const bool known = entry != entries_.end() && entry->second == d.mode;
                     const bool shape = strong ? has_prologue(index, d.target, d.mode) : starts_function(index, d.target, d.mode, d.source == Source::pointer);
                     if (!known && !(shape && decodes_cleanly(index, d.target, d.mode))) continue;
-                    candidates += std::format("{}{}", candidates.empty() ? "" : ",", o.overlay);
                     seeds.push_back(index);
                 }
                 if (strong && seeds.empty()) continue;
                 decided_[n] = true;
                 any = true;
                 for (const int index : seeds) seed(index, d.target, d.mode, d.source, d.from_image, d.site);
-                if (!candidates.empty() || d.source != Source::pointer)
-                    result_.overlay_calls.push_back({d.from_image, d.site, d.site_mode, std::format("{}\t{}", source_name(d.source), candidates.empty() ? "none" : candidates),
+                if (!seeds.empty() || d.source != Source::pointer)
+                    result_.overlay_calls.push_back({d.from_image, d.site, d.site_mode, std::string(source_name(d.source)),
                                                      d.target | (d.mode == Mode::thumb ? 1u : 0u)});
             }
             if (any) return true;
@@ -137,7 +143,7 @@ public:
 
     Explored run() {
         for (;;) {
-            ++result_.rounds;
+            if (++result_.rounds > 512) fail("code exploration did not converge");
             while (!pending_.empty()) {
                 const Work w = pending_.back();
                 pending_.pop_back();
@@ -156,7 +162,6 @@ public:
                     }
                 }
             }
-            if (result_.rounds > 512) break;
         }
         for (size_t i = 0; i < decoded_.size(); ++i)
             for (auto& [address, insn] : decoded_[i]) result_.code[i].emplace(address, std::move(insn));
@@ -166,11 +171,20 @@ public:
             std::sort(list->begin(), list->end(), order);
             list->erase(std::unique(list->begin(), list->end(), same), list->end());
         }
+        // Later pointer and gap passes can find additional entries for earlier references.
+        for (const Site& ref : result_.overlay_calls) result_.overlay_candidates.try_emplace(ref.value);
+        for (const FunctionEntry& fn : result_.functions) {
+            const int overlay = set_.images[fn.image].overlay;
+            if (overlay < 0) continue;
+            const auto it = result_.overlay_candidates.find(fn.address | (fn.mode == Mode::thumb ? 1u : 0u));
+            if (it != result_.overlay_candidates.end()) it->second.push_back(overlay);
+        }
+        for (auto& [address, candidates] : result_.overlay_candidates) std::ranges::sort(candidates);
         // Unresolved indirect transfers: those whose site never got a target.
         for (size_t i = 0; i < result_.code.size(); ++i)
             for (const auto& [address, insn] : result_.code[i]) {
                 const bool indirect = insn.flow == Flow::indirect_branch || insn.flow == Flow::indirect_call;
-                if (!indirect || resolved_.contains(key(static_cast<int>(i), address))) continue;
+                if (!indirect || resolved_.contains(key(static_cast<int>(i), address)) || register_targets_.contains(key(static_cast<int>(i), address))) continue;
                 std::string kind = insn.flow == Flow::indirect_call ? "indirect call" : "indirect branch";
                 if (insn.table != TableKind::none) kind += " (unbounded table)";
                 result_.unresolved.push_back({static_cast<int>(i), address, insn.mode, kind, 0});
@@ -186,16 +200,17 @@ private:
         if (!img.contains(address) || address - img.base + size > img.size) return false;
         auto& marks = result_.marks[image];
         for (u32 a = address; a < address + size; a += 2) {
-            u8& m = marks[(a - img.base) / 2];
-            if (m == kMarkNone || m == kind) {
-                m = kind;
-                continue;
-            }
+            const u8 m = marks[(a - img.base) / 2];
+            if (m == kMarkNone) continue;
             const bool code = kind == kMarkArm || kind == kMarkThumb;
             const bool existing_code = m == kMarkArm || m == kMarkThumb;
             if (!code && !existing_code) continue;  // literal and table words may coincide
             result_.conflicts.push_back({image, site, site_mode, std::format("0x{:08x} reached as {} and as {}", a, kind, m), a});
             return false;
+        }
+        for (u32 a = address; a < address + size; a += 2) {
+            u8& m = marks[(a - img.base) / 2];
+            if (!m) m = kind;
         }
         return true;
     }
@@ -208,9 +223,7 @@ private:
 
     // The word at `address` as code at `from` sees it (any image of the CPU).
     std::optional<u32> word_seen(int from, u32 address) const {
-        const int image = set_.find(set_.images[from].cpu, address, from);
-        if (image < 0) return std::nullopt;
-        return word_at(image, address);
+        return set_.load_word(from, address);
     }
 
     void trace(const Work& start) {
@@ -229,6 +242,10 @@ private:
                     result_.conflicts.push_back({start.image, address, mode, "reached as ARM and as Thumb", address});
                 continue;
             }
+            if (result_.marks[start.image][(address - img.base) / 2] != kMarkNone) {
+                result_.conflicts.push_back({start.image, address, mode, "control reaches data or the middle of an instruction", address});
+                continue;
+            }
             Insn insn;
             try {
                 insn = decode(img.bytes, img.base, address, mode, img.isa());
@@ -239,7 +256,9 @@ private:
             // The ARMv4T indirect call: MOV LR, PC; BX Rn (or MOV PC / LDR PC through a register). Control returns to the
             // instruction after the transfer, so it is a call, and that instruction is code.
             if (mode == Mode::arm && insn.flow == Flow::indirect_branch && !insn.literal && insn.table == TableKind::none && address >= img.base + 4) {
-                if (const auto before = decoded.find(address - 4); before != decoded.end() && links_from_pc(before->second)) insn.flow = Flow::indirect_call;
+                if (const auto before = decoded.find(address - 4); before != decoded.end() && links_from_pc(before->second) &&
+                    (!before->second.conditional() || (before->second.cond == insn.cond && !before->second.sets_flags)))
+                    insn.flow = Flow::indirect_call;
             }
             if (!mark(start.image, address, insn.size, mode == Mode::arm ? kMarkArm : kMarkThumb, address, mode)) continue;
             const Insn& i = decoded.emplace(address, insn).first->second;
@@ -251,7 +270,7 @@ private:
             }
             if (i.literal) {
                 const int holder = set_.find(img.cpu, i.literal_address, start.image);
-                if (holder >= 0) mark(holder, i.literal_address & ~1u, std::max<u32>(i.literal_width, 2), kMarkLiteral, address, mode);
+                if (holder >= 0) mark(holder, i.literal_start(), std::max<u32>(i.literal_width, 2), kMarkLiteral, address, mode);
             }
             switch (i.flow) {
                 case Flow::branch:
@@ -264,8 +283,8 @@ private:
                     if (i.literal && i.literal_width == 4) {
                         if (const auto value = word_seen(start.image, i.literal_address)) {
                             resolved_.insert(key(start.image, address));
-                            const Mode target_mode = (*value & 1) ? Mode::thumb : Mode::arm;
-                            follow(start.image, address, mode, *value & ~1u, target_mode, stack, Source::literal_branch);
+                            const u32 target = load_pc_target(img.isa(), mode, *value);
+                            follow(start.image, address, mode, target & ~1u, (target & 1) ? Mode::thumb : Mode::arm, stack, Source::literal_branch);
                         }
                     } else if (i.table != TableKind::none) {
                         table(start.image, i, stack);
@@ -311,37 +330,31 @@ private:
         // An unsigned upper bound: ADDLS after CMP Rn, #N is N + 1 entries, ADDLO N; unconditional after a BHI to the default as well.
         // A signed condition (GE, PL) after CMP Rn, #0 only says the index is not negative: shape 3 finds its upper bound.
         const bool unsigned_bound = i.cond == 14 || i.cond == 9 || i.cond == 3;
-        const u32 extra = i.cond == 3 ? 0 : 1;
-        // 1
+        u32 extra = i.cond == 3 ? 0 : 1;
+        bool guarded = i.conditional();
+        // The same proof is required even for a nearby CMP.
         u32 at = i.address;
-        for (int back = 0; back < 4 && unsigned_bound; ++back) {
-            at -= i.size;
-            const auto it = decoded.find(at);
-            if (it == decoded.end() || it->second.mode != i.mode) break;
-            if (it->second.compare_reg == i.table_index) {
-                shape = "compare";
-                return it->second.compare_imm > 1024 ? std::nullopt : std::optional<u32>(it->second.compare_imm + extra);
-            }
-            if (it->second.writes & (1u << i.table_index)) break;
-        }
-        // 2
-        at = i.address;
         for (int back = 0; back < 24 && unsigned_bound; ++back) {
             const Insn* p = previous(at);
             if (!p) break;
             at = p->address;
             if (leaders_[image].contains(at + p->size)) break;
-            if (p->compare_reg == i.table_index) {
+            if (!guarded && p->flow == Flow::branch && (p->cond == 8 || p->cond == 2) && p->target > i.address) {
+                guarded = true;
+                extra = p->cond == 8 ? 1 : 0;
+                continue;
+            }
+            if (guarded && !p->conditional() && p->compare_reg == i.table_index) {
                 shape = "compare";
                 return p->compare_imm > 1024 ? std::nullopt : std::optional<u32>(p->compare_imm + extra);
             }
-            if ((p->writes & (1u << i.table_index)) || p->sets_flags || p->flow == Flow::call || p->flow == Flow::indirect_call) break;
+            if ((p->writes & (1u << i.table_index)) || p->sets_flags || p->flow != Flow::normal) break;
         }
         // 3: the bounds are immediates, or registers a literal load just set
         auto literal_before = [&](u32 at, u32 reg) -> std::optional<u32> {
             for (int back = 0; back < 3; ++back) {
                 const auto it = decoded.find(at - 4 * (back + 1));
-                if (it == decoded.end() || it->second.mode != Mode::arm) return std::nullopt;
+                if (it == decoded.end() || it->second.mode != Mode::arm || it->second.flow != Flow::normal || it->second.conditional()) return std::nullopt;
                 if (it->second.literal && it->second.literal_width == 4 && it->second.memory.rt == reg && !it->second.memory.writeback) return word_seen(image, it->second.literal_address);
                 if (it->second.writes & (1u << reg)) return std::nullopt;
             }
@@ -359,7 +372,7 @@ private:
                 if (subs->value.rm == kNoReg) low_bound = subs->value.imm;
                 else if (subs->value.shift_amount == 0 && (subs->word & 0x0FF00FF0) == 0x00500000) low_bound = literal_before(subs->address, subs->value.rm);  // SUBS Rd, Rn, Rm
             }
-            if (low_bound) {
+            if (low_bound && !subs->conditional()) {
                 const u32 low = *low_bound;
                 u32 cursor = subs->address;
                 for (int back = 0; back < 10; ++back) {
@@ -370,13 +383,14 @@ private:
                     if (it->second.compare_reg == source) high_bound = it->second.compare_imm;
                     else if ((it->second.word & 0x0FFFFFF0) == (0x01500000u | (source << 16)) && it->second.mode == Mode::arm) high_bound = literal_before(cursor, it->second.word & 15);  // CMP Rs, Rm
                     if (!high_bound) {
-                        if (it->second.writes & (1u << source)) break;
+                        if ((it->second.writes & (1u << source)) || (it->second.flow != Flow::normal && it->second.flow != Flow::branch)) break;
                         continue;
                     }
+                    if (it->second.conditional()) break;
                     // The branch that sends out-of-range values to the default follows the CMP (instructions that leave the flags alone may sit between).
                     auto next = decoded.find(cursor + 4);
                     for (int skip = 0; skip < 3 && next != decoded.end() && next->second.flow != Flow::branch && !next->second.sets_flags; ++skip) next = decoded.find(next->first + 4);
-                    if (next == decoded.end() || next->second.flow != Flow::branch) break;
+                    if (next == decoded.end() || next->first >= subs->address || next->second.flow != Flow::branch) break;
                     const u8 c = next->second.cond;
                     const u32 high = *high_bound;
                     if (high < low || high - low > 1024) break;
@@ -416,10 +430,11 @@ private:
                         return std::nullopt;
                     }
                     if (j.flow == Flow::undefined || j.unusual) return std::nullopt;
-                    if (!falls_through(j)) break;
+                    if (!falls_through(j)) {
+                        shape = "unrolled run";
+                        return count;
+                    }
                 }
-                shape = "unrolled run";
-                return count;
             }
         }
         return std::nullopt;
@@ -460,7 +475,8 @@ private:
                 const auto value = word_at(image, table + 4 * k);
                 if (!value) return;
                 mark(image, table + 4 * k, 4, kMarkTable, i.address, i.mode);
-                follow(image, i.address, i.mode, *value & ~1u, (*value & 1) ? Mode::thumb : Mode::arm, stack, Source::jump_table);
+                const u32 target = load_pc_target(set_.images[image].isa(), i.mode, *value);
+                follow(image, i.address, i.mode, target & ~1u, (target & 1) ? Mode::thumb : Mode::arm, stack, Source::jump_table);
             }
         } else {
             return;  // Thumb tables: resolved once their shape is known
@@ -474,6 +490,8 @@ private:
     void propagate() {
         result_.io.clear();
         result_.irq_handlers.clear();
+        result_.return_points.clear();
+        register_targets_.clear();
         for (size_t image = 0; image < decoded_.size(); ++image) {
             const Image& img = set_.images[image];
             std::vector<u32> order;
@@ -481,35 +499,53 @@ private:
             for (const auto& [address, insn] : decoded_[image]) order.push_back(address);
             std::sort(order.begin(), order.end());
             std::array<std::optional<u32>, 16> regs{};
+            std::array<u8, 16> predicates{};
             const Insn* previous = nullptr;
             for (const u32 address : order) {
                 const Insn& i = decoded_[image].at(address);
                 const bool contiguous = previous && previous->address + previous->size == address && previous->mode == i.mode && falls_through(*previous);
-                if (!contiguous || leaders_[image].contains(address)) regs.fill(std::nullopt);
-                if (previous && contiguous && (previous->flow == Flow::call || previous->flow == Flow::indirect_call))
-                    for (int r : {0, 1, 2, 3, 12, 14}) regs[r].reset();
+                if (!contiguous || leaders_[image].contains(address) || previous->flow == Flow::swi ||
+                    return_points_seen_.contains(key(static_cast<int>(image), previous->address)))
+                    regs.fill(std::nullopt);
+                else if (previous->flow == Flow::call || previous->flow == Flow::indirect_call) {
+                    // Only unconditional, callee-saved values survive an SDK call in this census.
+                    for (int r = 0; r < 15; ++r)
+                        if (r < 4 || r == 12 || r == 14 || predicates[r] != 14) regs[r].reset();
+                }
                 previous = &i;
                 const u32 pc = address + (i.mode == Mode::arm ? 8 : 4);
                 auto value = [&](u8 r) -> std::optional<u32> {
                     if (r == kNoReg) return std::nullopt;
                     if (r == 15) return pc;
+                    if (predicates[r] != 14 && predicates[r] != i.cond) return std::nullopt;
                     return regs[r];
                 };
 
                 if (i.memory.valid && !i.literal) {
                     const auto base = value(i.memory.rn);
                     if (base) {
-                        std::optional<u32> address_used;
+                        const MemoryOp& m = i.memory;
+                        u32 first = *base;
                         bool exact = true;
-                        if (i.memory.rm == kNoReg) address_used = i.memory.multiple ? *base : *base + (i.memory.pre ? static_cast<u32>(i.memory.offset) : 0);
-                        else {
-                            address_used = *base;
-                            exact = false;
+                        if (m.multiple || (m.pre && m.rm == kNoReg)) first += static_cast<u32>(m.offset);
+                        else if (m.pre) {
+                            const auto index = value(m.rm);
+                            if (!index || (m.shift == Shift::ror && !m.shift_amount)) exact = false;
+                            else {
+                                const u32 offset = shift_value(*index, m.shift, m.shift_amount);
+                                first += m.up ? offset : -offset;
+                            }
                         }
-                        if (address_used && is_io(*address_used))
-                            result_.io.push_back({static_cast<int>(image), address, i.mode, *address_used, i.memory.load,
-                                                  static_cast<u8>(i.memory.multiple ? 4 * std::popcount(i.memory.reglist) : i.memory.width), exact});
-                        if (address_used && exact && !i.memory.load && !i.memory.multiple && i.memory.width == 4 && is_irq_vector(img.cpu, *address_used)) {
+                        const u32 count = m.multiple ? std::popcount(m.reglist) : m.width == 8 ? 2 : 1;
+                        const u8 width = m.width == 8 ? 4 : img.cpu == Cpu::arm7 && m.sign && (first & 1) ? 1 : m.width;
+                        first &= ~(width - 1u);
+                        for (u32 n = 0; n < count; ++n) {
+                            const u32 bus = first + 4 * n;
+                            if (!is_io(bus)) continue;
+                            result_.io.push_back({static_cast<int>(image), address, i.mode, bus, m.load, width, exact});
+                            if (m.swap) result_.io.push_back({static_cast<int>(image), address, i.mode, bus, false, width, exact});
+                        }
+                        if (exact && !m.load && !m.multiple && m.width == 4 && is_irq_vector(img.cpu, first)) {
                             if (const auto handler = value(i.memory.rt); handler && *handler) {
                                 result_.irq_handlers.push_back({static_cast<int>(image), address, i.mode, "store to the IRQ vector", *handler});
                                 seed_target(static_cast<int>(image), address, i.mode, *handler & ~1u, (*handler & 1) ? Mode::thumb : Mode::arm, Source::irq_handler);
@@ -549,7 +585,7 @@ private:
                     const bool interworks = i.table_index != kNoReg;
                     const std::optional<u32> target = interworks ? value(i.table_index) : (i.value.rd == 15 ? result : std::nullopt);
                     if (target) {
-                        resolved_.insert(key(static_cast<int>(image), address));
+                        register_targets_.insert(key(static_cast<int>(image), address));
                         const Mode mode = interworks ? ((*target & 1) ? Mode::thumb : Mode::arm) : i.mode;
                         const u32 aligned = mode == Mode::arm ? *target & ~3u : *target & ~1u;
                         seed_target(static_cast<int>(image), address, i.mode, aligned, mode, Source::register_target);
@@ -561,7 +597,7 @@ private:
                 if (i.flow == Flow::indirect_branch && !i.literal && i.table == TableKind::none) {
                     if (const auto lr = value(14); lr && (*lr & ~1u) != address + i.size) {
                         const Mode return_mode = (*lr & 1) ? Mode::thumb : Mode::arm;
-                        const u32 return_to = *lr & ~1u;
+                        const u32 return_to = *lr & (return_mode == Mode::thumb ? ~1u : ~3u);
                         if (return_points_seen_.insert(key(static_cast<int>(image), address)).second) {
                             bool overlay_region = false;
                             const int holder = set_.find(img.cpu, return_to, static_cast<int>(image), &overlay_region);
@@ -571,15 +607,20 @@ private:
                             } else if (holder >= 0 || overlay_region) {
                                 seed_target(static_cast<int>(image), address, i.mode, return_to, return_mode, Source::register_target);
                             }  // else: a return into the BIOS (the boot code's LR), which is never translated
-                            result_.return_points.push_back({static_cast<int>(image), address, i.mode, "LR is a constant", return_to | (return_mode == Mode::thumb ? 1u : 0u)});
                         }
+                        result_.return_points.push_back({static_cast<int>(image), address, i.mode, "LR is a constant", return_to | (return_mode == Mode::thumb ? 1u : 0u)});
                     }
                 }
 
+                // A predicated definition is usable under the same condition only until NZCV changes.
+                // MSR CPSR_c can also switch the bank holding r8-r14.
                 for (int r = 0; r < 16; ++r)
-                    if (i.writes & (1u << r)) regs[r].reset();
+                    if ((i.writes & (1u << r)) || (i.sets_flags && predicates[r] != 14) || (i.writes_control && r >= 8)) regs[r].reset();
                 const u8 rd = i.literal ? i.memory.rt : i.value.rd;
-                if (result && rd != kNoReg && rd != 15) regs[rd] = result;
+                if (result && rd != kNoReg && rd != 15 && !(i.conditional() && i.sets_flags)) {
+                    regs[rd] = result;
+                    predicates[rd] = i.cond;
+                }
             }
         }
     }
@@ -612,8 +653,8 @@ private:
         if (address - img.base < size) return false;
         try {
             const Insn before = decode(img.bytes, img.base, address - size, mode, img.isa());
-            const bool ends = before.flow == Flow::ret || before.flow == Flow::exception_return ||
-                              ((before.flow == Flow::branch || before.flow == Flow::indirect_branch) && !before.conditional());
+            const bool ends = !before.conditional() && (before.flow == Flow::ret || before.flow == Flow::exception_return ||
+                                                       before.flow == Flow::branch || before.flow == Flow::indirect_branch);
             return ends;
         } catch (const Failure&) {
             return false;
@@ -634,7 +675,10 @@ private:
             const u8 here = marks[(a - img.base) / 2];
             if (here == kMarkLiteral || here == kMarkTable) return false;
             if (here != kMarkNone && here != (m == Mode::arm ? kMarkArm : kMarkThumb)) return false;
-            if (here != kMarkNone) continue;  // joins known code of the same state
+            if (here != kMarkNone) {
+                if (!decoded_[image].contains(a)) return false;  // second half of a Thumb pair
+                continue;
+            }
             Insn i;
             try {
                 i = decode(img.bytes, img.base, a, m, img.isa());
@@ -642,6 +686,7 @@ private:
                 return false;
             }
             if (i.flow == Flow::undefined || i.flow == Flow::trap || i.unusual) return false;
+            if (i.size == 4 && marks[(a - img.base) / 2 + 1] != kMarkNone) return false;
             if (i.flow == Flow::branch && img.contains(i.target)) stack.push_back({i.target, i.target_mode});
             if (falls_through(i)) stack.push_back({a + i.size, m});
         }
@@ -769,7 +814,8 @@ private:
     Explored result_;
     std::vector<std::unordered_map<u32, Insn>> decoded_;
     std::vector<std::unordered_set<u32>> leaders_;
-    std::unordered_set<u64> entries_, resolved_, checked_, pointers_seen_, return_points_seen_;
+    std::unordered_map<u64, Mode> entries_;
+    std::unordered_set<u64> resolved_, register_targets_, checked_, pointers_seen_, return_points_seen_;
     std::vector<Work> pending_;
     struct Deferred {
         int from_image;
@@ -797,11 +843,13 @@ GapVerdict judge_gap_code(const ImageSet& set, const std::vector<std::vector<u8>
     if (start & 3) return reject("misaligned");
     std::vector<u32> stack{start};
     std::unordered_set<u32> seen;
+    std::unordered_set<u32> literals;
     u32 first_flag_setter = 0xFFFFFFFFu, first_conditional = 0xFFFFFFFFu;
     while (!stack.empty()) {
         const u32 a = stack.back();
         stack.pop_back();
         if (!seen.insert(a).second) continue;
+        if (literals.contains(a)) return reject("branch into a literal");
         if (!img.contains(a) || a + 4 > img.base + img.size) return reject("runs past the image");
         const size_t half = (a - img.base) / 2;
         if (marks[image_index][half] != kMarkNone || marks[image_index][half + 1] != kMarkNone) {
@@ -816,7 +864,7 @@ GapVerdict judge_gap_code(const ImageSet& set, const std::vector<std::vector<u8>
         }
         if (i.flow == Flow::undefined) return reject("undefined word");
         if (i.flow == Flow::trap || i.unusual) return reject("trap or lone Thumb half");
-        if (i.coprocessor.valid && !(i.coprocessor.cp == 15 && i.coprocessor.transfer)) return reject("coprocessor instruction");
+        if (i.coprocessor.valid && !(img.cpu == Cpu::arm9 && i.coprocessor.cp == 15 && i.coprocessor.transfer)) return reject("coprocessor instruction");
         ++v.instructions;
         if (i.cond != 14) {
             ++v.conditional;
@@ -826,10 +874,18 @@ GapVerdict judge_gap_code(const ImageSet& set, const std::vector<std::vector<u8>
         v.last = std::max(v.last, a);
         if (v.instructions > 4000) return reject("longer than any function");
         if (i.literal) {
-            const int holder = set.find(img.cpu, i.literal_address & ~1u, image_index);
+            const int holder = set.find(img.cpu, i.literal_start(), image_index);
             if (holder < 0) return reject("a literal outside every image");
-            const u8 lm = marks[holder][(i.literal_address - set.images[holder].base) / 2];
-            if (lm == kMarkArm || lm == kMarkThumb) return reject("a literal on code");
+            for (u32 n = 0; n < i.literal_width; n += 2) {
+                const u32 at = i.literal_start() + n;
+                if (!set.images[holder].contains(at)) return reject("literal runs past the image");
+                const u8 lm = marks[holder][(at - set.images[holder].base) / 2];
+                if (lm == kMarkArm || lm == kMarkThumb) return reject("a literal on code");
+                if (holder == image_index) {
+                    if (seen.contains(at & ~3u)) return reject("a literal on candidate code");
+                    literals.insert(at & ~3u);
+                }
+            }
         }
         switch (i.flow) {
             case Flow::branch: {
@@ -890,21 +946,31 @@ Entries load_entries(const fs::path& local) {
     const auto bytes = read_file(local / "rom" / "entries.tsv");
     const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     Entries e;
+    if (!text.starts_with("cpu\tkind\taddress\n") && !text.starts_with("cpu\tkind\taddress\r\n")) fail("entries.tsv: unexpected header");
     size_t start = text.find('\n') + 1;
+    std::set<std::pair<Cpu, Source>> seen;
     while (start < text.size()) {
         size_t end = text.find('\n', start);
         if (end == std::string_view::npos) end = text.size();
-        const std::string_view line = text.substr(start, end - start);
+        auto line = text.substr(start, end - start);
         start = end + 1;
+        if (line.ends_with('\r')) line.remove_suffix(1);
+        if (line.empty()) continue;
         const size_t t1 = line.find('\t'), t2 = line.find('\t', t1 + 1);
-        if (t1 == std::string_view::npos || t2 == std::string_view::npos) continue;
+        if (t1 == std::string_view::npos || t2 == std::string_view::npos) fail("entries.tsv: malformed row");
+        if (line.substr(0, t1) != "arm9" && line.substr(0, t1) != "arm7") fail("entries.tsv: unknown CPU");
+        const auto kind = line.substr(t1 + 1, t2 - t1 - 1);
+        if (kind != "entry" && kind != "autoload_hook") fail("entries.tsv: unknown entry kind");
         const Cpu cpu = line.substr(0, t1) == "arm9" ? Cpu::arm9 : Cpu::arm7;
-        const Source source = line.substr(t1 + 1, t2 - t1 - 1) == "entry" ? Source::entry : Source::autoload_hook;
+        const Source source = kind == "entry" ? Source::entry : Source::autoload_hook;
+        if (!seen.emplace(cpu, source).second) fail("entries.tsv: duplicate entry");
         u32 address = 0;
         const auto digits = line.substr(t2 + 1);
-        std::from_chars(digits.data(), digits.data() + digits.size(), address, 16);
+        const auto [last, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), address, 16);
+        if (ec != std::errc{} || last != digits.data() + digits.size()) fail("entries.tsv: invalid address");
         e.list.emplace_back(cpu, source, address);
     }
+    if (seen.size() != 4) fail("entries.tsv: expected an entry and an autoload hook for each CPU");
     return e;
 }
 
@@ -912,13 +978,14 @@ Explored explore(const ImageSet& images, const Entries& entries) {
     Explorer x(images);
     for (const auto& [cpu, source, address] : entries.list) {
         const int image = images.find(cpu, address & ~1u, -1);
-        if (image >= 0) x.seed(image, address & ~1u, (address & 1) ? Mode::thumb : Mode::arm, source, -1, 0);
+        if (image < 0 || !images.images[image].code()) fail("invalid {} {} at 0x{:08x}", cpu_name(cpu), source_name(source), address);
+        x.seed(image, address & ~1u, (address & 1) ? Mode::thumb : Mode::arm, source, -1, 0);
     }
     for (size_t i = 0; i < images.images.size(); ++i) {
         const Image& img = images.images[i];
         if (img.overlay < 0) continue;
-        for (u32 at = img.sinit_start; at + 4 <= img.sinit_end; at += 4) {
-            if (!img.contains(at)) break;
+        for (u32 at = img.sinit_start; at < img.sinit_end; at += 4) {
+            if (!img.contains(at) || img.sinit_end > img.base + img.size || (img.sinit_end - at) % 4) fail("bad initializer table in {}", img.label());
             const u32 value = load<u32>(img.bytes.data() + (at - img.base));
             x.mark_data(static_cast<int>(i), at);
             if (value) x.seed_target(static_cast<int>(i), at, Mode::arm, value & ~1u, (value & 1) ? Mode::thumb : Mode::arm, Source::sinit);

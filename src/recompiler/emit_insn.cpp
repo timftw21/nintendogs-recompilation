@@ -71,7 +71,7 @@ void FunctionEmitter::emit_unsupported(const std::string& why) {
     const Op& op = cur_->op;
     begin_exit();
     if (!harvesting_) stats_.unsupported.push_back({image_index_, cur_->addr, op.mode, op.word, why});
-    line(std::format("{}stop_unsupported(c, {}, 0x{:x}u, \"{}\");", spill(true, true), site(), op.word, why));
+    line(std::format("{}stop_unsupported(c, {}, 0x{:x}u, \"{}\");", spill(true), site(), op.word, why));
 }
 
 void FunctionEmitter::set_dest(const std::string& dest, const std::string& expr) {
@@ -179,7 +179,6 @@ void FunctionEmitter::emit_dp() {
     if (!op.s) {
         const std::string e = expression(a, b.value);
         if (to_pc) {
-            const bool arm = op.mode == Mode::arm;
             if (cur_->insn->table == TableKind::arm_add_pc) {
                 emit_table(R(op.rm));
                 return;
@@ -187,7 +186,6 @@ void FunctionEmitter::emit_dp() {
             // Data-processing writes to the PC never interwork on either core: ARM state aligns the word, Thumb the halfword.
             line(std::format("u32 pcv = {};", e));
             emit_pc_write("pcv", false, std::nullopt);
-            (void)arm;
             return;
         }
         if (!test) W(op.rd, e);
@@ -201,7 +199,7 @@ void FunctionEmitter::emit_dp() {
         line(std::format("u32 a = {}, b = {}, t = {};", a, b.value, expression(ea, eb)));
         begin_exit();
         if (!harvesting_) ++stats_.exception_returns;
-        line(std::format("{}return exception_return(c, t, {});", spill(true, true), site()));
+        line(std::format("{}return exception_return(c, t, {});", spill(true), site()));
         line("}");
         return;
     }
@@ -405,13 +403,13 @@ void FunctionEmitter::mem_load(const std::string& dest, u8 width, bool sign, con
         } else {
             value = sign ? std::format("(u32)(s32)(s8){}", stub(addr, 1)) : stub(addr, 1);
         }
-        begin_sync(false);
-        line(spill(true, false));
+        begin_sync();
+        line(spill(true));
         set_dest(dest, value);
         return;
     }
     if (!harvesting_) ++stats_.io_checked_sites;
-    const std::string slow = std::format("{}{}", spill(false, false), "");
+    const std::string slow = spill(false);
     const std::string io = io_load_text(width, sign, a, false);
     // The slow path writes back before the handler (a stop report shows the registers); it never reloads.
     std::vector<std::string> saved;
@@ -442,20 +440,20 @@ void FunctionEmitter::mem_store(u8 width, const std::string& a, std::optional<u3
         const u32 addr = width == 4 ? (*k & ~3u) : width == 2 ? (*k & ~1u) : *k;
         const IoStub s{arm7_ ? 7 : 9, addr, width, true};
         io_stubs_.insert(s);
-        begin_sync(false);
-        line(spill(true, false));
+        begin_sync();
+        line(spill(true));
         line(std::format("{}(c, {}, {});", io_stub_name(s), v, site()));
         return;
     }
     if (!harvesting_) ++stats_.io_checked_sites;
     const std::string aligned = width == 4 ? std::format("{} & ~3u", a) : width == 2 ? std::format("{} & ~1u", a) : a;
-    line(std::format("if (G_UNLIKELY(io_range({}))) {{ {}io_write(c, {}, {}, {}, {}); }} else {{ {} }}", a, spill(false, false), aligned, width, v, site(), plain_store(width, a, v)));
+    line(std::format("if (G_UNLIKELY(io_range({}))) {{ {}io_write(c, {}, {}, {}, {}); }} else {{ {} }}", a, spill(false), aligned, width, v, site(), plain_store(width, a, v)));
 }
 
 std::optional<u32> FunctionEmitter::constant_address() {
     const Op& op = cur_->op;
     std::optional<u32> base = op.rn == 15 ? std::optional<u32>(op.pc_base) : known(op.rn);
-    if (!base) return std::nullopt;
+    if (!base || !op.pre) return base;
     u32 offset = 0;
     if (!op.offset_register) {
         offset = op.imm;
@@ -474,7 +472,7 @@ std::optional<u32> FunctionEmitter::constant_address() {
         }
     }
     const u32 signed_offset = op.up ? offset : 0u - offset;
-    return op.pre ? *base + signed_offset : *base;
+    return *base + signed_offset;
 }
 
 void FunctionEmitter::emit_ldst() {
@@ -572,7 +570,7 @@ void FunctionEmitter::emit_swp() {
     } else {
         if (!harvesting_) ++stats_.io_checked_sites;
         const std::string aligned = op.width == 4 ? "a & ~3u" : "a";
-        line(std::format("if (G_UNLIKELY(io_range(a))) {{ {}t = {}; io_write(c, {}, {}, v, {}); }} else {{ t = {}::{}(a, v); }}", spill(false, false),
+        line(std::format("if (G_UNLIKELY(io_range(a))) {{ {}t = {}; io_write(c, {}, {}, v, {}); }} else {{ t = {}::{}(a, v); }}", spill(false),
                          io_load_text(op.width, false, "a", false), aligned, op.width, site(), mem_, op.width == 1 ? "swpb" : "swp"));
     }
     W(op.rd, "t");
@@ -624,8 +622,8 @@ void FunctionEmitter::emit_ldm() {
 
     if (user_bank) {
         // The User/System bank: registers go through the context, so write back first and reload after.
-        begin_sync(true);
-        line(spill(true, true));
+        begin_sync();
+        line(spill(true));
     }
 
     // Per-word access classification.
@@ -663,6 +661,7 @@ void FunctionEmitter::emit_ldm() {
         } else {
             if (!harvesting_) ++stats_.io_checked_sites;
             // One range test for the whole transfer; the slow path reads each word through the bus dispatcher.
+            const std::string writeback = spill(false);
             std::vector<std::string> fast, slow;
             std::vector<std::string> saved;
             saved.swap(lines_);
@@ -674,7 +673,7 @@ void FunctionEmitter::emit_ldm() {
             for (const int reg : regs) load_word(reg, k++, true);
             slow = lines_;
             lines_.swap(saved);
-            line(std::format("if (G_UNLIKELY({})) {{ {}{} }} else {{ {} }}", span, spill(false, false), join(slow), join(fast)));
+            line(std::format("if (G_UNLIKELY({})) {{ {}{} }} else {{ {} }}", span, writeback, join(slow), join(fast)));
         }
         if (user_bank) {
             u32 k = 0;
@@ -689,9 +688,9 @@ void FunctionEmitter::emit_ldm() {
             if (exception_form) {
                 begin_exit();
                 if (!harvesting_) ++stats_.exception_returns;
-                line(std::format("{}return exception_return(c, pcv, {});", spill(true, true), site()));
+                line(std::format("{}return exception_return(c, pcv, {});", spill(true), site()));
             } else {
-                emit_pc_write("pcv", !arm7_ || false, std::nullopt);
+                emit_pc_write("pcv", !arm7_, std::nullopt);
             }
         }
     } else {
@@ -723,7 +722,7 @@ void FunctionEmitter::emit_ldm() {
             for (u32 k = 0; k < n; ++k) store_word(k, true);
             const std::string slow = join(lines_);
             lines_.swap(saved);
-            line(std::format("if (G_UNLIKELY({})) {{ {}{} }} else {{ {} }}", span, spill(false, false), slow, fast));
+            line(std::format("if (G_UNLIKELY({})) {{ {}{} }} else {{ {} }}", span, spill(false), slow, fast));
         }
         if (user_bank) {
             line(reload_text());
@@ -749,21 +748,21 @@ void FunctionEmitter::note_unresolved_overlay(u32 target) {
     }
 }
 
-void FunctionEmitter::emit_back_edge_check() {
+void FunctionEmitter::emit_back_edge_check(u32 target) {
     if (!harvesting_) ++stats_.interrupt_checks_back_edge;
     line("back_edge_barrier();");
-    line(std::format("if (G_UNLIKELY(c.pending)) {{ {}irq_service(c, {}); {} }}", spill(false, true), irq_site(cur_->addr), reload_text()));
+    line(std::format("if (G_UNLIKELY(c.pending)) {{ {}irq_service(c, {}); {} }}", spill(false), irq_site(target), reload_text()));
 }
 
 void FunctionEmitter::emit_goto(u32 target) {
     if (target <= cur_->addr) {
         if (!harvesting_) ++stats_.back_edges;
-        emit_back_edge_check();
+        emit_back_edge_check(target);
     }
     if (!harvesting_) ++stats_.internal_branches;
-    if (cur_->poll >= 0 && target <= cur_->addr) {
+    if (cur_->poll >= 0 && target == polls_[cur_->poll].head) {
         const PollingLoop& p = polls_[cur_->poll];
-        line(std::format("{}poll_wait(c, {}, {}, {});", spill(false, false), p.kind_id, lit(p.address), site()));
+        line(std::format("{}poll_wait(c, {}, {}, {});", spill(false), p.kind_id, lit(p.address), site()));
     }
     line(std::format("goto {};", label(target)));
 }
@@ -784,7 +783,7 @@ std::string FunctionEmitter::capture_tail(const Resolved& r, u32 target, Mode mo
 void FunctionEmitter::emit_tail(const Resolved& r, u32 target, Mode mode) {
     begin_exit();
     if (test_) {
-        line(std::format("{}return {};", spill(true, true), lit(target | (mode == Mode::thumb ? 1u : 0u))));
+        line(std::format("{}return {};", spill(true), lit(target | (mode == Mode::thumb ? 1u : 0u))));
         return;
     }
     switch (r.kind) {
@@ -792,34 +791,35 @@ void FunctionEmitter::emit_tail(const Resolved& r, u32 target, Mode mode) {
             const std::string name = prog_.function_name(r.image, target);
             externs_.insert(name);
             if (!harvesting_) ++stats_.tail_calls;
-            line(std::format("{}[[clang::musttail]] return {}(c);", spill(true, true), name));
+            line(std::format("{}[[clang::musttail]] return {}(c);", spill(true), name));
             return;
         }
         case Resolved::Kind::overlay_stub: {
             const std::string name = overlay_stub_name(target, mode);
+            line(std::format("c.jump_site = {};", site()));
             externs_.insert(name);
             if (!harvesting_) {
                 ++stats_.tail_calls;
                 ++stats_.overlay_stub_tail_calls;
                 if (r.overlays.empty()) note_unresolved_overlay(target | (mode == Mode::thumb ? 1u : 0u));
             }
-            line(std::format("{}[[clang::musttail]] return {}(c);", spill(true, true), name));
+            line(std::format("{}[[clang::musttail]] return {}(c);", spill(true), name));
             return;
         }
         case Resolved::Kind::not_entry:
         case Resolved::Kind::outside:
             if (!harvesting_) (r.kind == Resolved::Kind::not_entry ? ++stats_.not_entry_stops : ++stats_.outside_stops);
-            line(std::format("{}stop_not_entry(c, {}, {}, \"{}\");", spill(true, true), lit(target | (mode == Mode::thumb ? 1u : 0u)), site(), r.note));
+            line(std::format("{}stop_not_entry(c, {}, {}, \"{}\");", spill(true), lit(target | (mode == Mode::thumb ? 1u : 0u)), site(), r.note));
             return;
     }
 }
 
 // Where a call returns to and what the caller does when the callee says otherwise.
-void FunctionEmitter::emit_call_resolved(const Resolved& r, u32 target, u32 ret, bool) {
-    W(14, lit(ret));
+void FunctionEmitter::emit_call_resolved(const Resolved& r, u32 target, u32 ret, bool explicit_return) {
+    if (!explicit_return) W(14, lit(ret));
     if (test_) {
         begin_exit();
-        line(std::format("{}return {};", spill(true, true), lit(target | (r.mode == Mode::thumb ? 1u : 0u))));
+        line(std::format("{}return {};", spill(true), lit(target | (r.mode == Mode::thumb ? 1u : 0u))));
         return;
     }
     std::string callee;
@@ -831,6 +831,7 @@ void FunctionEmitter::emit_call_resolved(const Resolved& r, u32 target, u32 ret,
             break;
         case Resolved::Kind::overlay_stub:
             callee = overlay_stub_name(target, r.mode);
+            line(std::format("c.jump_site = {};", site()));
             externs_.insert(callee);
             if (!harvesting_) {
                 ++stats_.overlay_stub_calls;
@@ -840,13 +841,13 @@ void FunctionEmitter::emit_call_resolved(const Resolved& r, u32 target, u32 ret,
         default:
             begin_exit();
             if (!harvesting_) (r.kind == Resolved::Kind::not_entry ? ++stats_.not_entry_stops : ++stats_.outside_stops);
-            line(std::format("{}stop_not_entry(c, {}, {}, \"{}\");", spill(true, true), lit(target | (r.mode == Mode::thumb ? 1u : 0u)), site(), r.note));
+            line(std::format("{}stop_not_entry(c, {}, {}, \"{}\");", spill(true), lit(target | (r.mode == Mode::thumb ? 1u : 0u)), site(), r.note));
             return;
     }
-    begin_sync(true);
-    line(spill(true, true));
+    begin_sync();
+    line(spill(true));
     line(std::format("u32 t = {}(c);", callee));
-    line(std::format("if (G_UNLIKELY(t != {})) stop_return_mismatch(c, t, {}, {});", lit(ret), lit(ret), site()));
+    line(return_check(ret, lit(target | (r.mode == Mode::thumb ? 1u : 0u))));
     line(reload_text());
     after_reload();
 }
@@ -855,19 +856,19 @@ void FunctionEmitter::emit_call_dynamic(const std::string& value, u32 ret) {
     if (!harvesting_) ++stats_.indirect_calls;
     line(std::format("u32 tg = {};", value));
     W(14, lit(ret));
-    begin_sync(true);
-    line(spill(true, true));
+    begin_sync();
+    line(spill(true));
     line(std::format("u32 t = dispatch_call(c, tg, {});", site()));
     line(return_check(ret));
     line(reload_text());
     after_reload();
 }
 
-std::string FunctionEmitter::return_check(u32 ret) const {
+std::string FunctionEmitter::return_check(u32 ret, std::string_view target) const {
     // A call through a register that comes back to the wrong address stops, except at a site listed in knowledge/hints/outer_frame_returns.tsv, whose callee leaves through an outer
     // frame (cpu/runtime.h unwind_return verifies the callee and that a native frame on this thread expects the address).
     const auto listed = prog_.outer_returns.find({image_.cpu == Cpu::arm7 ? 7 : 9, cur_->addr});
-    if (listed != prog_.outer_returns.end()) return std::format("if (G_UNLIKELY(t != {})) return unwind_return(c, t, {}, {}, tg, {});", lit(ret), lit(ret), site(), lit(listed->second));
+    if (listed != prog_.outer_returns.end()) return std::format("if (G_UNLIKELY(t != {})) return unwind_return(c, t, {}, {}, {}, {});", lit(ret), lit(ret), site(), target, lit(listed->second));
     return std::format("if (G_UNLIKELY(t != {})) stop_return_mismatch(c, t, {}, {});", lit(ret), lit(ret), site());
 }
 
@@ -886,7 +887,7 @@ void FunctionEmitter::emit_continue_after_call(u32 ret) {
 void FunctionEmitter::emit_return(const std::string& value) {
     begin_exit();
     if (!harvesting_) ++stats_.returns;
-    line(std::format("{}return {};", spill(true, true), value));
+    line(std::format("{}return {};", spill(true), value));
 }
 
 // Where a target the emitter cannot prove comes from (the queue: knowledge/transfer_classes.tsv).
@@ -897,19 +898,23 @@ std::pair<std::string, std::string> FunctionEmitter::origin_of(u32 reg, size_t i
     for (size_t k = index; k-- > 0;) {
         const Inst& in = insts_[k];
         if (index - k > 40) return {"unknown", "no definition within 40 instructions"};
+        if (!in.falls || in.addr + in.insn->size != insts_[k + 1].addr || labels_.contains(insts_[k + 1].addr))
+            return {"unknown", "multiple paths or a break in control flow"};
         const u16 writes = in.insn->writes;
         if (in.insn->flow == Flow::call || in.insn->flow == Flow::indirect_call) {
             if (reg <= 3 || reg == 12) return {"call_result", std::format("r{} after the call at 0x{:08x}", reg, in.addr)};
         }
         if (writes & bit(reg)) {
             const Op& op = in.op;
+            if (in.insn->conditional() && op.cond != insts_[index].op.cond) return {"unknown", "conditional register definition"};
             if (op.kind == Kind::dp && op.opcode == kMov && !op.imm_operand && !op.reg_shift && op.shift_amount == 0 && !op.rrx) return origin_of(op.rm, k, depth + 1);
             if (op.kind == Kind::ldst && op.load && op.width == 4 && op.rd == reg) {
-                if (op.rn == 15) return {"constant", "a literal"};
-                if (op.rn == 13) return {"stack_slot", std::format("[sp, #{}{}] (a spilled pointer)", op.up ? "" : "-", op.imm)};
+                if (in.insn->literal) return {"constant", "a literal"};
+                const s32 offset = !op.pre ? 0 : static_cast<s32>(op.imm) * (op.up ? 1 : -1);
+                if (op.rn == 13) return {"stack_slot", op.pre && op.offset_register ? "[sp, register offset]" : std::format("[sp, #{}] (a spilled pointer)", offset)};
                 const std::optional<u32> base = (in.cs.known >> op.rn) & 1 ? std::optional<u32>(in.cs.value[op.rn]) : std::nullopt;
-                if (base && !op.offset_register) {
-                    const u32 address = *base + (op.up ? op.imm : 0u - op.imm);
+                if (base && (!op.offset_register || !op.pre)) {
+                    const u32 address = *base + static_cast<u32>(offset);
                     const auto value = prog_.word_at(image_index_, address);
                     const bool in_image = value.has_value() && address >= image_.base && address - image_.base < image_.size;
                     std::string entry;
@@ -933,8 +938,8 @@ std::pair<std::string, std::string> FunctionEmitter::origin_of(u32 reg, size_t i
                 // An object's field: is the base an argument the function never wrote?
                 bool written_before = false;
                 for (size_t q = 0; q < k && !written_before; ++q) written_before = (insts_[q].insn->writes & bit(op.rn)) != 0;
-                if (!written_before && op.rn <= 3) return {"argument_field", std::format("[r{}, #{}{}] of the argument in r{} (a callback or virtual call)", op.rn, op.up ? "" : "-", op.imm, op.rn)};
-                return {"object_field", std::format("[r{}, #{}{}]{}", op.rn, op.up ? "" : "-", op.imm, op.offset_register ? " (indexed)" : "")};
+                if (!written_before && op.rn <= 3) return {"argument_field", std::format("[r{}, #{}] of the argument in r{} (a callback or virtual call)", op.rn, offset, op.rn)};
+                return {"object_field", std::format("[r{}, #{}]{}", op.rn, offset, op.pre && op.offset_register ? " (indexed)" : "")};
             }
             return {"computed", std::format("r{} is computed by {}", reg, kind_name(op))};
         }
@@ -957,11 +962,11 @@ void FunctionEmitter::note_dynamic_transfer(const std::string& kind, bool consta
         t.detail = "a proven constant that is no function entry";
     } else if (op.kind == Kind::bx || op.kind == Kind::blx_reg) {
         std::tie(t.target, t.detail) = origin_of(op.rm, index, 0);
-    } else if (op.kind == Kind::dp && op.opcode == kMov && !op.imm_operand && !op.reg_shift) {
+    } else if (op.kind == Kind::dp && op.opcode == kMov && !op.imm_operand && !op.reg_shift && !op.rrx && !op.shift_amount) {
         std::tie(t.target, t.detail) = origin_of(op.rm, index, 0);
     } else if (op.kind == Kind::ldst) {
         t.target = "load_into_pc";
-        t.detail = std::format("LDR PC, [r{}{}]", op.rn, op.offset_register ? ", r..." : std::format(", #{}", op.imm));
+        t.detail = std::format("LDR PC, [r{}{}]", op.rn, !op.pre ? "" : op.offset_register ? ", r..." : std::format(", #{}{}", op.up ? "" : "-", op.imm));
     } else if (op.kind == Kind::ldm) {
         t.target = "load_into_pc";
         t.detail = "LDM into PC";
@@ -977,11 +982,11 @@ void FunctionEmitter::emit_jump_dynamic(const std::string& value) {
     begin_exit();
     if (test_) {
         line(std::format("u32 tg = {};", value));
-        line(std::format("{}return tg;", spill(true, true)));
+        line(std::format("{}return tg;", spill(true)));
         return;
     }
     if (!harvesting_) ++stats_.indirect_tail_calls;
-    line(std::format("c.jump_target = {}; c.jump_site = {}; {}[[clang::musttail]] return dispatch_jump(c);", value, site(), spill(true, true)));
+    line(std::format("c.jump_target = {}; c.jump_site = {}; {}[[clang::musttail]] return dispatch_jump(c);", value, site(), spill(true)));
 }
 
 // A transfer to a computed address. `call`: the CPU returns to `ret` (the return address with the Thumb bit).
@@ -991,7 +996,7 @@ void FunctionEmitter::emit_transfer(const std::string& value, const std::optiona
         line(std::format("u32 tg = {};", value));
         if (call) W(14, lit(ret));
         begin_exit();
-        line(std::format("{}return tg;", spill(true, true)));
+        line(std::format("{}return tg;", spill(true)));
         line("}");
         return;
     }
@@ -1009,9 +1014,7 @@ void FunctionEmitter::emit_transfer(const std::string& value, const std::optiona
                 if (explicit_return) {
                     // The callee returns to the constant LR, which need not be the next instruction.
                     line("{");
-                    const u32 saved_cond = cur_->op.cond;
-                    (void)saved_cond;
-                    emit_call_resolved(r, t, return_to, false);
+                    emit_call_resolved(r, t, return_to, true);
                     emit_continue_after_call(return_to);
                     line("}");
                 } else {
@@ -1024,9 +1027,9 @@ void FunctionEmitter::emit_transfer(const std::string& value, const std::optiona
         if (explicit_return) {
             note_dynamic_transfer("indirect call (explicit return address)", constant.has_value());
             line(std::format("u32 tg = {};", value));
-            begin_sync(true);
+            begin_sync();
             if (!harvesting_) ++stats_.indirect_calls;
-            line(spill(true, true));
+            line(spill(true));
             line(std::format("u32 t = dispatch_call(c, tg, {});", site()));
             line(return_check(return_to));
             line(reload_text());
@@ -1043,7 +1046,7 @@ void FunctionEmitter::emit_transfer(const std::string& value, const std::optiona
         const Mode m = (*constant & 1) ? Mode::thumb : Mode::arm;
         const u32 t = *constant & ~1u;
         const int idx = index_at(t);
-        if (idx >= 0 && insts_[idx].op.mode == m) {
+        if (idx >= 0 && insts_[idx].op.mode == m && std::ranges::find(cur_->succ, idx) != cur_->succ.end()) {
             if (!harvesting_) ++stats_.constant_indirect;
             emit_goto(t);
             return;
@@ -1065,7 +1068,10 @@ void FunctionEmitter::emit_pc_write(const std::string& value, bool interwork, co
     const Op& op = cur_->op;
     std::string v = value;
     std::optional<u32> k = constant;
-    if (!interwork) {
+    if (interwork) {
+        v = std::format("exchange_target({})", value);
+        if (k) k = load_pc_target(Isa::v5te, op.mode, *k);
+    } else {
         // No exchange: ARM state aligns to a word, Thumb to a halfword and stays Thumb.
         const bool thumb = op.mode == Mode::thumb;
         v = thumb ? std::format("(({} & ~1u) | 1u)", value) : std::format("({} & ~3u)", value);
@@ -1091,8 +1097,13 @@ void FunctionEmitter::emit_table(const std::string& index) {
         // unless it is a function entry), which names it.
         const Op& op = cur_->op;
         note_dynamic_transfer("unbounded table", false);
-        if (op.kind == Kind::ldst) emit_jump_dynamic(std::format("{}::ld32({} + ({} << 2))", mem_, lit(op.pc), index));
-        else emit_jump_dynamic(std::format("({} + ({} << 2))", lit(op.pc), index));
+        if (op.kind == Kind::ldst) {
+            line("{");
+            line(std::format("u32 a = {} + ({} << 2), v;", lit(op.pc), index));
+            mem_load("v", 4, false, "a", std::nullopt);
+            emit_jump_dynamic(arm7_ ? "(v & ~3u)" : "exchange_target(v)");
+            line("}");
+        } else emit_jump_dynamic(std::format("({} + ({} << 2))", lit(op.pc), index));
         return;
     }
     const TableInfo& ti = it->second;
@@ -1111,17 +1122,19 @@ void FunctionEmitter::emit_table(const std::string& index) {
         } else {
             const auto w = prog_.word_at(image_index_, table + 4 * k);
             if (!w) continue;
-            target = *w & ~1u;
-            mode = (*w & 1) ? Mode::thumb : Mode::arm;
+            target = load_pc_target(image_.isa(), cur_->op.mode, *w);
+            mode = (target & 1) ? Mode::thumb : Mode::arm;
+            target &= ~1u;
         }
         const int idx = index_at(target);
         if (idx >= 0 && insts_[idx].op.mode == mode) {
-            line(std::format("case {}: goto {};", k, label(target)));
+            line(std::format("case {}:", k));
+            emit_goto(target);
         } else {
             line(std::format("case {}: {}", k, capture_tail(prog_.resolve(image_index_, target, mode), target, mode)));
         }
     }
-    line(std::format("default: {}stop_jump_table(c, {}, {}, {});", spill(false, true), index, ti.entries, site()));
+    line(std::format("default: {}stop_jump_table(c, {}, {}, {});", spill(false), index, ti.entries, site()));
     line("}");
 }
 
@@ -1150,19 +1163,12 @@ void FunctionEmitter::emit_bx() {
         else emit_tail(test_ ? Resolved{} : prog_.resolve(image_index_, target, Mode::arm), target, Mode::arm);
         return;
     }
-    if (op.rm == 14 && insn.flow == Flow::ret) {
-        emit_return("r14");
-        cur_->use |= 1u << 14;
-        return;
-    }
-    const std::string v = R(op.rm);
-    emit_transfer(v, known(op.rm), insn.flow == Flow::indirect_call, return_address());
+    emit_pc_write(R(op.rm), true, known(op.rm));
 }
 
 void FunctionEmitter::emit_blx_reg() {
     const Op& op = cur_->op;
-    const std::string v = R(op.rm);
-    emit_transfer(v, known(op.rm), true, return_address());
+    emit_pc_write(R(op.rm), true, known(op.rm));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1207,8 +1213,8 @@ void FunctionEmitter::emit_psr() {
     flag_def(kAllFlags);
     line("{");
     line(std::format("u32 v = {};", value));
-    begin_sync(true);
-    line(spill(true, true));
+    begin_sync();
+    line(spill(true));
     line(std::format("msr_cpsr(c, {}, v, {}); {}", op.mask, site(), reload_text()));
     after_reload();
     line("}");
@@ -1221,8 +1227,8 @@ void FunctionEmitter::emit_swi() {
         const std::string_view name = swi_name(arm7_ ? Cpu::arm7 : Cpu::arm9, op.swi_number);
         ++stats_.swi_by_number[std::format("{} 0x{:02x} {}", arm7_ ? "arm7" : "arm9", op.swi_number, name)];
     }
-    begin_sync(true);
-    line(spill(true, true));
+    begin_sync();
+    line(spill(true));
     line(std::format("guest_swi(c, {}, {}, {}); {}", op.swi_number, op.comment, site(), reload_text()));
     after_reload();
 }
@@ -1232,7 +1238,7 @@ void FunctionEmitter::emit_cop() {
     if (arm7_ || op.cp != 15 || !op.cop_transfer) {
         begin_exit();
         if (!harvesting_) stats_.unsupported.push_back({image_index_, cur_->addr, op.mode, op.word, std::format("coprocessor instruction for p{}", op.cp)});
-        line(std::format("{}stop_coprocessor(c, {}, 0x{:x}u);", spill(true, true), site(), op.word));
+        line(std::format("{}stop_coprocessor(c, {}, 0x{:x}u);", spill(true), site(), op.word));
         return;
     }
     const u32 id = cp15_op(op.opc1, op.crn, op.crm, op.opc2);
@@ -1245,8 +1251,8 @@ void FunctionEmitter::emit_cop() {
         if (op.crn == 7 && op.opc1 == 0) {
             const bool wait = (crm == 0 && opc2 == 4) || (crm == 8 && opc2 == 2);
             if (wait) {
-                begin_sync(true);
-                line(spill(true, true));
+                begin_sync();
+                line(spill(true));
                 line(std::format("cp15_wait(c, {}); {}", site(), reload_text()));
                 after_reload();
                 return;
@@ -1256,24 +1262,24 @@ void FunctionEmitter::emit_cop() {
         }
         line("{");
         line(std::format("u32 v = {};", R(op.rd)));
-        begin_sync(false);
-        line(spill(true, false));
+        begin_sync();
+        line(spill(true));
         line(std::format("cp15_mcr(c, 0x{:x}u, v, {});", id, site()));
         line("}");
         return;
     }
     if (op.rd == 15) {  // MRC to the flags
-        flag_def(kN | kZ | kC | kV);
         line("{");
-        begin_sync(false);
-        line(spill(true, false));
+        begin_sync();
+        line(spill(true));
+        flag_def(kN | kZ | kC | kV);
         line(std::format("u32 v = cp15_mrc(c, 0x{:x}u, {});", id, site()));
         line("nf = (v >> 31) & 1; zf = (v >> 30) & 1; cf = (v >> 29) & 1; vf = (v >> 28) & 1;");
         line("}");
         return;
     }
-    begin_sync(false);
-    line(spill(true, false));
+    begin_sync();
+    line(spill(true));
     W(op.rd, std::format("cp15_mrc(c, 0x{:x}u, {})", id, site()));
 }
 

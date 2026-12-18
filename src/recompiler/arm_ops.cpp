@@ -185,7 +185,7 @@ Op decode_arm_op(Op op, u32 w) {
             [[fallthrough]];
         }
         case 0b001: {
-            if ((w & 0x0FB00000) == 0x03200000) {  // MSR immediate
+            if ((w & 0x0FB0F000) == 0x0320F000) {  // MSR immediate
                 op.kind = Kind::msr;
                 op.spsr = bit(w, 22);
                 op.mask = static_cast<u8>(bits(w, 19, 16));
@@ -648,20 +648,36 @@ std::string check_agreement(const Insn& insn, const Op& op) {
             break;
         case Kind::ldst:
             if (!insn.memory.valid || insn.memory.load != op.load || insn.memory.width != op.width || insn.memory.rn != op.rn || insn.memory.rt != op.rd) return "single transfer";
-            if (insn.memory.writeback != op.writeback) return "writeback";
+            if (insn.memory.writeback != op.writeback || insn.memory.pre != op.pre || insn.memory.sign != op.sign) return "addressing mode or sign";
             if (op.offset_register != (insn.memory.rm != kNoReg)) return "offset register";
+            if (op.offset_register) {
+                if (insn.memory.rm != op.rm || insn.memory.up != op.up || insn.memory.shift != op.shift ||
+                    insn.memory.shift_amount != op.shift_amount || op.rrx != (op.shift == Shift::ror && op.shift_amount == 0)) return "register offset";
+            } else if (static_cast<u32>(insn.memory.offset) != (op.up ? op.imm : -op.imm)) return "immediate offset";
+            if (insn.literal && (insn.literal_width != op.width || insn.literal_address != op.pc_base + (op.up ? op.imm : -op.imm))) return "literal";
             break;
         case Kind::ldm:
             if (!insn.memory.valid || !insn.memory.multiple || insn.memory.load != op.load || insn.memory.rn != op.rn || insn.memory.reglist != op.reglist) return "block transfer";
+            if (insn.memory.pre != op.pre || insn.memory.writeback != op.writeback ||
+                insn.memory.offset != (op.up ? (op.pre ? 4 : 0) : (op.pre ? 0 : 4) - 4 * std::popcount(op.reglist))) return "block start or writeback";
             break;
         case Kind::swp:
-            if (!insn.memory.valid || insn.memory.rn != op.rn || insn.memory.rt != op.rd || insn.memory.width != op.width) return "swap";
+            if (!insn.memory.swap || insn.memory.rn != op.rn || insn.memory.rt != op.rd || insn.memory.width != op.width) return "swap";
             break;
         case Kind::cop:
             if (!insn.coprocessor.valid || insn.coprocessor.cp != op.cp) return "coprocessor";
+            if (insn.coprocessor.transfer != op.cop_transfer || insn.coprocessor.crn != op.crn) return "coprocessor form";
+            if (op.cop_transfer && (insn.coprocessor.read != op.cop_read || insn.coprocessor.rt != op.rd ||
+                insn.coprocessor.crm != op.crm || insn.coprocessor.opc1 != op.opc1 || insn.coprocessor.opc2 != op.opc2 ||
+                insn.sets_flags != (op.cop_read && op.rd == 15))) return "coprocessor transfer";
+            break;
+        case Kind::msr:
+            if (insn.writes_control != (!op.spsr && (op.mask & 1))) return "status register control";
+            if (insn.sets_flags != (!op.spsr && (op.mask & 8))) return "status register flags";
             break;
         case Kind::dp:
             if (insn.sets_flags != op.s) return "flag setting";
+            if (insn.compare_reg != kNoReg && (op.opcode != kCmp || !op.imm_operand || op.rn != insn.compare_reg || op.imm != insn.compare_imm)) return "immediate comparison";
             break;
         default:
             break;

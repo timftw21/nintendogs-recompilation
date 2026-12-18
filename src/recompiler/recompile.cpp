@@ -1,5 +1,6 @@
 #include "recompiler/recompile.h"
 
+#include <charconv>
 #include <chrono>
 #include <print>
 
@@ -145,19 +146,11 @@ void write_summary(JsonWriter& json, const CodeAnalysis& a, const Program& progr
         write_counts(json, "overlay_target_finding_classes", finding_classes);
 
         // Every overlay-region target code outside the region references, by how many overlays define a function there.
-        int outside = 0;
-        for (size_t i = 0; i < a.set.images.size(); ++i)
-            if (a.set.images[i].cpu == Cpu::arm9 && a.set.images[i].overlay < 0 && a.set.images[i].code()) {
-                outside = static_cast<int>(i);
-                break;
-            }
         std::map<std::string, u64> by_candidates;
         std::vector<std::pair<u32, std::vector<int>>> two;
-        for (const auto& [target, recorded] : program.overlay_candidates) {
-            (void)recorded;
-            const Resolved r = program.resolve(outside, target & ~1u, (target & 1) ? Mode::thumb : Mode::arm);
-            ++by_candidates[r.overlays.size() > 3 ? "more than three" : std::format("{}", r.overlays.size())];
-            if (r.overlays.size() == 2) two.emplace_back(target, r.overlays);
+        for (const auto& [target, overlays] : a.x.overlay_candidates) {
+            ++by_candidates[overlays.size() > 3 ? "more than three" : std::format("{}", overlays.size())];
+            if (overlays.size() == 2) two.emplace_back(target, overlays);
         }
         write_counts(json, "overlay_reference_targets_by_number_of_overlays_that_define_them", by_candidates);
         json.key("overlay_addresses_with_two_candidates").begin_array();
@@ -236,80 +229,71 @@ void write_summary(JsonWriter& json, const CodeAnalysis& a, const Program& progr
     json.end_array();
 }
 
-// knowledge/hints/bindings.tsv (hand-written, each row with its evidence): the SDK functions the runtime takes part in. A row names a
-// function by CPU and address; the emitter then calls bind_<tag>_<address> from that function (see BindKind). A row for an address that
-// is not a function entry of the program is an error: the evidence went stale.
-void load_bindings(const fs::path& file, Program& program) {
-    if (!fs::exists(file)) return;
-    const std::vector<u8> bytes = read_file(file);
-    const std::string text(bytes.begin(), bytes.end());
-    size_t at = text.find('\n');
-    if (at == std::string::npos) return;
-    ++at;
-    while (at < text.size()) {
-        size_t end = text.find('\n', at);
-        if (end == std::string::npos) end = text.size();
-        std::vector<std::string> cells;
-        for (size_t cell = at; cell <= end;) {
-            const size_t tab = text.find('\t', cell);
-            const size_t stop = std::min(tab == std::string::npos ? end : tab, end);
-            cells.push_back(text.substr(cell, stop - cell));
-            if (stop >= end) break;
-            cell = stop + 1;
-        }
-        at = end + 1;
-        if (cells.size() < 5 || cells[0].empty()) continue;
-        const int cpu = cells[0] == "arm7" ? 7 : cells[0] == "arm9" ? 9 : 0;
-        const u32 address = static_cast<u32>(std::strtoul(cells[1].c_str(), nullptr, 0));
-        const BindKind kind = cells[2] == "wrap" ? BindKind::wrap : cells[2] == "native" ? BindKind::native : BindKind::none;
-        if (cpu == 0 || kind == BindKind::none) fail("{}: a binding row names '{}' '{}' (the CPU is arm9 or arm7, the kind wrap or native)", display(file), cells[0], cells[2]);
-        bool found = false;
-        for (const FnBody& f : program.functions) {
-            const Cpu fcpu = program.set->images[f.image].cpu;
-            if (f.entry == address && (fcpu == Cpu::arm7 ? 7 : 9) == cpu) found = true;
-        }
-        if (!found) fail("{}: no function of the {} program starts at 0x{:08x} (binding '{}')", display(file), cells[0], address, cells[3]);
-        program.bindings[{cpu, address}] = kind;
-    }
+// The address is part of a runtime binding. Never accept a valid-looking prefix of a bad value.
+u32 hint_address(const fs::path& file, std::string_view text) {
+    if (text.starts_with("0x") || text.starts_with("0X")) text.remove_prefix(2);
+    u32 address{};
+    const auto [last, ec] = std::from_chars(text.data(), text.data() + text.size(), address, 16);
+    if (ec != std::errc{} || last != text.data() + text.size()) fail("{}: bad address '{}'", display(file), text);
+    return address;
 }
 
-// knowledge/hints/outer_frame_returns.tsv (hand-written, each row with its disassembly evidence): the indirect calls whose callee is known to leave through an outer frame instead of
-// coming back to the call's return address. A row names the CPU, the address of the call instruction and the address the call goes to; both must be code the exploration reached
-// (a stale row is an error), and the call must be an indirect call there. Only these sites emit unwind_return (cpu/runtime.h).
-void load_outer_returns(const fs::path& file, Program& program, const Explored& x) {
-    if (!fs::exists(file)) return;
-    const std::vector<u8> bytes = read_file(file);
-    const std::string text(bytes.begin(), bytes.end());
-    size_t at = text.find('\n');
-    if (at == std::string::npos) return;
-    ++at;
-    while (at < text.size()) {
-        size_t end = text.find('\n', at);
-        if (end == std::string::npos) end = text.size();
-        std::vector<std::string> cells;
-        for (size_t cell = at; cell <= end;) {
-            const size_t tab = text.find('\t', cell);
-            const size_t stop = std::min(tab == std::string::npos ? end : tab, end);
-            cells.push_back(text.substr(cell, stop - cell));
-            if (stop >= end) break;
-            cell = stop + 1;
+void read_hints(const fs::path& file, std::string_view header, auto consume) {
+    const auto bytes = read_file(file);
+    std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    bool first = true;
+    while (!text.empty()) {
+        auto line = text.substr(0, text.find('\n'));
+        text.remove_prefix(std::min(text.size(), line.size() + 1));
+        if (line.ends_with('\r')) line.remove_suffix(1);
+        if (first) {
+            if (line != header) fail("{}: unexpected header", display(file));
+            first = false;
+            continue;
         }
-        at = end + 1;
-        if (cells.size() < 5 || cells[0].empty()) continue;
-        const int cpu = cells[0] == "arm7" ? 7 : cells[0] == "arm9" ? 9 : 0;
-        const u32 site = static_cast<u32>(std::strtoul(cells[1].c_str(), nullptr, 0)), callee = static_cast<u32>(std::strtoul(cells[2].c_str(), nullptr, 0));
-        if (cpu == 0) fail("{}: a row names the CPU '{}' (arm9 or arm7)", display(file), cells[0]);
-        if (cells[3] != "irq_entry") fail("{}: row 0x{:08x}: unwinds_to '{}' is not one the runtime has a frame for (irq_entry)", display(file), site, cells[3]);
-        bool call_found = false, callee_found = false;
-        for (size_t i = 0; i < program.set->images.size(); ++i) {
-            if ((program.set->images[i].cpu == Cpu::arm7 ? 7 : 9) != cpu) continue;
-            if (const auto it = x.code[i].find(site); it != x.code[i].end() && it->second.flow == Flow::indirect_call) call_found = true;
-            if (x.code[i].contains(callee & ~1u)) callee_found = true;
+        if (line.empty()) continue;
+        std::vector<std::string_view> cells;
+        for (;;) {
+            const auto tab = line.find('\t');
+            cells.push_back(line.substr(0, tab));
+            if (tab == line.npos) break;
+            line.remove_prefix(tab + 1);
         }
-        if (!call_found) fail("{}: no indirect call of the {} program at 0x{:08x}: the evidence went stale", display(file), cells[0], site);
-        if (!callee_found) fail("{}: 0x{:08x} is not code the {} exploration reached (the callee of the call at 0x{:08x})", display(file), callee, cells[0], site);
-        program.outer_returns[{cpu, site}] = callee;
+        if (cells.size() != 1u + static_cast<size_t>(std::ranges::count(header, '\t')) || cells[3].empty() || cells[4].empty())
+            fail("{}: malformed row or missing evidence", display(file));
+        if (cells[0] != "arm7" && cells[0] != "arm9") fail("{}: invalid CPU '{}'", display(file), cells[0]);
+        consume(cells[0] == "arm7" ? Cpu::arm7 : Cpu::arm9, cells);
     }
+    if (first) fail("{}: empty file", display(file));
+}
+
+void load_bindings(const fs::path& file, Program& program) {
+    read_hints(file, "cpu\taddress\tkind\tname\tevidence\tdata", [&](Cpu cpu, const auto& row) {
+        const u32 address = hint_address(file, row[1]);
+        const BindKind kind = row[2] == "wrap" ? BindKind::wrap : row[2] == "native" ? BindKind::native : BindKind::none;
+        if (kind == BindKind::none) fail("{}: unknown binding kind '{}'", display(file), row[2]);
+        const int image = program.set->find(cpu, address, -1);
+        if (image < 0 || !program.find(image, address)) fail("{}: no {} function at 0x{:08x} for '{}'", display(file), row[0], address, row[3]);
+        if (!program.bindings.emplace(std::pair{cpu == Cpu::arm7 ? 7 : 9, address}, kind).second)
+            fail("{}: duplicate binding at 0x{:08x}", display(file), address);
+    });
+}
+
+// Only these indirect calls may return through an outer IRQ frame (cpu/runtime.h).
+void load_outer_returns(const fs::path& file, Program& program, const Explored& x) {
+    read_hints(file, "cpu\tsite\tcallee\tunwinds_to\tevidence", [&](Cpu cpu, const auto& row) {
+        const u32 site = hint_address(file, row[1]), callee = hint_address(file, row[2]);
+        if (row[3] != "irq_entry") fail("{}: unknown outer frame '{}'", display(file), row[3]);
+        const int caller = program.set->find(cpu, site, -1);
+        if (caller < 0 || !x.code[caller].contains(site) || x.code[caller].at(site).flow != Flow::indirect_call)
+            fail("{}: no {} indirect call at 0x{:08x}", display(file), row[0], site);
+        const int image = program.set->find(cpu, callee & ~1u, -1);
+        const FnBody* fn = image < 0 ? nullptr : program.find(image, callee & ~1u);
+        if (!fn || fn->mode != ((callee & 1) ? Mode::thumb : Mode::arm))
+            fail("{}: no {} function at 0x{:08x}", display(file), row[0], callee);
+        if (!program.outer_returns.emplace(std::pair{cpu == Cpu::arm7 ? 7 : 9, site}, callee).second)
+            fail("{}: duplicate outer return at 0x{:08x}", display(file), site);
+    });
 }
 
 }  // namespace
@@ -324,12 +308,13 @@ int command_recompile(const InstallPaths& paths, const RecompileOptions& options
     Program program = build_program(analysis.set, analysis.x);
     load_bindings(paths.knowledge / "hints" / "bindings.tsv", program);
     load_outer_returns(paths.knowledge / "hints" / "outer_frame_returns.tsv", program, analysis.x);
+    const bool clean = analysis.x.undefined.empty() && analysis.x.outside.empty() && analysis.x.conflicts.empty() && program.orphan_instructions == 0;
     if (options.stage == "tests") {
         // The CPU tests against Unicorn (emit_tests.cpp): they come from the same program map and emitter as the game code.
         TestsOptions to;
         to.out_dir = paths.local / "generated_tests";
         result.field("stage", options.stage);
-        const bool ok = generate_tests(program, to, result);
+        const bool ok = generate_tests(program, to, result) && clean;
         result.field("seconds", seconds_since(start));
         result.field("ok", ok);
         return ok ? 0 : 1;
@@ -351,6 +336,9 @@ int command_recompile(const InstallPaths& paths, const RecompileOptions& options
         go.shard_window = options.shard_window;
         gen = generate_program(program, go, stats);
         std::println(stderr, "recompile: generated {} files in {:.1f} s", gen.files, seconds_since(start));
+    } else {
+        // Analysis checks the same code paths without touching the generated source tree.
+        for (const FnBody& fn : program.functions) emit::emit_function(program, fn, stats);
     }
 
     // Unsupported instructions: image, address, state, bytes and LLVM's text.
@@ -358,14 +346,14 @@ int command_recompile(const InstallPaths& paths, const RecompileOptions& options
     for (const emit::Unsupported& u : stats.unsupported) {
         const Image& im = analysis.set.images[u.image];
         std::string text = "(undecodable)";
-        const std::span<const u8> bytes = std::span(im.bytes).subspan(u.address - im.base, std::min<size_t>(u.mode == Mode::thumb ? 4 : 4, im.size - (u.address - im.base)));
+        const std::span<const u8> bytes = std::span(im.bytes).subspan(u.address - im.base, analysis.x.code[u.image].at(u.address).size);
         try {
             const Disassembler d(im.isa(), u.mode);
             std::string t;
             if (d.disassemble(bytes, u.address, t)) text = t;
         } catch (const Failure&) {
         }
-        unsupported_rows.push_back({im.label(), std::string(mode_name(u.mode)), hex(bytes.first(u.mode == Mode::thumb ? 2 : 4)), text, u.why, u.address});
+        unsupported_rows.push_back({im.label(), std::string(mode_name(u.mode)), hex(bytes), text, u.why, u.address});
     }
 
     if (generate) {
@@ -418,9 +406,10 @@ int command_recompile(const InstallPaths& paths, const RecompileOptions& options
         write_text(paths.knowledge / "video_mirror_sites.tsv", mirror_tsv);
     }
 
-    const bool covered = program.orphan_instructions == 0;
-    bool ok = unsupported_rows.empty() && covered;
-    if (generate) ok = ok && stats.decoder_disagreements == 0 && stats.instructions >= program.unique_instructions;
+    const bool ok = clean && unsupported_rows.empty() && stats.decoder_disagreements == 0 &&
+                    stats.instructions == program.body_instructions && stats.functions == program.functions.size() &&
+                    !stats.not_entry_stops && !stats.flow_off_end_stops && !stats.overlay_calls_without_candidate &&
+                    (!generate || gen.dispatch_entries == program.functions.size());
 
     // data/local/reports/recompile.json (written by the tool from `result`).
     result.field("stage", options.stage);
@@ -432,12 +421,13 @@ int command_recompile(const InstallPaths& paths, const RecompileOptions& options
     for (const auto& [image, address] : program.orphans) result.value(std::format("{}:{:08x}", analysis.set.images[image].label(), address));
     result.end_array();
     result.field("return_points", analysis.x.return_points.size()).field("unresolved_transfers_in_exploration", analysis.x.unresolved.size());
+    result.field("conflicts", analysis.x.conflicts.size()).field("outside_targets", analysis.x.outside.size()).field("undefined", analysis.x.undefined.size());
     result.end_object();
 
     JsonWriter summary;
     summary.begin_object();
     summary.field("game", "Nintendogs: Best Friends (USA)").field("note", "Generated by nintendogs-tool recompile from the extracted files. Do not edit by hand.");
-    write_summary(summary, analysis, program, generate ? &stats : nullptr, generate ? &gen : nullptr, unsupported_rows, explored_by_group);
+    write_summary(summary, analysis, program, &stats, generate ? &gen : nullptr, unsupported_rows, explored_by_group);
     summary.end_object();
 
     result.key("summary").json(summary.text());

@@ -59,6 +59,9 @@ struct Mem {
 
 G_INLINE u32 ror32(u32 x, u32 n) { return __builtin_rotateright32(x, n & 31); }
 
+// Guest targets encode Thumb state in bit zero. ARM destinations are word-aligned.
+G_INLINE u32 exchange_target(u32 value) { return value & 1u ? value : value & ~3u; }
+
 // The ARM9 (ARM946E-S, ARMv5TE).
 struct M9 : Mem<layout::kArm9Base> {
     static G_INLINE u32 ldr(u32 a) { return ror32(ld32(a & ~3u), (a & 3) << 3); }
@@ -68,7 +71,11 @@ struct M9 : Mem<layout::kArm9Base> {
     static G_INLINE u32 ldrb(u32 a) { return ld8(a); }
     static G_INLINE void str(u32 a, u32 v) { st32(a & ~3u, v); }
     static G_INLINE void strh(u32 a, u32 v) { st16(a & ~1u, v); }
-    static G_INLINE void strb(u32 a, u32 v) { st8(a, v); }
+    // GBATEK, DS Memory Maps: palette, VRAM and OAM ignore ARM9 byte writes.
+    // VRAM mapped as ARM7 work RAM still accepts byte writes through M7.
+    static G_INLINE void strb(u32 a, u32 v) {
+        if (a < 0x05000000u || a >= 0x08000000u) st8(a, v);
+    }
     // SWP loads with the rotation and stores the register unrotated at the aligned address.
     static G_INLINE u32 swp(u32 a, u32 v) {
         const u32 old = ldr(a);
@@ -77,7 +84,7 @@ struct M9 : Mem<layout::kArm9Base> {
     }
     static G_INLINE u32 swpb(u32 a, u32 v) {
         const u32 old = ld8(a);
-        st8(a, v);
+        strb(a, v);
         return old;
     }
 };

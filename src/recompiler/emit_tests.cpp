@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <fstream>
 #include <print>
 
 #include "common/sha256.h"
@@ -302,24 +301,16 @@ bool generate_tests(const Program& program, const TestsOptions& options, JsonWri
     std::map<std::string, std::string> hashes;
     u64 written = 0, unchanged = 0, bytes = 0;
     auto put = [&](const std::string& name, const std::string& text) {
-        produced.insert(name);
+        if (!produced.insert(name).second) fail("duplicate test file {}", name);
         hashes[name] = hex(Sha256::of(std::span(reinterpret_cast<const u8*>(text.data()), text.size())));
         bytes += text.size();
-        const fs::path path = options.out_dir / name;
-        if (fs::exists(path) && fs::file_size(path) == text.size()) {
-            const std::vector<u8> old = read_file(path);
-            if (std::memcmp(old.data(), text.data(), text.size()) == 0) {
-                ++unchanged;
-                return;
-            }
-        }
-        write_text(path, text);
-        ++written;
+        if (put_generated(options.out_dir / name, text)) ++written;
+        else ++unchanged;
     };
 
     // ---- the forms of reached code and their encodings -------------------------------------------------------------------
     std::map<FormKey, FormData> forms;
-    u64 reached = 0;
+    u64 reached = 0, llvm_disagreements = 0;
     {
         std::map<std::pair<int, bool>, std::unique_ptr<Disassembler>> disassemblers;
         for (size_t i = 0; i < set.images.size(); ++i) {
@@ -331,6 +322,7 @@ bool generate_tests(const Program& program, const TestsOptions& options, JsonWri
                 std::string text;
                 const std::span<const u8> window = std::span(image.bytes).subspan(address - image.base, std::min<size_t>(4, image.size - (address - image.base)));
                 const size_t size = d->disassemble(window, address, text);
+                if (size != insn.size) ++llvm_disagreements;
                 const std::string form = size ? instruction_form(text, insn.cond) : std::string("(undecodable)");
                 FormData& data = forms[{image.cpu == Cpu::arm9 ? 9 : 7, insn.mode == Mode::thumb, form}];
                 ++data.reached;
@@ -463,9 +455,12 @@ bool generate_tests(const Program& program, const TestsOptions& options, JsonWri
     std::unordered_map<std::string, u32> index_of;
     for (size_t k = 0; k < program.functions.size(); ++k) index_of[program.function_name(program.functions[k].image, program.functions[k].entry)] = static_cast<u32>(k);
     for (size_t k = 0; k < program.functions.size(); ++k) {
-        emit::Stats ignored;
-        const emit::FunctionOut out = emit::emit_function(program, program.functions[k], ignored);
-        nodes[k].reason = function_reason(out);
+        const emit::FunctionOut out = emit::emit_function(program, program.functions[k], scratch);
+        const FnBody& f = program.functions[k];
+        const Image& image = set.images[f.image];
+        // Wrappers run the original translation when there is no machine. Native replacements do not.
+        const bool native = program.binding(image.cpu == Cpu::arm7 ? 7 : 9, f.entry) == BindKind::native;
+        nodes[k].reason = native ? "a native replacement" : function_reason(out);
         for (const std::string& e : out.externs) {
             const auto it = index_of.find(e);
             if (it == index_of.end()) {
@@ -474,8 +469,6 @@ bool generate_tests(const Program& program, const TestsOptions& options, JsonWri
                 nodes[k].callees.push_back(it->second);
             }
         }
-        const FnBody& f = program.functions[k];
-        const Image& image = set.images[f.image];
         if (!nodes[k].reason.empty()) continue;
         // An instruction under a documented reference exception (cpu_exceptions.h) has no trustworthy reference inside a whole function.
         bool differs = false;
@@ -575,7 +568,8 @@ bool generate_tests(const Program& program, const TestsOptions& options, JsonWri
         if (!r.probe) (r.tests ? forms_tested : forms_untestable)++;
     result.key("tests").begin_object();
     result.field("directory", display(options.out_dir));
-    result.field("reached_instructions", reached).field("forms_in_reached_code", records.size() - [&] { size_t n = 0; for (const FormRecord& r : records) n += r.probe; return n; }()).field("forms_with_tests", forms_tested).field("forms_without_tests", forms_untestable);
+    result.field("reached_instructions", reached).field("forms_in_reached_code", forms_tested + forms_untestable).field("forms_with_tests", forms_tested).field("forms_without_tests_count", forms_untestable);
+    result.field("llvm_disagreements", llvm_disagreements).field("decoder_disagreements", scratch.decoder_disagreements);
     result.field("probes", probes).field("probes_skipped", probes_skipped);
     result.field("encodings_per_form_limit", kEncodingsPerForm).field("encodings_per_conditional_form_limit", kEncodingsPerConditionalForm).field("test_functions", tests.size()).field("files", shard_names.size());
     result.key("by_cpu_and_state").begin_object();
@@ -604,9 +598,10 @@ bool generate_tests(const Program& program, const TestsOptions& options, JsonWri
     result.end_array();
     result.field("total_bytes", bytes).field("files_written", written).field("files_unchanged", unchanged).field("stale_files_removed", removed);
     result.field("seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
-    result.field("ok", !tests.empty());
+    const bool ok = forms_tested && !forms_untestable && !probes_skipped && !llvm_disagreements && !scratch.decoder_disagreements && scratch.unsupported.empty();
+    result.field("ok", ok);
     result.end_object();
-    return !tests.empty();
+    return ok;
 }
 
 }  // namespace ndogs

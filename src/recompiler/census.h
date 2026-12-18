@@ -10,7 +10,7 @@ namespace ndogs {
 // The code census: reachable instructions of both CPUs by mnemonic and form,
 // functions found and how, SWI sites, I/O registers, CP15 operations,
 // jump tables, unresolved transfers and anomalies.
-void write_code_census(const InstallPaths& paths, JsonWriter& summary);
+bool write_code_census(const InstallPaths& paths, JsonWriter& summary);
 
 int command_census(const InstallPaths& paths, JsonWriter& result);
 

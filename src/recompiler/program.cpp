@@ -18,11 +18,7 @@ std::string Program::shard_tag(int image) const {
 }
 
 std::optional<u32> Program::word_at(int from_image, u32 address) const {
-    const int image = set->find(set->images[from_image].cpu, address, from_image);
-    if (image < 0) return std::nullopt;
-    const Image& im = set->images[image];
-    if (address < im.base || address - im.base + 4 > im.size) return std::nullopt;
-    return load<u32>(im.bytes.data() + (address - im.base));
+    return set->load_word(from_image, address);
 }
 
 Resolved Program::resolve(int from_image, u32 address, Mode mode) const {
@@ -82,14 +78,14 @@ Program::Successors Program::successors(int image, const Insn& i) const {
         case Flow::indirect_branch: {
             s.falls = i.conditional();
             if (i.literal && i.literal_width == 4) {
-                if (const auto value = word_at(image, i.literal_address)) add_target(*value & ~1u);
+                if (const auto value = word_at(image, i.literal_address)) add_target(load_pc_target(im.isa(), i.mode, *value) & ~1u);
             } else if (const auto it = tables[image].find(i.address); it != tables[image].end()) {
                 const u32 table = i.address + 8;
                 if (it->second.kind == TableKind::arm_add_pc) {
                     for (u32 k = 0; k < it->second.entries; ++k) add_target(table + 4 * k);
                 } else if (it->second.kind == TableKind::arm_ldr_pc) {
                     for (u32 k = 0; k < it->second.entries; ++k)
-                        if (const auto value = word_at(image, table + 4 * k)) add_target(*value & ~1u);
+                        if (const auto value = word_at(image, table + 4 * k)) add_target(load_pc_target(im.isa(), i.mode, *value) & ~1u);
                 }
             } else if (const auto rp = return_points[image].find(i.address); rp != return_points[image].end()) {
                 add_target(rp->second & ~1u);
@@ -118,22 +114,6 @@ Program build_program(const ImageSet& set, const Explored& x) {
     }
     for (const Site& r : x.return_points) p.return_points[r.image][r.address] = r.value;
 
-    // Overlay-region references: "<kind>\t<candidate overlays, comma separated, or none>".
-    for (const Site& s : x.overlay_calls) {
-        const size_t tab = s.note.find('\t');
-        const std::string_view list = std::string_view(s.note).substr(tab + 1);
-        std::vector<int> overlays;
-        if (list != "none") {
-            for (size_t at = 0; at < list.size();) {
-                size_t end = list.find(',', at);
-                if (end == std::string_view::npos) end = list.size();
-                overlays.push_back(std::atoi(std::string(list.substr(at, end - at)).c_str()));
-                at = end + 1;
-            }
-        }
-        p.overlay_candidates[s.value] = overlays;
-    }
-
     // Function entries, sorted.
     std::vector<FunctionEntry> entries = x.functions;
     std::sort(entries.begin(), entries.end(), [](const FunctionEntry& a, const FunctionEntry& b) { return std::tie(a.image, a.address) < std::tie(b.image, b.address); });
@@ -151,6 +131,8 @@ Program build_program(const ImageSet& set, const Explored& x) {
     std::vector<std::unordered_map<u32, u32>> holders(set.images.size());  // image -> address -> number of bodies
     for (FnBody& f : p.functions) {
         const auto& code = x.code[f.image];
+        if (const auto entry = code.find(f.entry); entry == code.end() || entry->second.mode != f.mode)
+            fail("{}: no decoded {} function at 0x{:08x}", set.images[f.image].label(), mode_name(f.mode), f.entry);
         std::vector<u32> stack{f.entry};
         std::unordered_set<u32> seen;
         while (!stack.empty()) {

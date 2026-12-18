@@ -13,6 +13,8 @@ Insn undefined(Insn i, std::string_view why) {
     i.flow = Flow::undefined;
     i.why = why;
     i.writes = 0;
+    i.literal = false;
+    i.sets_flags = false;
     i.value = {};
     i.memory = {};
     return i;
@@ -56,7 +58,7 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
             i.writes = reg(14);
             return i;
         }
-        if ((w & 0x0D70F000) == 0x0550F000) {  // PLD
+        if ((w & 0x0D70F000) == 0x0550F000 && !(bit(w, 25) && bit(w, 4))) {  // PLD
             i.cond = 14;
             return i;
         }
@@ -92,6 +94,7 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
             }
             if ((w & 0x0FF000F0) == 0x01200070) {  // BKPT
                 if (isa == Isa::v4t) return undefined(i, "BKPT on ARMv4T");
+                if (i.conditional()) return undefined(i, "conditional BKPT");
                 i.flow = Flow::trap;
                 return i;
             }
@@ -109,7 +112,11 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
                 i.writes = reg(rd);
                 return i;
             }
-            if ((w & 0x0FB0FFF0) == 0x0120F000) return i;  // MSR register
+            if ((w & 0x0FB0FFF0) == 0x0120F000) {  // MSR register
+                i.writes_control = !bit(w, 22) && bit(w, 16);
+                i.sets_flags = !bit(w, 22) && bit(w, 19);
+                return i;
+            }
             if ((w & 0x0F0000F0) == 0x00000090) {          // multiplies
                 const u32 op = bits(w, 23, 21);
                 i.sets_flags = bit(w, 20);
@@ -119,8 +126,10 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
                 return i;
             }
             if ((w & 0x0FB00FF0) == 0x01000090) {  // SWP, SWPB
+                if (rn == 15 || rm == 15) return undefined(i, "SWP with PC");
                 i.writes = reg(rd);
                 i.memory = {.valid = true, .load = true, .width = static_cast<u8>(bit(w, 22) ? 1 : 4), .rn = static_cast<u8>(rn), .rt = static_cast<u8>(rd)};
+                i.memory.swap = true;
                 return i;
             }
             if ((w & 0x0E000090) == 0x00000090) {  // LDRH, STRH, LDRSB, LDRSH, LDRD, STRD
@@ -133,7 +142,9 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
                 m.rt = static_cast<u8>(rd);
                 m.pre = bit(w, 24);
                 m.writeback = !m.pre || bit(w, 21);
-                const bool up = bit(w, 23);
+                const bool up = m.up = bit(w, 23);
+                if (m.writeback && rn == 15) return undefined(i, "writeback to PC");
+                if (!bit(w, 22) && (bits(w, 11, 8) || rm == 15)) return undefined(i, "invalid extra transfer offset");
                 if (bit(w, 22)) m.offset = static_cast<s32>(bits(w, 11, 8) << 4 | rm) * (up ? 1 : -1);
                 else m.rm = static_cast<u8>(rm);
                 if (l) {
@@ -146,6 +157,7 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
                 } else {
                     if (isa == Isa::v4t) return undefined(i, "LDRD/STRD on ARMv4T");
                     if (rd & 1) return undefined(i, "LDRD/STRD with an odd register");
+                    if (rd == 14) return undefined(i, "LDRD/STRD with PC");
                     m.width = 8;
                     m.load = sh == 2;
                     if (m.load) i.writes = static_cast<u16>(reg(rd) | reg(rd + 1));
@@ -163,7 +175,11 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
             [[fallthrough]];
         }
         case 0b001: {
-            if ((w & 0x0FB00000) == 0x03200000) return i;  // MSR immediate
+            if ((w & 0x0FB0F000) == 0x0320F000) {  // MSR immediate
+                i.writes_control = !bit(w, 22) && bit(w, 16);
+                i.sets_flags = !bit(w, 22) && bit(w, 19);
+                return i;
+            }
             if ((w & 0x0FB00000) == 0x03000000) return undefined(i, "MOVW/MOVT space on ARMv5");
             const u32 opcode = bits(w, 24, 21);
             const bool s = bit(w, 20);
@@ -212,11 +228,15 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
             m.rt = static_cast<u8>(rd);
             m.pre = bit(w, 24);
             m.writeback = !m.pre || bit(w, 21);
-            const bool up = bit(w, 23);
+            const bool up = m.up = bit(w, 23);
+            if (m.writeback && rn == 15) return undefined(i, "writeback to PC");
             bool shifted_index = false;
             if (bits(w, 27, 25) == 0b010) m.offset = static_cast<s32>(bits(w, 11, 0)) * (up ? 1 : -1);
             else {
                 m.rm = static_cast<u8>(rm);
+                m.shift = static_cast<Shift>(bits(w, 6, 5));
+                m.shift_amount = static_cast<u8>(bits(w, 11, 7));
+                if (!m.shift_amount && (m.shift == Shift::lsr || m.shift == Shift::asr)) m.shift_amount = 32;
                 shifted_index = bits(w, 11, 4) == 0b00010'000 && up;  // LSL #2, added
             }
             if (m.load) i.writes = reg(rd);
@@ -247,6 +267,7 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
             m.load = bit(w, 20);
             m.rn = static_cast<u8>(rn);
             m.reglist = static_cast<u16>(bits(w, 15, 0));
+            if (rn == 15) return undefined(i, "block transfer with PC as base");
             m.writeback = bit(w, 21);
             m.pre = bit(w, 24);
             m.offset = bit(w, 23) ? (m.pre ? 4 : 0) : -4 * std::popcount(m.reglist) + (m.pre ? 0 : 4);
@@ -289,6 +310,7 @@ Insn decode_arm(u32 w, Insn i, Isa isa) {
                 i.coprocessor.opc2 = static_cast<u8>(bits(w, 7, 5));
                 i.coprocessor.rt = static_cast<u8>(rd);
                 if (i.coprocessor.read && rd != 15) i.writes = reg(rd);
+                if (i.coprocessor.read && rd == 15) i.sets_flags = true;
             } else {
                 i.coprocessor.opc1 = static_cast<u8>(bits(w, 23, 20));
                 i.coprocessor.opc2 = static_cast<u8>(bits(w, 7, 5));
@@ -575,7 +597,9 @@ Insn decode(std::span<const u8> bytes, u32 base, u32 address, Mode mode, Isa isa
     if (address < base) fail("decode at 0x{:08x} is below its image at 0x{:08x}", address, base);
     if (mode == Mode::arm) {
         if (address & 3) fail("ARM decode at unaligned 0x{:08x}", address);
-        return decode_arm(load<u32>(bytes, address - base), i, isa);
+        i = decode_arm(load<u32>(bytes, address - base), i, isa);
+        if (i.flow == Flow::normal && (i.writes & reg(15))) return undefined(i, "invalid PC destination");
+        return i;
     }
     if (address & 1) fail("Thumb decode at odd 0x{:08x}", address);
     return decode_thumb(bytes, base, i, isa);

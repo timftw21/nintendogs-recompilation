@@ -58,7 +58,7 @@ private:
     // A direct call to a function that only reads memory (loads, arithmetic and branches: no store, call, SWI or coprocessor access) and whose
     // result a loop tests: the loop waits for memory the other CPU writes, as a loop that loads the word itself does.
     bool is_reading_call(const Inst& call) const;
-    std::string return_check(u32 ret) const;
+    std::string return_check(u32 ret, std::string_view target = "tg") const;
     std::optional<u32> polling_call_register(const Inst& call) const;
     void note_dynamic_transfer(const std::string& kind, bool constant_target);
     std::pair<std::string, std::string> origin_of(u32 reg, size_t index, int depth);
@@ -85,10 +85,10 @@ private:
     void flag_use(u8 mask) { cur_->fuse |= mask; }
     void flag_def(u8 mask, bool kills = true);        // `kills` false: the flag is only conditionally or partly defined
     bool want(u8 mask) const { return (cur_->need & mask) != 0; }
-    std::string spill(bool clear, bool flags);         // statements writing the dirty registers (and flags) to the context
+    std::string spill(bool clear);         // statements writing the dirty registers (and flags) to the context
     std::string reload_text() const;                   // statements reloading the registers the function reads
     void after_reload();                               // the locals equal the context again
-    void begin_sync(bool flags);                       // an unconditional write-back point: later writes are def_post
+    void begin_sync();                       // an unconditional write-back point: later writes are def_post
     void begin_exit();
     std::string pack_flags() const;
     std::string unpack_flags() const;
@@ -133,7 +133,7 @@ private:
     void emit_goto(u32 target);
     void emit_tail(const Resolved& r, u32 target, Mode mode);
     void emit_branch_to(u32 target, Mode mode, bool unconditional_edge);
-    void emit_call_resolved(const Resolved& r, u32 target, u32 ret, bool via_r14);
+    void emit_call_resolved(const Resolved& r, u32 target, u32 ret, bool explicit_return);
     void emit_call_dynamic(const std::string& target_value, u32 ret);
     void emit_return(const std::string& value_expr);
     void emit_jump_dynamic(const std::string& value_expr);
@@ -141,14 +141,14 @@ private:
     void emit_transfer(const std::string& value, const std::optional<u32>& constant, bool call, u32 ret);
     void emit_table(const std::string& index);
     void emit_continue_after_call(u32 ret);
-    void emit_back_edge_check();
+    void emit_back_edge_check(u32 target);
     void note_unresolved_overlay(u32 target);
     void set_dest(const std::string& dest, const std::string& expr);   // assigns a register or temporary, recording the write
     std::string capture_tail(const Resolved& r, u32 target, Mode mode);
     u32 return_address() const { return cur_->addr + cur_->op.size + (cur_->op.mode == Mode::thumb ? 1u : 0u); }
     std::string site() const { return lit(cur_->addr); }
     // The address a safe point reports: where the interrupted code resumes, with bit 0 set in Thumb state (the BIOS's IRQ entry saves T in SPSR).
-    std::string irq_site(u32 address) const { return lit(address | (fn_.mode == Mode::thumb ? 1u : 0u)); }
+    std::string irq_site(u32 address) const { return lit(address | (insts_[index_at(address)].op.mode == Mode::thumb ? 1u : 0u)); }
 
     const Program& prog_;
     const FnBody& fn_;

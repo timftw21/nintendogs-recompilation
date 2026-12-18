@@ -16,12 +16,12 @@
 //       if (!zf) goto L_02000910;
 //       c.r[14] = r14; ...; u32 t = a9_02001000(c);   // before a call: write back what changed
 //       r0 = c.r[0]; ...; if (t != 0x02000920u) stop_return_mismatch(...);  // after: reload, check the return address
-//       c.r[4] = r4; ...; return r14;             // a return: write back, then leave
+//       c.r[4] = r4; ...; return exchange_target(r14);  // a return: write back, then leave
 //   }
 //
 // Registers live in locals r0-r14 and flags in nf, zf, cf, vf, qf. A register is written back to
 // the context only where it may have changed since the last write-back (forward dataflow), and
-// reloaded after a call only where the function reads it. Temporaries inside braces are named a,
+// reloaded after a call if the function reads or writes it. Temporaries inside braces are named a,
 // b, t, v, w, s so they cannot clash with a guest register, a flag or the context `c`.
 
 #include <map>
@@ -108,7 +108,7 @@ struct Stats {
         bool store = false;
     };
     std::vector<MirrorSite> video_mirror_sites;
-    u64 byte_stores_to_video = 0;        // TODO step 3: the bus rules for byte writes to palette, OAM and VRAM
+    u64 byte_stores_to_video = 0;        // constant sites, subject to each CPU's video bus rules
     u64 swi_sites = 0, cp15_sites = 0, cp15_noops = 0, mode_changes = 0, psr_transfers = 0;
     u64 interrupt_checks_entry = 0, interrupt_checks_back_edge = 0;
     u64 flag_defs = 0, flag_defs_computed = 0;   // flag-setting instructions, and those that compute at least one flag

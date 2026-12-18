@@ -18,6 +18,9 @@
 
 namespace ndogs {
 
+// Both generators share ownership checks and preserve timestamps on unchanged outputs.
+bool put_generated(const fs::path& path, const std::string& text);
+
 struct GenerateOptions {
     fs::path out_dir;
     u32 shard_window = 0x8000;  // bytes of image per shard (by function entry address)

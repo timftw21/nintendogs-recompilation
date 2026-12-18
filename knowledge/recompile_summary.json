@@ -115,7 +115,7 @@
   "sites": {
     "direct_calls": 37864,
     "tail_calls": 893,
-    "internal_branches": 37362,
+    "internal_branches": 44601,
     "back_edges": 2756,
     "indirect_calls_dispatched": 507,
     "indirect_tail_calls_dispatched": 1,
@@ -371,7 +371,7 @@
   ],
   "generated": {
     "files": 120,
-    "sha256": "eed75ce7397a716d819c318c3dd74c5cace99166efd4f3d354589a153ee4457a"
+    "sha256": "46e0303320cdaa6525036d596a34ccdb036134180b1984e3b58f31d557d5c79c"
   },
   "io": {
     "constant_sites_direct_handler_calls": 2302,
@@ -388,7 +388,7 @@
     "mode_changes_msr": 41,
     "psr_transfers": 70,
     "flag_setting_instructions": 38457,
-    "flag_setting_that_compute_a_flag": 38362,
+    "flag_setting_that_compute_a_flag": 38423,
     "swi_by_number": {
       "arm7 0x03 WaitByLoop": 1,
       "arm7 0x06 Halt": 1,
@@ -437,15 +437,14 @@
   "indirect_transfers": {
     "dispatched_at_run_time": 508,
     "by_class_of_target": {
-      "argument": 14,
+      "argument": 5,
       "argument_field": 2,
-      "computed": 22,
       "constant": 1,
       "object_field": 206,
-      "pointer_table": 78,
+      "pointer_table": 76,
       "stack_slot": 15,
-      "static_pointer": 159,
-      "unknown": 11
+      "static_pointer": 157,
+      "unknown": 46
     },
     "by_kind": {
       "indirect branch": 1,
@@ -460,11 +459,11 @@
     }
   },
   "polling_loops": {
-    "loops": 163,
-    "also_ended_by_a_counter": 1,
+    "loops": 162,
+    "also_ended_by_a_counter": 2,
     "by_cpu_and_kind": {
       "arm7.card": 2,
-      "arm7.io": 6,
+      "arm7.io": 7,
       "arm7.ipcsync": 2,
       "arm7.memory": 5,
       "arm7.spi": 84,
@@ -472,7 +471,7 @@
       "arm9.divsqrt": 17,
       "arm9.gxstat": 16,
       "arm9.ipcsync": 1,
-      "arm9.memory": 29
+      "arm9.memory": 27
     }
   },
   "unpredictable_flags": {

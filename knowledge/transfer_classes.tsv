@@ -8,7 +8,7 @@ arm9	static	0x02001b9c	arm	indirect call	static_pointer	the word at 0x0214ccc4 (
 arm9	static	0x02001c00	arm	indirect call	static_pointer	the word at 0x0214ccc4 (writable memory)	blx r3
 arm9	static	0x02001df8	arm	indirect call	static_pointer	the word at 0x0214cd04 (writable memory)	blx r12
 arm9	static	0x02001e80	arm	indirect call	static_pointer	the word at 0x0214cd10 (writable memory)	blx r2
-arm9	static	0x02001ee0	arm	indirect call	computed	r4 is computed by ldm	blx r4
+arm9	static	0x02001ee0	arm	indirect call	unknown	conditional register definition	blx r4
 arm9	static	0x02002270	arm	indirect call	object_field	[r4, #0]	blx r1
 arm9	static	0x02002dbc	arm	indirect call	static_pointer	the word at 0x0214cd38 (writable memory)	blx r12
 arm9	static	0x02002f10	arm	indirect call	object_field	[r5, #8]	blx r1
@@ -17,7 +17,7 @@ arm9	static	0x02003430	arm	indirect call	static_pointer	the word at 0x0214cdd0 (
 arm9	static	0x02003448	arm	indirect call	static_pointer	the word at 0x0214d788 (writable memory)	blx r2
 arm9	static	0x02003ae0	arm	indirect call	static_pointer	the word at 0x02134f7c holds 0x02005e64 (a function entry)	blx r0
 arm9	static	0x02003ae8	arm	indirect call	stack_slot	[sp, #0] (a spilled pointer)	blx r0
-arm9	static	0x02003af8	arm	indirect call	argument	r1 as the caller passed it (a function pointer parameter)	blx r6
+arm9	static	0x02003af8	arm	indirect call	unknown	multiple paths or a break in control flow	blx r6
 arm9	static	0x02003b04	arm	indirect call	static_pointer	the word at 0x02134f88 holds 0x02005e64 (a function entry)	blx r0
 arm9	static	0x02003efc	arm	indirect call	static_pointer	the word at 0x02134f88 holds 0x02005e64 (a function entry)	blx r0
 arm9	static	0x02003fc0	arm	indirect call	static_pointer	the word at 0x02134f80 holds 0x02005e64 (a function entry)	blx r0
@@ -28,7 +28,7 @@ arm9	static	0x020040fc	arm	indirect call	static_pointer	the word at 0x02134f84 h
 arm9	static	0x0200415c	arm	indirect call	static_pointer	the word at 0x02134f7c holds 0x02005e64 (a function entry)	blx r0
 arm9	static	0x020041ac	arm	indirect call	static_pointer	the word at 0x02134f7c holds 0x02005e64 (a function entry)	blx r0
 arm9	static	0x020041bc	arm	indirect call	static_pointer	the word at 0x02134f88 holds 0x02005e64 (a function entry)	blx r0
-arm9	static	0x020073b0	arm	indirect call	static_pointer	the word at 0x02124d50 holds 0x0206b4ac (a function entry)	blx r5
+arm9	static	0x020073b0	arm	indirect call	unknown	multiple paths or a break in control flow	blx r5
 arm9	static	0x020143dc	arm	indirect call	pointer_table	indexed from 0x02139a2c: 12 function entries in a row	blx r2
 arm9	static	0x02014438	arm	indirect call	pointer_table	indexed from 0x02139a2c: 12 function entries in a row	blx r2
 arm9	static	0x02014494	arm	indirect call	pointer_table	indexed from 0x02139a2c: 12 function entries in a row	blx r2
@@ -158,40 +158,40 @@ arm9	static	0x02040a34	arm	indirect call	pointer_table	indexed from 0x02135ce4: 
 arm9	static	0x0205e49c	arm	indirect call	object_field	[r5, #0] (indexed)	blx r0
 arm9	static	0x0205e4d8	arm	indirect call	static_pointer	the word at 0x0214daa8 (writable memory)	blx r0
 arm9	static	0x0205e548	arm	indirect call	static_pointer	the word at 0x0214daac (writable memory)	blx r0
-arm9	static	0x0205e7f4	arm	indirect call	computed	r5 is computed by mov	blx r5
+arm9	static	0x0205e7f4	arm	indirect call	unknown	multiple paths or a break in control flow	blx r5
 arm9	static	0x0205e8d8	arm	indirect call	object_field	[r5, #64]	blx r12
 arm9	static	0x0205eb4c	arm	indirect call	object_field	[r2, #4]	blx r2
-arm9	static	0x0205ef04	arm	indirect call	argument	r0 as the caller passed it (a function pointer parameter)	blx r9
-arm9	static	0x0205ef48	arm	indirect call	computed	r9 is computed by ldm	blx r9
-arm9	static	0x0205f574	arm	indirect call	unknown	no definition within 40 instructions	blx r9
-arm9	static	0x0205f624	arm	indirect call	computed	r9 is computed by ldm	blx r9
-arm9	static	0x0205f660	arm	indirect call	computed	r9 is computed by ldm	blx r9
-arm9	static	0x0205f6a0	arm	indirect call	computed	r9 is computed by ldm	blx r9
-arm9	static	0x0205f708	arm	indirect call	computed	r9 is computed by ldm	blx r9
-arm9	static	0x02061ed8	arm	indirect call	computed	r4 is computed by ldm	blx r4
+arm9	static	0x0205ef04	arm	indirect call	unknown	multiple paths or a break in control flow	blx r9
+arm9	static	0x0205ef48	arm	indirect call	unknown	multiple paths or a break in control flow	blx r9
+arm9	static	0x0205f574	arm	indirect call	unknown	multiple paths or a break in control flow	blx r9
+arm9	static	0x0205f624	arm	indirect call	unknown	multiple paths or a break in control flow	blx r9
+arm9	static	0x0205f660	arm	indirect call	unknown	multiple paths or a break in control flow	blx r9
+arm9	static	0x0205f6a0	arm	indirect call	unknown	multiple paths or a break in control flow	blx r9
+arm9	static	0x0205f708	arm	indirect call	unknown	multiple paths or a break in control flow	blx r9
+arm9	static	0x02061ed8	arm	indirect call	unknown	multiple paths or a break in control flow	blx r4
 arm9	static	0x02063878	arm	indirect call	object_field	[r2, #4]	blx r2
-arm9	static	0x020638a4	arm	indirect call	argument	r0 as the caller passed it (a function pointer parameter)	blx r0
+arm9	static	0x020638a4	arm	indirect call	unknown	multiple paths or a break in control flow	blx r0
 arm9	static	0x020639bc	arm	indirect call	object_field	[r0, #188]	blx r1
 arm9	static	0x02063a1c	arm	indirect call	object_field	[r1, #192]	blx r1
 arm9	static	0x02063a44	arm	indirect call	object_field	[r9, #28]	blx r1
-arm9	static	0x02063ad4	arm	indirect call	computed	r4 is computed by ldm	blx r4
+arm9	static	0x02063ad4	arm	indirect call	unknown	conditional register definition	blx r4
 arm9	static	0x02063b00	arm	indirect call	object_field	[r0, #24]	blx r1
 arm9	static	0x02063c24	arm	indirect call	object_field	[r2, #192]	blx r1
 arm9	static	0x020655e0	arm	indirect call	object_field	[r7, #48]	blx r1
-arm9	static	0x02065cb0	arm	indirect call	computed	r6 is computed by ldm	blx r6
+arm9	static	0x02065cb0	arm	indirect call	unknown	conditional register definition	blx r6
 arm9	static	0x02065e9c	arm	indirect call	object_field	[r4, #0]	blx r1
-arm9	static	0x020662dc	arm	indirect call	computed	r6 is computed by ldm	blx r6
+arm9	static	0x020662dc	arm	indirect call	unknown	conditional register definition	blx r6
 arm9	static	0x020665b8	arm	indirect call	static_pointer	the word at 0x0214f464 (writable memory)	blx r2
-arm9	static	0x0206c51c	arm	indirect call	computed	r4 is computed by ldm	blx r4
-arm9	static	0x0206c5b4	arm	indirect call	computed	r8 is computed by ldm	blx r8
+arm9	static	0x0206c51c	arm	indirect call	unknown	conditional register definition	blx r4
+arm9	static	0x0206c5b4	arm	indirect call	unknown	conditional register definition	blx r8
 arm9	static	0x0206c8a0	arm	indirect call	static_pointer	the word at 0x0214f4d8 (writable memory)	blx r1
 arm9	static	0x0206c8d8	arm	indirect call	argument	r3 as the caller passed it (a function pointer parameter)	blx r3
 arm9	static	0x0206c9d0	arm	indirect call	static_pointer	the word at 0x0214f4d8 (writable memory)	blx r1
 arm9	static	0x0206cad8	arm	indirect call	argument	r3 as the caller passed it (a function pointer parameter)	blx r3
 arm9	static	0x0206d14c	arm	indirect call	object_field	[r5, #0] (indexed)	blx r3
-arm9	static	0x0206d520	arm	indirect call	computed	r4 is computed by ldm	blx r4
+arm9	static	0x0206d520	arm	indirect call	unknown	conditional register definition	blx r4
 arm9	static	0x0206d560	arm	indirect call	static_pointer	the word at 0x0214f58c (writable memory)	blx r0
-arm9	static	0x0206da30	arm	indirect call	computed	r4 is computed by ldm	blx r4
+arm9	static	0x0206da30	arm	indirect call	unknown	conditional register definition	blx r4
 arm9	static	0x0206ea54	arm	indirect call	object_field	[r4, #16]	blx r1
 arm9	static	0x0206eb80	arm	indirect call	object_field	[r4, #16]	blx r1
 arm9	static	0x0206fd14	arm	indirect call	object_field	[r7, #16]	blx r1
@@ -242,7 +242,7 @@ arm9	static	0x0207727c	arm	indirect call	object_field	[r4, #16]	blx r1
 arm9	static	0x020772a8	arm	indirect call	object_field	[r4, #12]	blx r1
 arm9	static	0x02077598	arm	indirect call	object_field	[r4, #40]	blx r1
 arm9	static	0x020775fc	arm	indirect call	object_field	[r6, #0] (indexed)	blx r2
-arm9	static	0x020777b0	arm	indirect call	pointer_table	indexed from 0x0213cba0: 4 function entries in a row	blx r1
+arm9	static	0x020777b0	arm	indirect call	unknown	multiple paths or a break in control flow	blx r1
 arm9	static	0x02077ba8	arm	indirect call	static_pointer	the word at 0x0213cd90 holds 0x0207c544 (a function entry)	blx r3
 arm9	static	0x02077bd8	arm	indirect call	static_pointer	the word at 0x0213cd90 holds 0x0207c544 (a function entry)	blx r3
 arm9	static	0x02077c0c	arm	indirect call	static_pointer	the word at 0x0213cd98 holds 0x0207c554 (a function entry)	blx r3
@@ -255,28 +255,28 @@ arm9	static	0x0207aaf8	arm	indirect call	pointer_table	indexed from 0x0213cd30: 
 arm9	static	0x0207b880	arm	indirect call	pointer_table	indexed from 0x0213cd50: 20 function entries in a row	blx r2
 arm9	static	0x0207bf4c	arm	indirect call	pointer_table	indexed from 0x0213cd70: 12 function entries in a row	blx r2
 arm9	static	0x0207cc98	arm	indirect call	pointer_table	indexed from 0x02129288: 40 function entries in a row	blx r4
-arm9	static	0x0207d400	arm	indirect call	computed	r6 is computed by ldm	blx r6
+arm9	static	0x0207d400	arm	indirect call	unknown	multiple paths or a break in control flow	blx r6
 arm9	static	0x0207e344	arm	indirect call	object_field	[r2, #0]	blx r2
 arm9	static	0x0207ecc4	arm	indirect call	pointer_table	indexed from 0x02153e24: 0 function entries in a row	blx r1
-arm9	static	0x0207f170	arm	indirect call	argument	r2 as the caller passed it (a function pointer parameter)	blx r7
-arm9	static	0x0207f20c	arm	indirect call	computed	r6 is computed by ldm	blx r6
+arm9	static	0x0207f170	arm	indirect call	unknown	multiple paths or a break in control flow	blx r7
+arm9	static	0x0207f20c	arm	indirect call	unknown	multiple paths or a break in control flow	blx r6
 arm9	static	0x0207f558	arm	indirect call	static_pointer	the word at 0x02153e94 (writable memory)	blx r2
 arm9	static	0x0207f570	arm	indirect call	object_field	[r4, #16]	blx r2
 arm9	static	0x0208088c	arm	indirect call	static_pointer	the word at 0x021540e4 (writable memory)	blx r2
 arm9	static	0x02081264	arm	indirect call	argument	r2 as the caller passed it (a function pointer parameter)	blx r5
-arm9	static	0x02081510	arm	indirect call	argument	r1 as the caller passed it (a function pointer parameter)	blx r11
-arm9	static	0x020815b4	arm	indirect call	argument	r1 as the caller passed it (a function pointer parameter)	blx r9
+arm9	static	0x02081510	arm	indirect call	unknown	multiple paths or a break in control flow	blx r11
+arm9	static	0x020815b4	arm	indirect call	unknown	multiple paths or a break in control flow	blx r9
 arm9	static	0x0208162c	arm	indirect call	object_field	[r10, #0]	blx r1
 arm9	static	0x020817a0	arm	indirect call	object_field	[r10, #0]	blx r1
 arm9	static	0x020818ac	arm	indirect call	object_field	[r10, #0]	blx r1
 arm9	static	0x0208198c	arm	indirect call	argument	r0 as the caller passed it (a function pointer parameter)	blx r8
 arm9	static	0x02081a3c	arm	indirect call	unknown	no definition within 40 instructions	blx r8
-arm9	static	0x02081a88	arm	indirect call	unknown	no definition within 40 instructions	blx r8
+arm9	static	0x02081a88	arm	indirect call	unknown	multiple paths or a break in control flow	blx r8
 arm9	static	0x02081b00	arm	indirect call	static_pointer	the word at 0x0213cd98 holds 0x0207c554 (a function entry)	blx r3
 arm9	static	0x02081b38	arm	indirect call	static_pointer	the word at 0x0213cd90 holds 0x0207c544 (a function entry)	blx r3
-arm9	static	0x02081d7c	arm	indirect call	computed	r4 is computed by ldm	blx r4
-arm9	static	0x02081e34	arm	indirect call	computed	r5 is computed by ldm	blx r5
-arm9	static	0x02081e40	arm	indirect call	computed	r4 is computed by ldm	blx r4
+arm9	static	0x02081d7c	arm	indirect call	unknown	multiple paths or a break in control flow	blx r4
+arm9	static	0x02081e34	arm	indirect call	unknown	multiple paths or a break in control flow	blx r5
+arm9	static	0x02081e40	arm	indirect call	unknown	multiple paths or a break in control flow	blx r4
 arm9	static	0x02082094	arm	indirect call	object_field	[r11, #0] (indexed)	blx r3
 arm9	static	0x020820f0	arm	indirect call	object_field	[r2, #0] (indexed)	blx r3
 arm9	static	0x0208240c	arm	indirect call	object_field	[r3, #0] (indexed)	blx r3
@@ -304,7 +304,7 @@ arm9	static	0x020a165c	arm	indirect call	object_field	[r10, #0]	blx r2
 arm9	static	0x020a629c	arm	indirect call	object_field	[r0, #48]	blx r1
 arm9	static	0x020a6428	arm	indirect call	object_field	[r0, #520]	blx r1
 arm9	static	0x020a6e80	arm	indirect call	object_field	[r0, #52]	blx r1
-arm9	static	0x020a6f98	arm	indirect call	computed	r4 is computed by ldm	blx r4
+arm9	static	0x020a6f98	arm	indirect call	unknown	multiple paths or a break in control flow	blx r4
 arm9	static	0x020a7094	arm	indirect call	stack_slot	[sp, #0] (a spilled pointer)	blx r2
 arm9	static	0x020a7138	arm	indirect call	argument_field	[r0, #528] of the argument in r0 (a callback or virtual call)	blx r2
 arm9	static	0x020a730c	arm	indirect call	object_field	[r4, #496]	blx r1
@@ -336,7 +336,7 @@ arm9	static	0x020bda68	arm	indirect call	object_field	[r2, #24]	blx r1
 arm9	static	0x020bdf04	arm	indirect call	object_field	[r1, #28]	blx r1
 arm9	static	0x020be430	arm	indirect call	object_field	[r1, #24]	blx r1
 arm9	static	0x020be6fc	arm	indirect call	object_field	[r0, #24]	blx r1
-arm9	static	0x020c0620	arm	indirect call	computed	r7 is computed by ldm	blx r7
+arm9	static	0x020c0620	arm	indirect call	unknown	multiple paths or a break in control flow	blx r7
 arm9	static	0x020c5bd4	arm	indirect call	object_field	[r3, #0]	blx r1
 arm9	static	0x020c7d68	arm	indirect call	object_field	[r9, #116]	blx r2
 arm9	static	0x020c7d90	arm	indirect call	object_field	[r9, #116]	blx r2
@@ -423,8 +423,8 @@ arm7	wram	0x037fb4a0	arm	indirect call (explicit return address)	pointer_table	i
 arm7	wram	0x037fb564	arm	indirect call	object_field	[r12, #16]	bx r3
 arm7	wram	0x037fb5f4	arm	indirect call	static_pointer	the word at 0x03807aec (writable memory)	bx r2
 arm7	wram	0x037fb6e8	arm	indirect call	pointer_table	indexed from 0x03807a8c: 0 function entries in a row	bx r1
-arm7	wram	0x037fbacc	arm	indirect call	argument	r2 as the caller passed it (a function pointer parameter)	bx r7
-arm7	wram	0x037fbb54	arm	indirect call	argument	r2 as the caller passed it (a function pointer parameter)	bx r6
+arm7	wram	0x037fbacc	arm	indirect call	unknown	multiple paths or a break in control flow	bx r7
+arm7	wram	0x037fbb54	arm	indirect call	unknown	multiple paths or a break in control flow	bx r6
 arm7	wram	0x037fbeac	arm	indirect call	static_pointer	the word at 0x03807b08 (writable memory)	bx r2
 arm7	wram	0x037fbec8	arm	indirect call	object_field	[r4, #16]	bx r2
 arm7	wram	0x037fd244	arm	indirect call	object_field	[r4, #0]	bx r5
@@ -438,20 +438,20 @@ arm7	wram	0x037ffbec	arm	indirect call	object_field	[r5, #72]	bx r3
 arm7	wram	0x037ffd0c	arm	indirect call	object_field	[r5, #72]	bx r3
 arm7	wram	0x03802cfc	arm	indirect call	pointer_table	indexed from 0x038074b0: 13 function entries in a row	bx r1
 arm7	wram	0x03802d60	arm	indirect call	object_field	[r10, #52]	bx r1
-arm7	wram	0x03803394	arm	indirect call	argument	r3 as the caller passed it (a function pointer parameter)	bx r6
-arm7	wram	0x0380395c	arm	indirect call	static_pointer	the word at 0x038094ac (writable memory)	bx r6
-arm7	wram	0x03806554	arm	indirect call	pointer_table	indexed from 0x03807950: 26 function entries in a row	bx r0
+arm7	wram	0x03803394	arm	indirect call	unknown	multiple paths or a break in control flow	bx r6
+arm7	wram	0x0380395c	arm	indirect call	unknown	multiple paths or a break in control flow	bx r6
+arm7	wram	0x03806554	arm	indirect call	unknown	multiple paths or a break in control flow	bx r0
 arm7	wram	0x038065d0	arm	indirect call	constant	a literal	bxeq r0
 arm7	wram	0x038075f8	arm	indirect branch	static_pointer	the word at 0x027ffe34 (writable memory)	bx r12
 arm7	main	0x027e1d8c	arm	indirect call	object_field	[r5, #0] (indexed)	bx r1
-arm7	main	0x027e9a6c	arm	indirect call	unknown	no definition within 40 instructions	bx r9
-arm7	main	0x027e9a88	arm	indirect call	unknown	no definition within 40 instructions	bx r9
-arm7	main	0x027e9ac8	arm	indirect call	unknown	no definition within 40 instructions	bx r9
-arm7	main	0x027e9b04	arm	indirect call	unknown	no definition within 40 instructions	bx r9
-arm7	main	0x027e9b48	arm	indirect call	unknown	no definition within 40 instructions	bx r9
-arm7	main	0x027e9b5c	arm	indirect call	unknown	no definition within 40 instructions	bx r9
-arm7	main	0x027e9bb0	arm	indirect call	unknown	no definition within 40 instructions	bx r9
-arm7	main	0x027e9bd0	arm	indirect call	unknown	no definition within 40 instructions	bx r9
+arm7	main	0x027e9a6c	arm	indirect call	unknown	multiple paths or a break in control flow	bx r9
+arm7	main	0x027e9a88	arm	indirect call	unknown	multiple paths or a break in control flow	bx r9
+arm7	main	0x027e9ac8	arm	indirect call	unknown	multiple paths or a break in control flow	bx r9
+arm7	main	0x027e9b04	arm	indirect call	unknown	multiple paths or a break in control flow	bx r9
+arm7	main	0x027e9b48	arm	indirect call	unknown	multiple paths or a break in control flow	bx r9
+arm7	main	0x027e9b5c	arm	indirect call	unknown	multiple paths or a break in control flow	bx r9
+arm7	main	0x027e9bb0	arm	indirect call	unknown	multiple paths or a break in control flow	bx r9
+arm7	main	0x027e9bd0	arm	indirect call	unknown	multiple paths or a break in control flow	bx r9
 arm7	main	0x027f0a8c	arm	indirect call	object_field	[r3, #16]	bx r2
 arm7	main	0x027f1754	arm	indirect call	object_field	[r7, #16]	bx r2
 arm9	overlay_00	0x0215a1bc	arm	indirect call	object_field	[r4, #20]	blx r1

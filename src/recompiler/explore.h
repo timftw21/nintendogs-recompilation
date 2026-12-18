@@ -60,6 +60,7 @@ struct Explored {
     std::vector<Site> conflicts;       // bytes reached both as ARM and Thumb, or as code and data
     std::vector<Site> outside;         // targets in no image (value: the target)
     std::vector<Site> overlay_calls;   // targets in the overlay region from outside it
+    std::map<u32, std::vector<int>> overlay_candidates;  // target incl. Thumb bit -> overlays with a matching entry after exploration
     std::vector<Site> irq_handlers;    // constants stored to an IRQ vector (value: the handler)
     std::vector<Site> tables;          // resolved jump tables (value: entries)
     std::vector<Site> table_shapes;    // tables bounded by a shape other than a compare: "range" or "unrolled run" (value: entries)

@@ -42,8 +42,8 @@ arm9	0x040001ae	CARDCMD+6	exact	0	1	1	static:0206623c
 arm9	0x040001af	CARDCMD+7	exact	0	1	1	static:02066240
 arm9	0x04000204	EXMEMCNT	exact	15	12	2	static:02000c5c
 arm9	0x04000208	IME	exact	15	15	2,4	static:02000804
-arm9	0x04000210	IE	exact	4	3	4,8	static:0207ed74
-arm9	0x04000214	IF	exact	3	1	4	static:020025d8
+arm9	0x04000210	IE	exact	4	3	4	static:0207ed74
+arm9	0x04000214	IF	exact	4	1	4	static:020025d8
 arm9	0x04000240	VRAMCNT_A	exact	0	15	1,4	static:02068ad0
 arm9	0x04000241	VRAMCNT_B	exact	0	13	1	static:02068eb4
 arm9	0x04000242	VRAMCNT_C	exact	0	16	1	static:02068ec4
@@ -144,8 +144,8 @@ arm7	0x040001c2	SPIDATA	exact	10	49	2	wram:038049a8
 arm7	0x04000204	EXMEMSTAT	exact	6	4	2	wram:038067b8
 arm7	0x04000206	WIFIWAITCNT	exact	0	1	2	main:027e7ed4
 arm7	0x04000208	IME	exact	16	17	2,4	static:02380004
-arm7	0x04000210	IE	exact	6	4	4,8	wram:037fb470
-arm7	0x04000214	IF	exact	4	4	4	wram:037fb74c
+arm7	0x04000210	IE	exact	6	4	4	wram:037fb470
+arm7	0x04000214	IF	exact	5	3	4	wram:037fb470
 arm7	0x04000300	POSTFLG	exact	1	0	2	wram:03806c44
 arm7	0x04000304	POWCNT2	exact	4	4	2	wram:037fe678
 arm7	0x04000500	SOUNDCNT	exact	0	1	1	wram:037fe660

@@ -49,7 +49,7 @@ commands:
              into knowledge (needs extract)
   inspect    <arm9|arm7> <address-hex> [--mode arm|thumb] [--count n] [--overlay n]
              the image holding an address, its region or register, and LLVM's disassembly (needs extract)
-  recompile  [--stage analysis|generate|all] [--shard-window bytes]
+  recompile  [--stage analysis|generate|tests|all] [--shard-window bytes]
              translate every instruction the exploration reaches into C++ in data/local/generated, and write the
              reports data/local/reports/recompile.json and knowledge/recompile_summary.json (needs extract). --stage
              tests writes the CPU test functions to data/local/generated_tests instead.
@@ -464,8 +464,13 @@ int main(int argc, char** argv) {
         else if (arg == "--mode") inspect.mode = value;
         else if (arg == "--count") inspect.count = std::max(1, std::atoi(value.c_str()));
         else if (arg == "--overlay") inspect.overlay = std::atoi(value.c_str());
-        else if (arg == "--stage") recompile.options.stage = value;
-        else if (arg == "--shard-window") recompile.options.shard_window = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
+        else if (arg == "--stage") {
+            if (value != "analysis" && value != "generate" && value != "tests" && value != "all") {
+                std::print(stderr, "--stage needs analysis, generate, tests or all\n");
+                return 2;
+            }
+            recompile.options.stage = value;
+        }
         else if (arg == "--rtc") g_run_options.rtc = value;
         else if (arg == "--save") g_run_options.save = value;
         else if (arg == "--touch-trace") g_run_options.touch_trace = value;
@@ -509,8 +514,8 @@ int main(int argc, char** argv) {
         else if (arg == "--theirs") g_sound_options.theirs = value;
         else if (arg == "--their-writes") g_sound_options.their_writes = value;
         else if (arg == "--only") g_cpu_options.only = value;
-        else if (arg == "--cases" || arg == "--functions") {
-            u32& count = arg == "--cases" ? g_cpu_options.cases : g_cpu_options.functions;
+        else if (arg == "--cases" || arg == "--functions" || arg == "--shard-window") {
+            u32& count = arg == "--shard-window" ? recompile.options.shard_window : arg == "--cases" ? g_cpu_options.cases : g_cpu_options.functions;
             const bool hex = value.starts_with("0x") || value.starts_with("0X");
             const auto [end, error] = std::from_chars(value.data() + (hex ? 2 : 0), value.data() + value.size(), count, hex ? 16 : 10);
             if (error != std::errc{} || end != value.data() + value.size() || !count) {

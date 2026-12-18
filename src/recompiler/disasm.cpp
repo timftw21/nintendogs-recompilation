@@ -156,7 +156,7 @@ size_t Disassembler::disassemble(std::span<const u8> bytes, u32 pc, std::string&
         // The ARMv4/v5 multiplies: bits 27-24 zero, bits 7-4 0b1001, and opcode
         // (bits 23-21) MUL, MLA or a long multiply (UMAAL and MLS are ARMv6 and later).
         const u32 opcode = (word >> 21) & 7;
-        if ((word & 0x0F0000F0) == 0x00000090 && opcode != 2 && opcode != 3) {
+        if ((word >> 28) != 15 && (word & 0x0F0000F0) == 0x00000090 && opcode != 2 && opcode != 3) {
             size = llvm().instruction(multiply_context_, buffer, n, pc, out, sizeof out);
             if (size && multiply_fallback) *multiply_fallback = true;
         }

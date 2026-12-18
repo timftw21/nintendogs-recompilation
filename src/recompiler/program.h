@@ -64,7 +64,6 @@ struct Program {
     std::unordered_map<u64, u32> index;                 // key(image, entry) -> position in `functions`
     std::vector<std::unordered_map<u32, TableInfo>> tables;  // per image, by the address of the branching instruction
     std::vector<std::unordered_map<u32, u32>> return_points; // per image: site -> the address its callee returns to (bit 0: Thumb)
-    std::map<u32, std::vector<int>> overlay_candidates; // overlay-region target (bit 0: Thumb) -> overlays the exploration judged possible
 
     // Statistics of the construction.
     u64 body_instructions = 0;     // instructions counted once per function that holds them

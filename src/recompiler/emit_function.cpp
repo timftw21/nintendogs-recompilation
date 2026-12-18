@@ -86,14 +86,15 @@ void FunctionEmitter::flag_def(u8 mask, bool kills) {
 std::string FunctionEmitter::pack_flags() const { return "((u32)nf << 31) | ((u32)zf << 30) | ((u32)cf << 29) | ((u32)vf << 28) | ((u32)qf << 27)"; }
 std::string FunctionEmitter::unpack_flags() const { return "nf = (c.flags >> 31) & 1; zf = (c.flags >> 30) & 1; cf = (c.flags >> 29) & 1; vf = (c.flags >> 28) & 1; qf = (c.flags >> 27) & 1;"; }
 
-std::string FunctionEmitter::spill(bool clear, bool flags) {
+std::string FunctionEmitter::spill(bool clear) {
+    cur_->syncs_flags = true;  // includes conditional I/O paths and IRQ safe points
     std::string s;
     for (int r = 0; r < 15; ++r)
         if ((running_dirty_ >> r) & 1) s += std::format("c.r[{}] = r{}; ", r, r);
-    if (flags && has_fdefs_ && running_fdirty_) s += "c.flags = " + pack_flags() + "; ";
+    if (has_fdefs_ && running_fdirty_) s += "c.flags = " + pack_flags() + "; ";
     if (clear) {
         running_dirty_ = 0;
-        if (flags) running_fdirty_ = false;
+        running_fdirty_ = false;
     }
     return s;
 }
@@ -101,7 +102,8 @@ std::string FunctionEmitter::spill(bool clear, bool flags) {
 std::string FunctionEmitter::reload_text() const {
     std::string s;
     for (int r = 0; r < 15; ++r)
-        if ((used_ >> r) & 1) s += std::format("r{} = c.r[{}]; ", r, r);
+        // A join can spill a register dirtied on a different path, even if this path never reads it.
+        if (((used_ | defd_) >> r) & 1) s += std::format("r{} = c.r[{}]; ", r, r);
     if (flags_used_) s += unpack_flags() + " ";
     return s;
 }
@@ -111,10 +113,10 @@ void FunctionEmitter::after_reload() {
     running_fdirty_ = false;
 }
 
-void FunctionEmitter::begin_sync(bool flags) {
+void FunctionEmitter::begin_sync() {
     synced_ = true;
     cur_->sync = true;
-    if (flags) cur_->syncs_flags = true;
+    cur_->syncs_flags = true;
 }
 
 void FunctionEmitter::begin_exit() {
@@ -227,7 +229,8 @@ void FunctionEmitter::transfer(ConstState& s, const Inst& in) const {
     }
     // Registers the instruction writes become unknown; a call, SWI or mode change forgets everything.
     u16 writes = insn.writes;
-    if (insn.flow == Flow::call || insn.flow == Flow::indirect_call || insn.flow == Flow::swi || op.kind == Kind::msr) writes = 0x7FFF;
+    if (insn.flow == Flow::call || insn.flow == Flow::indirect_call || insn.flow == Flow::swi || op.kind == Kind::msr ||
+        prog_.return_points[image_index_].contains(in.addr)) writes = 0x7FFF;
     if (op.kind == Kind::ldm && op.s_bit) writes = 0x7FFF;
     if (op.kind == Kind::cop) writes = 0x7FFF;
     s.known &= static_cast<u16>(~writes);
@@ -335,6 +338,7 @@ bool FunctionEmitter::is_reading_call(const Inst& call) const {
     for (const u32 address : body->addresses) {
         const Insn& insn = prog_.x->code[r.image].at(address);
         if (insn.flow == Flow::call || insn.flow == Flow::indirect_call || insn.flow == Flow::indirect_branch || insn.flow == Flow::swi || insn.flow == Flow::exception_return || insn.flow == Flow::trap) return false;
+        if (insn.flow == Flow::branch && !body->contains(insn.target)) return false;
         const Op op = decode_op(insn, im.isa());
         switch (op.kind) {
             case Kind::dp: case Kind::mul: case Kind::b: case Kind::mrs: break;
@@ -343,11 +347,11 @@ bool FunctionEmitter::is_reading_call(const Inst& call) const {
                 break;
             case Kind::ldst:
                 if (!op.load || op.width == 8) return false;
-                loads = true;
+                if (!insn.literal && op.rn != 13) loads = true;
                 break;
             case Kind::ldm:
                 if (!op.load) return false;
-                loads = true;
+                if (op.rn != 13) loads = true;
                 break;
             default: return false;
         }
@@ -368,17 +372,18 @@ std::optional<u32> FunctionEmitter::polling_call_register(const Inst& call) cons
     if (!body) return std::nullopt;
     const Image& im = prog_.set->images[r.image];
     std::map<u32, u32> constant;   // register -> the constant it holds (a literal pool word)
-    std::vector<u32> addresses(body->addresses.begin(), body->addresses.end());
-    std::sort(addresses.begin(), addresses.end());
-    for (const u32 address : addresses) {
+    u32 next = body->entry;
+    for (const u32 address : body->addresses) {
+        if (address < body->entry) continue;
         const Insn& insn = prog_.x->code[r.image].at(address);
-        if (insn.flow == Flow::call || insn.flow == Flow::indirect_call || insn.flow == Flow::indirect_branch || insn.flow == Flow::swi || insn.flow == Flow::exception_return || insn.flow == Flow::trap) return std::nullopt;
+        if (address != next || insn.conditional() || insn.flow != Flow::normal) return std::nullopt;
+        next += insn.size;
         const Op op = decode_op(insn, im.isa());
         switch (op.kind) {
             case Kind::ldst: {
                 if (!op.load || op.width == 8) return std::nullopt;
                 if (op.rn == 15) {   // a literal pool load: remember the word
-                    if (op.width != 4) return std::nullopt;
+                    if (!insn.literal || op.width != 4) return std::nullopt;
                     const auto w = prog_.word_at(r.image, insn.literal_address);
                     if (!w) return std::nullopt;
                     constant[op.rd] = *w;
@@ -392,16 +397,16 @@ std::optional<u32> FunctionEmitter::polling_call_register(const Inst& call) cons
                 return a;
             }
             case Kind::dp:
-                if (op.rd != 15 && op.rd < 15) {
+                if (op.rd < 15 && (insn.writes & (1u << op.rd))) {
                     // A move of a known register keeps it known; anything else makes the destination unknown.
-                    if (op.opcode == kMov && !op.imm_operand && !op.reg_shift && op.shift_amount == 0 && constant.contains(op.rm)) constant[op.rd] = constant[op.rm];
+                    if (op.opcode == kMov && !op.imm_operand && !op.reg_shift && !op.rrx && op.shift_amount == 0 && constant.contains(op.rm)) constant[op.rd] = constant[op.rm];
                     else constant.erase(op.rd);
                 }
                 break;
             case Kind::ldm:   // the entry's PUSH: the stack frame is balanced on the way out, whichever way the function leaves
                 if (op.load || op.rn != 13 || !op.writeback) return std::nullopt;
                 break;
-            case Kind::mul: case Kind::b: case Kind::mrs: break;
+            case Kind::mul: case Kind::mrs: constant.erase(op.rd); break;
             default: return std::nullopt;
         }
     }
@@ -429,7 +434,8 @@ void FunctionEmitter::find_polling_loops() {
         bool already = true;
         for (const int b : sources) already = already && insts_[b].poll >= 0;
         if (already) continue;
-        // The natural loop: everything that reaches a back-edge without passing the head.
+        // A branch into the middle of a loop can also reach the back-edge. Exclude that
+        // entry path, whose loads execute only once, by checking reachability both ways.
         std::set<int> loop{head};
         std::vector<int> work(sources.begin(), sources.end());
         while (!work.empty()) {
@@ -438,6 +444,16 @@ void FunctionEmitter::find_polling_loops() {
             if (!loop.insert(m).second) continue;
             for (const int p : preds[m]) work.push_back(p);
         }
+        std::set<int> members;
+        work.push_back(head);
+        while (!work.empty()) {
+            const int m = work.back();
+            work.pop_back();
+            if (!loop.contains(m) || !members.insert(m).second) continue;
+            for (const int s : insts_[m].succ) work.push_back(s);
+        }
+        loop.swap(members);
+        if (std::ranges::any_of(sources, [&](int b) { return !loop.contains(b); })) continue;
         // Only reads, arithmetic and conditional branches: no store, call, SWI, coprocessor or PSR write.
         bool pure = true, exit_by_condition = false;
         std::vector<int> loads, reading_calls, polling_calls;
@@ -451,11 +467,26 @@ void FunctionEmitter::find_polling_loops() {
                     if (!in.op.load || in.op.width == 8) pure = false;
                     else loads.push_back(m);
                     break;
-                case Kind::swp: loads.push_back(m); break;  // an acquire loop on a lock word
+                case Kind::swp: {
+                    // An acquire loop tests the old lock word. A discarded SWP result is a
+                    // store, so a loop writing its own exit value must keep executing.
+                    bool used = false;
+                    for (auto it = loop.upper_bound(m); it != loop.end(); ++it) {
+                        const Inst& after = insts_[*it];
+                        if (operation_reads(after.op) & (1u << in.op.rd)) {
+                            used = true;
+                            break;
+                        }
+                        if (after.insn->writes & (1u << in.op.rd)) break;
+                    }
+                    if (used) loads.push_back(m);
+                    else pure = false;
+                    break;
+                }
                 default: pure = false; break;
             }
-            if (in.insn->flow == Flow::call && is_reading_call(in)) reading_calls.push_back(m);
-            else if (in.insn->flow == Flow::call && polling_call_register(in)) polling_calls.push_back(m);
+            if (in.insn->flow == Flow::call && polling_call_register(in)) polling_calls.push_back(m);
+            else if (in.insn->flow == Flow::call && is_reading_call(in)) reading_calls.push_back(m);
             else if (in.insn->flow == Flow::call || in.insn->flow == Flow::indirect_call || in.insn->flow == Flow::swi) pure = false;
             if (in.op.kind == Kind::dp && in.op.rd == 15) pure = false;
             written |= in.insn->writes;
@@ -463,7 +494,7 @@ void FunctionEmitter::find_polling_loops() {
             for (const int s : in.succ)
                 if (!loop.contains(s) && in.op.cond != 14) exit_by_condition = true;
             if (in.op.cond != 14 && in.falls && !loop.contains(index_at(in.addr + in.insn->size))) exit_by_condition = true;
-            if (in.op.cond != 14 && (in.insn->flow == Flow::ret || in.insn->flow == Flow::branch) && in.succ.empty()) exit_by_condition = true;
+            if (in.op.cond != 14 && (in.insn->flow == Flow::ret || (in.insn->flow == Flow::branch && !loop.contains(index_at(in.insn->target))))) exit_by_condition = true;
         }
         if (!pure || (loads.empty() && reading_calls.empty() && polling_calls.empty()) || !exit_by_condition) continue;
         // Registers the loop carries from one iteration to the next: read before the loop's first write of them, in address order.
@@ -539,7 +570,7 @@ void FunctionEmitter::find_polling_loops() {
         // The exit: the first conditional branch that can leave, and the flag setter before it.
         for (const int m : loop) {
             const Inst& in = insts_[m];
-            const bool leaves = in.op.cond != 14 && (!in.falls || !loop.contains(index_at(in.addr + in.insn->size)) || [&] {
+            const bool leaves = in.op.cond != 14 && (!in.falls || in.insn->flow == Flow::ret || (in.insn->flow == Flow::branch && !loop.contains(index_at(in.insn->target))) || !loop.contains(index_at(in.addr + in.insn->size)) || [&] {
                 for (const int s : in.succ)
                     if (!loop.contains(s)) return true;
                 return false;
@@ -592,7 +623,8 @@ void FunctionEmitter::liveness() {
                 Inst& in = insts_[k];
                 u8 out = 0;
                 for (const int s : in.succ) out |= live_in[s];
-                if (test_ && !truth) out |= exit_mask;  // a test leaves after its instruction: the caller reads the flags it defines
+                // A fall-through into a different function exposes the flags *after* this instruction.
+                if (!truth && (test_ || (in.falls && index_at(in.addr + in.insn->size) < 0))) out |= exit_mask;
                 u8& slot = truth ? in.need_true : in.need;
                 slot = out;
                 u8 use = in.fuse;
@@ -683,14 +715,14 @@ void FunctionEmitter::emit_one(Inst& in) {
         case Kind::swi: emit_swi(); break;
         case Kind::bkpt:
             begin_exit();
-            line(std::format("{}stop_breakpoint(c, {});", spill(true, true), site()));
+            line(std::format("{}stop_breakpoint(c, {});", spill(true), site()));
             break;
         case Kind::cop: emit_cop(); break;
         case Kind::pld: break;
         case Kind::lone_half: emit_unsupported("a Thumb BL/BLX half without its other half"); break;
         case Kind::undefined:
             begin_exit();
-            line(std::format("{}stop_undefined(c, {}, 0x{:x}u);", spill(true, true), site(), op.word));
+            line(std::format("{}stop_undefined(c, {}, 0x{:x}u);", spill(true), site(), op.word));
             if (!harvesting_) stats_.unsupported.push_back({image_index_, in.addr, op.mode, op.word, std::string("undefined: ") + std::string(op.why)});
             break;
     }
@@ -734,7 +766,7 @@ std::string FunctionEmitter::fallthrough_text(Inst& in) {
     const Mode mode = in.insn->mode;
     if (test_) {  // a test returns where control goes on
         begin_exit();
-        line(std::format("{}return {};", spill(true, true), lit(next | (mode == Mode::thumb ? 1u : 0u))));
+        line(std::format("{}return {};", spill(true), lit(next | (mode == Mode::thumb ? 1u : 0u))));
         std::string out;
         for (const std::string& l : lines_) out += "    " + l + "\n";
         return out;
@@ -745,7 +777,7 @@ std::string FunctionEmitter::fallthrough_text(Inst& in) {
         emit_tail(r, next, mode);
     } else {
         if (!harvesting_) ++stats_.flow_off_end_stops;
-        line(std::format("{}stop_flow_off_end(c, {});", spill(true, true), lit(next)));
+        line(std::format("{}stop_flow_off_end(c, {});", spill(true), lit(next)));
     }
     for (const std::string& l : lines_) text += "    " + l + "\n";
     return text;

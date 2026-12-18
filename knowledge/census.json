@@ -64,7 +64,8 @@
     },
     "io_registers_arm9": 113,
     "io_registers_arm7": 174,
-    "io_access_sites": 2190,
+    "io_access_sites": 2189,
+    "io_bus_accesses": 2191,
     "cp15_operations": 29,
     "other_coprocessor_instructions": {},
     "gaps": {
