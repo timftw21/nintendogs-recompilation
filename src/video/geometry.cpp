@@ -539,12 +539,14 @@ void GeometryEngine::submit_polygon() {
     // using a 32-bit divider").
     struct Screen {
         s32 fpos[2];
+        s32 hpos[2];   // the same position with four fraction bits (the internal resolution enhancement)
         s32 fcolor[3];
     } fin[10];
     for (int i = clipstart; i < nverts; ++i) {
         CV& c = clipped[i];
         c.pos[3] &= 0x00FFFFFF;
         u32 px, py;
+        u64 hx = 0, hy = 0;
         const u32 w = static_cast<u32>(c.pos[3]);
         if (w == 0) {
             px = py = 0;
@@ -554,11 +556,16 @@ void GeometryEngine::submit_polygon() {
             u32 den = w;
             if (w > 0xFFFF) px >>= 1, py >>= 1, den >>= 1;
             den <<= 1;
+            hx = (static_cast<u64>(px) * static_cast<u32>(viewport_[4]) << 4) / den;
+            hy = (static_cast<u64>(py) * static_cast<u32>(viewport_[5]) << 4) / den;
             px = ((px * static_cast<u32>(viewport_[4])) / den) + static_cast<u32>(viewport_[0]);
             py = ((py * static_cast<u32>(viewport_[5])) / den) + static_cast<u32>(viewport_[3]);
         }
         fin[i].fpos[0] = static_cast<s32>(px & 0x1FF);
         fin[i].fpos[1] = static_cast<s32>(py & 0xFF);
+        // Only the fraction is added: the whole pixel stays the hardware's, even where its 32-bit product wraps.
+        fin[i].hpos[0] = (fin[i].fpos[0] << 4) | static_cast<s32>(hx & 15);
+        fin[i].hpos[1] = (fin[i].fpos[1] << 4) | static_cast<s32>(hy & 15);
     }
     // Zero-dot polygons: all vertices at one screen point and all W above the limit in register 0x04000610 are dropped unless attribute bit 13 says to draw them.
     auto screen_of = [&](int i, int k) { return i < clipstart ? vertex_ram_[reused[i]].fpos[k] : fin[i].fpos[k]; };
@@ -621,6 +628,7 @@ void GeometryEngine::submit_polygon() {
         s.tex[0] = c.tex[0], s.tex[1] = c.tex[1];
         s.clipped = c.clipped;
         s.fpos[0] = fin[i].fpos[0], s.fpos[1] = fin[i].fpos[1];
+        s.hpos[0] = fin[i].hpos[0], s.hpos[1] = fin[i].hpos[1];
         // The 5-bit colour becomes 9 bits: (x << 4) + 0xF, and zero stays zero (melonDS: "the added bias affects interpolation").
         for (int k = 0; k < 3; ++k) {
             s32 f = s.color[k] >> 12;
@@ -647,6 +655,7 @@ void GeometryEngine::submit_polygon() {
         const Vertex& s = vertex_ram_[vidx[i]];
         PolyVertex& pv = poly.v[i];
         pv.x = s.fpos[0], pv.y = s.fpos[1];
+        pv.hx = s.hpos[0], pv.hy = s.hpos[1];
         pv.r = s.fcolor[0], pv.g = s.fcolor[1], pv.b = s.fcolor[2];
         pv.s = s.tex[0], pv.t = s.tex[1];
         s32 w, wshifted;

@@ -64,6 +64,10 @@ bool covers(const IoReg& r, int cpu, u32 a) { return (r.cpus & (1u << cpu)) && a
 }  // namespace
 
 const IoReg* Machine::find_reg(int cpu, u32 a) const {
+    if (a - 0x04000000u < kIoFastBytes && !io_fast[cpu].empty()) {
+        const u16 i = io_fast[cpu][a - 0x04000000u];
+        return i ? &regs[i - 1u] : nullptr;
+    }
     // The table is sorted by address; registers of different CPUs may share an address, and widths differ, so look at the neighbours.
     auto it = std::upper_bound(regs.begin(), regs.end(), a, [](u32 v, const IoReg& r) { return v < r.address; });
     for (size_t back = 0; back < 4 && it != regs.begin(); ++back) {
@@ -341,7 +345,18 @@ std::vector<IoReg> make_io_table() {
     return regs;
 }
 
-void Machine::register_devices() { regs = make_io_table(); }
+void Machine::register_devices() {
+    regs = make_io_table();
+    if (regs.size() >= 0xFFFF) fail("the I/O table has {} registers: io_fast holds 16-bit indices", regs.size());
+    // Every access resolves its register: the common block is a table (filled from the search itself, so the answers are the same).
+    for (int cpu = 0; cpu < 2; ++cpu) {
+        io_fast[cpu].clear();
+        std::vector<u16> fast(kIoFastBytes, 0);
+        for (u32 off = 0; off < kIoFastBytes; ++off)
+            if (const IoReg* r = find_reg(cpu, 0x04000000u + off)) fast[off] = static_cast<u16>(r - regs.data() + 1);
+        io_fast[cpu] = std::move(fast);
+    }
+}
 
 void Machine::set_vramcnt(int bank, u32 value) {
     // Bit 2 of MST is unused on A, B, H and I, OFS on E, H and I: the hardware ignores those bits, so they are kept clear.

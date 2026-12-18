@@ -8,6 +8,7 @@
 #include <thread>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include "common/file.h"
 #include "common/selftest.h"
@@ -710,6 +711,29 @@ void ui_selftests(const CheckFn& check) {
         o.request_back();
         frame(o);
         check("overlay: Escape (request_back) closes it when no popup is open", !o.is_open());
+        // Restart game asks first: Cancel sends nothing, Restart sends the restart command (pressed as ImGui's own test engine does, by ID).
+        {
+            o.set_open(true);
+            frame(o);
+            const auto press = [&](const char* window, const char* button) {
+                ImGuiWindow* w = ImGui::FindWindowByName(window);
+                if (!w) return false;
+                ImGui::ActivateItemByID(w->GetID(button));
+                frame(o);
+                frame(o);
+                return true;
+            };
+            (void)o.take_commands();
+            const bool asked = press("Settings", "Restart game") && ImGui::FindWindowByName("Restart the game?") && ImGui::FindWindowByName("Restart the game?")->Active;
+            const bool cancelled = press("Restart the game?", "Cancel") && o.take_commands().empty();
+            press("Settings", "Restart game");
+            press("Restart the game?", "Restart");
+            const std::vector<OverlayCommand> sent = o.take_commands();
+            check("overlay: Restart game asks first; Cancel sends nothing and Restart sends the restart command",
+                  asked && cancelled && sent.size() == 1 && sent[0].action == OverlayAction::restart);
+            o.request_back();
+            frame(o);
+        }
         Settings profile = start;
         profile.profile.nickname = "Rex";
         check("overlay: a changed owner profile needs a restart, a changed layout does not", !restart_reason(start, profile).empty() && restart_reason(start, [&] { Settings s = start; s.layout.gap = 8; return s; }()).empty());
@@ -728,15 +752,20 @@ void ui_selftests(const CheckFn& check) {
         s.audio_device = "Speakers";
         s.profile = {"Mária", 12, 31, 11, 2};
         s.original = false;
+        s.render_scale = 3;
         const Settings back = settings_from_json(settings_to_json(s));
-        check("settings: the display, gamepad, action, audio device, owner profile and Original fields survive the file",
+        check("settings: the display, gamepad, action, audio device, owner profile, Original and internal resolution fields survive the file",
               back.fullscreen_mode == FullscreenMode::exclusive && back.display == 1 && back.pad_overrides == s.pad_overrides && back.lid_key == "L" && back.lid_pad == "misc1" &&
                   back.blow_pad == "paddle1" && back.push_to_talk_pad == "leftshoulder" && back.audio_device == "Speakers" && back.profile.nickname == "Mária" && back.profile.birth_month == 12 &&
-                  back.profile.birth_day == 31 && back.profile.colour == 11 && back.profile.language == 2 && !back.original);
+                  back.profile.birth_day == 31 && back.profile.colour == 11 && back.profile.language == 2 && !back.original &&
+                  back.render_scale == 3 && effective_render_scale(back) == 3 && effective_render_scale(Settings{}) == 1);
         bool refused_date = false, refused_name = false, refused_pad = false;
         try { settings_from_json(R"({"profile":{"birth_month":2,"birth_day":30}})"); } catch (const Failure&) { refused_date = true; }
         try { settings_from_json(R"({"profile":{"nickname":"ABCDEFGHIJK"}})"); } catch (const Failure&) { refused_name = true; }
         try { settings_from_json(R"({"buttons":{"pad":{"Turbo":"a"}}})"); } catch (const Failure&) { refused_pad = true; }
+        bool refused_scale = false;
+        try { settings_from_json(R"({"enhancements":{"render_scale":5}})"); } catch (const Failure&) { refused_scale = true; }
+        check("settings: an internal resolution above 4 is refused", refused_scale);
         check("settings: 30 February, an 11-character name and a gamepad binding for no DS button are refused", refused_date && refused_name && refused_pad);
         check("settings: the firmware's name is UTF-16 (Mária is 5 characters) and longer names are cut at 10", utf16_nickname("Mária", 10) == u"Mária" && utf16_nickname("ABCDEFGHIJKL", 10).size() == 10);
     }

@@ -307,7 +307,7 @@ private:
     // ---- the settings overlay (DESIGN.txt section 11)
     std::unique_ptr<SettingsOverlay> overlay_;
     std::unique_ptr<OverlayLayer> overlay_layer_;
-    bool overlay_was_open_ = false, overlay_paused_ = false, overlay_page_opened_ = false;
+    bool overlay_was_open_ = false, overlay_page_opened_ = false;
     struct {
         s64 opened_ns = 0;
         u64 opened_vblank = 0, last_open_vblank = 0;
@@ -324,6 +324,8 @@ private:
     void overlay_tick(s64 now);
     void publish_overlay_status(s64 now);
     void apply_settings(const Settings& next);
+    // The internal resolution for the composer: --scale, else 1 in script mode (deterministic tests), else the settings' (1 while Original is on).
+    u32 render_scale() const { return args_.scale > 0 ? static_cast<u32>(args_.scale) : script_mode_ ? 1u : static_cast<u32>(effective_render_scale(settings_)); }
     void apply_window_mode();
     void overlay_command(const OverlayCommand& c);
     void notify(const std::string& message, bool error = false);
@@ -940,14 +942,10 @@ void App::open_overlay() {
     if (!overlay_ || overlay_->is_open()) return;
     overlay_->sync(settings_);
     overlay_->set_running(running_settings_);
-    // The game takes no input while the window is open: what is held is let go.
+    // The game keeps running but takes no input while the window is open: what is held is let go, and the microphone gives it silence.
     const s64 now = Pacer::now_ns();
     release_input(now);
-    if (!script_mode_ && !pacer_.paused()) {
-        pacer_.pause();
-        overlay_paused_ = true;
-    }
-    audio_.set_paused(true);
+    if (mic_) mic_->set_game_muted(true);
     SDL_StartTextInput(wins_[0].window);
     SDL_ShowCursor();
     last_status_ns_ = 0, last_lists_ns_ = 0;
@@ -978,11 +976,7 @@ void App::close_overlay() {
     overlay_layer_->clear_input();
     wait_pad_release_ = pads_.any();
     if (mic_ && mic_->recording()) mic_->stop_recording();   // an unfinished clip is dropped
-    if (overlay_paused_) {
-        pacer_.resume();
-        overlay_paused_ = false;
-    }
-    audio_.set_paused(pacer_.paused());
+    if (mic_) mic_->set_game_muted(false);
     SDL_StopTextInput(wins_[0].window);
     update_confinement();
     publish_scene();   // a last pass without the overlay
@@ -1057,7 +1051,9 @@ void App::apply_settings(const Settings& next) {
     }
     resolve_action_keys();
     pad_ptr_.configure(settings_);
-    // Audio: a new device or latency reopens the output; the game is paused meanwhile, so the emulation thread looks at nothing but the pause.
+    // Enhancements: the composer reads the internal resolution each frame.
+    if (ring_) ring_->set_render_scale(render_scale());
+    // Audio: a new device or latency reopens the output; the sink is paused meanwhile, so the emulation thread looks at nothing but the pause.
     if (next.audio_volume != before.audio_volume) audio_.set_volume(next.audio_volume);
     if ((next.audio_enabled != before.audio_enabled || next.audio_device != before.audio_device || next.audio_latency_ms != before.audio_latency_ms) && !script_mode_ && !args_.no_audio) {
         audio_.set_paused(true);
@@ -1071,7 +1067,7 @@ void App::apply_settings(const Settings& next) {
             std::string why;
             if (!audio_.open(as, why)) problem = "No sound: " + why;
         }
-        audio_.set_paused(overlay_open() || pacer_.paused());
+        audio_.set_paused(pacer_.paused());
     }
     // The microphone.
     if (mic_) configure_mic();
@@ -1178,7 +1174,7 @@ void App::overlay_command(const OverlayCommand& c) {
         case OverlayAction::perf_capture:
             if (overlay_open()) {
                 perf_pending_ = true;
-                notify("The performance capture starts when this window closes (the game is paused while it is open).");
+                notify("The performance capture starts when this window closes.");
             } else {
                 start_perf_capture();
             }
@@ -1330,7 +1326,7 @@ void App::request_frame_capture() {
     fs::create_directories(debug_dir_, ec);
     if (ec) return notify("Cannot create the frame capture directory. " + ec.message(), true);
     frame_capture_request_.store(1, std::memory_order_release);
-    notify(overlay_open() ? "The frame capture is taken when the game runs again (close this window)." : "Taking a frame capture...");
+    notify(pacer_.paused() ? "The frame capture is taken when the game runs again." : "Taking a frame capture...");
 }
 
 void App::start_perf_capture() {
@@ -1530,7 +1526,7 @@ void App::update_title() {
     if (last_title_ns_ && now > last_title_ns_) hz = static_cast<double>(v - last_title_vblanks_) * 1e9 / static_cast<double>(now - last_title_ns_);
     last_title_ns_ = now, last_title_vblanks_ = v;
     const std::string save_problem = saver_ ? saver_->failure_text() : std::string();
-    const std::string text = std::format("Nintendogs: Best Friends  [{}{}]  {:.2f} Hz{}{}{}", layout_name(settings_.layout.kind), pads_.any() ? ", gamepad" : "", hz, overlay_open() ? "  SETTINGS (paused)" : pacer_.paused() ? "  PAUSED" : "", save_problem.empty() ? "" : "  ", save_problem);
+    const std::string text = std::format("Nintendogs: Best Friends  [{}{}]  {:.2f} Hz{}{}{}", layout_name(settings_.layout.kind), pads_.any() ? ", gamepad" : "", hz, pacer_.paused() ? "  PAUSED" : "", save_problem.empty() ? "" : "  ", save_problem);
     SDL_SetWindowTitle(wins_[0].window, text.c_str());
 }
 
@@ -1693,7 +1689,7 @@ void App::tick() {
     }
     dialog_tick();
     debug_tick();
-    if (args_.overlay_page >= 0 && !overlay_page_opened_ && pacer_.vblank_count() > 0) {   // --overlay-page: after the first VBlank, so that the pause comes after the pacer has started
+    if (args_.overlay_page >= 0 && !overlay_page_opened_ && pacer_.vblank_count() > 0) {   // --overlay-page: after the first VBlank, once the pacer has started
         overlay_page_opened_ = true;
         open_overlay();
         overlay_test_.opened_ns = now;
@@ -1711,7 +1707,7 @@ void App::tick() {
             std::lock_guard lock(machine_lock_);
             if (machine_) conversions = machine_->mic->conversions();
         }
-        mic_->update(static_cast<double>(now - run_start_ns_) / 1e9, conversions, ptt_down_, pacer_.paused() || !SDL_GetKeyboardFocus());
+        mic_->update(static_cast<double>(now - run_start_ns_) / 1e9, conversions, ptt_down_, pacer_.paused() || overlay_open() || !SDL_GetKeyboardFocus());
         if (mic_->recording() && !mic_->open()) {
             mic_->stop_recording();
             notify("Recording failed. " + mic_->last_error(), true);
@@ -1929,7 +1925,8 @@ void App::init_video() {
     vo.surface_user = wins_[0].window;
     vk_init(vo);
     wins_[0].surface = vk().surface;
-    ring_ = std::make_unique<PresentRing>(script_mode_);
+    ring_ = std::make_unique<PresentRing>(script_mode_, PresentRing::kMaxScale);
+    ring_->set_render_scale(render_scale());
     presenter_ = std::make_unique<Presenter>(*ring_);
     overlay_layer_ = std::make_unique<OverlayLayer>(wins_[0].window, [this](float scale) { overlay_->draw(scale); }, [this] { return overlay_->is_open(); });
     presenter_->set_overlay(overlay_layer_.get());
@@ -1979,7 +1976,7 @@ void App::start_threads() {
                         }
                     }
                 }
-                const bool redraw = version != drawn || overlay_->is_open();   // the overlay animates and answers input while the game is paused
+                const bool redraw = version != drawn || overlay_->is_open();   // the overlay animates and answers input even while the game is paused
                 drawn = version;
                 if (screenshot_requested_.exchange(false))
                     presenter_->capture_screens([this](ScreenCapture&& c) {
@@ -2160,7 +2157,7 @@ void App::write_report(int code) {
         j.json(m.text());
     }
     if (args_.overlay_page >= 0)
-        j.key("overlay").begin_object().field("opened_at_vblank", overlay_test_.opened_vblank).field("vblank_when_closed", overlay_test_.last_open_vblank).field("held_ms", overlay_test_.held_ms).field("closed", overlay_test_.closed).field("paused", !script_mode_).end_object();
+        j.key("overlay").begin_object().field("opened_at_vblank", overlay_test_.opened_vblank).field("vblank_when_closed", overlay_test_.last_open_vblank).field("held_ms", overlay_test_.held_ms).field("closed", overlay_test_.closed).end_object();
     j.field("input_events_dropped", live_.dropped());
     j.field("gamepads", pads_.describe());
     j.end_object();

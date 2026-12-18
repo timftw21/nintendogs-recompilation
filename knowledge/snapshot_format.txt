@@ -65,7 +65,8 @@ line_versions.bin   (384 bytes)
 gx_polygons.bin   (polygon count x sizeof(Polygon) bytes)
     The polygons the rendering engine draws in this frame, in drawing order (opaque first, Y-sorted unless the swap asked for manual sorting), as the geometry engine made them: per
     polygon its attributes, texture parameters, vertex count, the top and bottom vertex, the Y/X bounds, the facing/translucent/W-buffer/shadow flags, and per vertex the screen
-    position, the 9-bit colour, the 12.4 texture coordinates and the Z and W the polygon's own normalisation gives. Raw C structs (src/video/gx.h): tied to the build that wrote them.
+    position (and the same with four fraction bits, for the internal resolution enhancement), the 9-bit colour, the 12.4 texture coordinates and the Z and W the polygon's own
+    normalisation gives. Raw C structs (src/video/gx.h): tied to the build that wrote them.
 
 gx_render_regs.bin   (sizeof(RenderRegisters) bytes)
     The registers the renderer latched at the VBlank that handed the list over: DISP3DCNT, the alpha test reference (zero unless DISP3DCNT bit 2), the clear colour and depth, the fog

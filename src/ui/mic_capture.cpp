@@ -148,7 +148,7 @@ void MicCapture::deliver(const float* samples, size_t count) {
 // and a ring that has run dry (or got too far ahead) is re-anchored and counted.
 float MicCapture::read(u64 cycle) {
     reads_.fetch_add(1, std::memory_order_relaxed);
-    if (!open_.load(std::memory_order_acquire)) {
+    if (!open_.load(std::memory_order_acquire) || game_muted_.load(std::memory_order_acquire)) {
         anchored_ = false;
         return 0.0f;
     }

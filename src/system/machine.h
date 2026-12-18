@@ -177,6 +177,7 @@ struct MachineOptions {
     std::vector<std::pair<u64, std::filesystem::path>> ram_dumps;   // run --ram-dump: main RAM written at the start of the scanline after this many VBlanks (the end of that frame)
     std::vector<u64> vram_hash_frames;   // --vram-hashes: at these VBlanks every captured page is synced and VRAM hashed (the lazy/eager equivalence check)
     bool eager_capture = false;   // --eager-capture: after a display capture, read its result back from the GPU at once instead of when the guest first touches it
+    u32 render_scale = 1;         // --scale: the internal resolution of the 3D passes when there is no present ring (play sets it through the ring)
     std::vector<u64> screenshot_frames;
     std::filesystem::path screenshot_dir;
     bool profile = false;                      // time the scheduler, the events and the I/O handlers (costs about 30 ns a measurement)
@@ -342,6 +343,9 @@ public:
 
     // ---- I/O registers
     std::vector<IoReg> regs;                 // sorted by address
+    // find_reg's answers for 0x04000000-0x04001FFF, per CPU and byte: index + 1 into regs, 0 for none (filled by register_devices; the search stays for the rest).
+    static constexpr u32 kIoFastBytes = 0x2000;
+    std::vector<u16> io_fast[2];
     u32 io_read(Context& c, u32 address, u32 width, u32 pc);
     void io_write(Context& c, u32 address, u32 width, u32 value, u32 pc);
     const IoReg* find_reg(int cpu, u32 address) const;

@@ -1,14 +1,21 @@
 // The 3D rendering engine on the GPU: what the three passes share. A function-for-function port of the CPU reference (src/video/rasterizer_reference.cpp, which cites GBATEK and melonDS
-// for each rule); the two must agree bit for bit. Needs ppu_common.glsl first (VRAM, page maps) and GL_ARB_gpu_shader_int64.
+// for each rule); the two must agree bit for bit at SCALE 1. Needs ppu_common.glsl first (VRAM, page maps) and GL_ARB_gpu_shader_int64.
+//
+// SCALE (a specialisation constant, 1 to 4) is the internal resolution enhancement: the passes draw a 256*SCALE x 192*SCALE image from the polygons' sub-pixel positions
+// (graphics/ppu_gpu.cpp pack_polygon). At SCALE 1 every rule is the hardware's; above it the same rules run on the finer grid, with 64-bit arithmetic where the longer spans need it.
+
+layout(constant_id = 0) const int SCALE = 1;
 
 layout(set = 0, binding = 9, std430) buffer R3dColorBuf { uint r3dColor[]; };
 layout(set = 0, binding = 10, std430) buffer R3dDepthBuf { uint r3dDepth[]; };
 layout(set = 0, binding = 11, std430) buffer R3dAttrBuf { uint r3dAttr[]; };
-layout(set = 0, binding = 12, std430) buffer R3dStencilBuf { uint r3dStencil[]; };
+// The image at SCALE above 1 (256*SCALE x 192*SCALE words, as r3dOut): the upscale pass (upscale.comp) reads it.
+layout(set = 0, binding = 12, std430) buffer R3dOutHiBuf { uint r3dOutHi[]; };
 layout(set = 0, binding = 13, std430) readonly buffer R3dPolysBuf { uint r3dPolys[]; };
 layout(set = 0, binding = 14, std430) readonly buffer R3dRegsBuf { uint r3dRegs[]; };
 
-const int SW = 258, BUFSIZE = 258 * 194, FIRSTPIXEL = 259;
+// The planes: RW x RH pixels with a one-pixel border, two layers.
+const int RW = 256 * SCALE, RH = 192 * SCALE, SW = RW + 2, BUFSIZE = SW * (RH + 2), FIRSTPIXEL = SW + 1;
 
 // ---- registers: [0] DISP3DCNT, [1] alpha test reference, [2] clear colour, [3] clear depth and image offset, [4] fog colour, [5] fog offset, [6] fog shift, [7] polygon count,
 // [8..15] edge colours, [16..49] fog densities, [50..81] toon table
@@ -70,9 +77,16 @@ void interpSetX(inout Interp I, int ax) {
     ax -= I.x0;
     I.x = ax;
     if (I.xdiff != 0 && (!I.linear || I.wbuffer)) {
-        uint num = uint(ax * I.w0n) << uint(I.shift);
-        uint den = uint(ax * I.w0d) + uint((I.xdiff - ax) * I.w1d);
-        I.yfactor = den == 0u ? 0u : num / den;
+        if (SCALE == 1) {
+            uint num = uint(ax * I.w0n) << uint(I.shift);
+            uint den = uint(ax * I.w0d) + uint((I.xdiff - ax) * I.w1d);
+            I.yfactor = den == 0u ? 0u : num / den;
+        } else {
+            // The longer spans of a finer grid overflow the hardware's 32-bit numerator.
+            uint64_t num = uint64_t(int64_t(ax) * int64_t(I.w0n)) << uint(I.shift);
+            uint64_t den = uint64_t(int64_t(ax) * int64_t(I.w0d) + int64_t(I.xdiff - ax) * int64_t(I.w1d));
+            I.yfactor = den == 0ul ? 0u : uint(num / den);
+        }
     }
 }
 
@@ -367,18 +381,26 @@ bool depthTest(int mode, int dstz, int z, uint dstattr) {
     return z < dstz;
 }
 
-void plotTranslucent(uint addr, uint color, int z, uint polyattr, bool shadow) {
-    uint dstattr = r3dAttr[addr];
-    uint attr = (polyattr & 0xE0F0u) | ((polyattr >> 8) & 0xFF0000u) | (1u << 22) | (dstattr & 0xFF001F0Fu);
-    if (shadow) {
-        if ((dstattr & (1u << 22)) != 0u) { if ((dstattr & 0x007F0000u) == (attr & 0x007F0000u)) return; }
-        else { if ((dstattr & 0x3F000000u) == (polyattr & 0x3F000000u)) return; }
+// ---- the clear plane at one pixel (video/rasterizer_reference.cpp clear_buffers): the clear colour and depth, or the clear image from texture slots 2 and 3 (sampled at the native pixel
+// under a finer grid's). Needs gMap.
+void clearPixel(int px, int py, out uint color, out uint depth, out uint attr) {
+    uint clear1 = r3dRegs[2], clear2 = r3dRegs[3];
+    uint polyid = clear1 & 0x3F000000u;
+    if ((rDispcnt() & (1u << 14)) != 0u) {
+        uint xoff = ((clear2 >> 16) & 0xFFu), yoff = ((clear2 >> 24) & 0xFFu);
+        xoff = (xoff + uint(px / SCALE)) & 0xFFu;
+        yoff = (yoff + uint(py / SCALE)) & 0xFFu;
+        uint v2 = tex16(0x40000u + (yoff << 9) + (xoff << 1)), v3 = tex16(0x60000u + (yoff << 9) + (xoff << 1));
+        uint r = widen5(v2), g = widen5(v2 >> 5), b = widen5(v2 >> 10);
+        uint a = (v2 & 0x8000u) != 0u ? 0x1F000000u : 0u;
+        color = r | (g << 8) | (b << 16) | a;
+        depth = ((v3 & 0x7FFFu) * 0x200u) + 0x1FFu;
+        attr = polyid | (v3 & 0x8000u);
     } else {
-        if ((dstattr & 0x007F0000u) == (attr & 0x007F0000u)) return;
+        uint r = widen5(clear1), g = widen5(clear1 >> 5), b = widen5(clear1 >> 10);
+        uint a = (clear1 >> 16) & 0x1Fu;
+        color = r | (g << 8) | (b << 16) | (a << 24);
+        depth = ((clear2 & 0x7FFFu) * 0x200u) + 0x1FFu;
+        attr = polyid | (clear1 & 0x8000u);
     }
-    if ((dstattr & (1u << 15)) == 0u) attr &= ~(1u << 15);
-    color = alphaBlend3d(color, r3dColor[addr], color >> 24);
-    if (z != -1) r3dDepth[addr] = uint(z);
-    r3dColor[addr] = color;
-    r3dAttr[addr] = attr;
 }

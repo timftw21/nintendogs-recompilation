@@ -38,11 +38,16 @@ constexpr Command kCommands[] = {
     {0x60, 1, 1, 0x04000580, "VIEWPORT"}, {0x70, 3, 103, 0x040005C0, "BOX_TEST"}, {0x71, 2, 9, 0x040005C4, "POS_TEST"}, {0x72, 1, 5, 0x040005C8, "VEC_TEST"},
 };
 
-const Command* find_command(u8 id) {
-    for (const Command& c : kCommands)
-        if (c.id == id) return &c;
-    return nullptr;
-}
+// Command ids to their row of kCommands (every FIFO entry is looked up as it starts: a table, not a search).
+struct CommandTable {
+    const Command* by_id[256] = {};
+    constexpr CommandTable() {
+        for (const Command& c : kCommands) by_id[c.id] = &c;
+    }
+};
+constexpr CommandTable kCommandTable;
+
+const Command* find_command(u8 id) { return kCommandTable.by_id[id]; }
 
 u32 entries_of(const Command& c) { return c.params ? c.params : 1; }
 
@@ -92,7 +97,8 @@ void execute(Machine& m, GeometryState& g, const Command& c, u64 start) {
     }
 }
 
-// Starts every command that can start by `now`; returns the time of the next start if one is waiting, else 0.
+// Starts every command that can start by `now`; returns the time of the next start if one is waiting, else 0. Commands run lazily: the engine is brought up to date whenever its state
+// is read or changed (GXSTAT, the results, the controls that affect it, the VBlank) and at the moments next_visible names, never later than the hardware would have run them.
 u64 advance(Machine& m, u64 now) {
     GeometryState& g = G(m);
     for (;;) {
@@ -107,6 +113,48 @@ u64 advance(Machine& m, u64 now) {
         g.head = (g.head + need) % GeometryState::kRing;
         g.size -= need;
     }
+}
+
+bool gx_dma_waits(Machine& m) {
+    for (const Machine::DmaChannel& d : m.dma[0])
+        if (d.waiting && ((d.control >> 11) & 7) == 7) return true;
+    return false;
+}
+
+// The next moment (after now; 0 for none) at which the engine's state changes in a way the guest sees without reading a register: a command that takes the FIFO below half full (the
+// GXFIFO IRQ and DMA; while a DMA or the IRQ waits, every command below half full), one that empties it, a matrix stack, test or swap command (GXSTAT bits 0, 1, 14; the swap holds the
+// engine), the end of a stack or test command's busy time, and the moment the engine falls idle (GXSTAT bit 27). The commands in between run at the next of these or at a read, at
+// their own start times: nothing observes them earlier, so the scheduler is not woken for each. Expects advance(m, m.now) to have run.
+u64 next_visible(Machine& m) {
+    GeometryState& g = G(m);
+    u64 best = 0;
+    auto consider = [&](u64 t) {
+        if (t > m.now && (!best || t < best)) best = t;
+    };
+    consider(g.stack_busy_until);
+    consider(g.test_busy_until);
+    if (g.engine.locked()) return best;   // until the VBlank, which runs geometry_event
+    const bool eager = gx_dma_waits(m) || g.irq_mode == 1;
+    u32 size = g.size, head = g.head;
+    u64 engine = g.engine_time;
+    while (size) {
+        const Command* c = find_command(g.ring[head].cmd);
+        const u32 need = entries_of(*c);
+        if (size < need) return best;   // its parameters are still to come: the write that completes them arms the next event
+        const u64 start = std::max(engine, g.ring[(head + need - 1) % GeometryState::kRing].arrival);
+        const u32 before = size > 4 ? size - 4 : 0;
+        size -= need;
+        const u32 after = size > 4 ? size - 4 : 0;
+        const bool special = c->id == 0x11 || c->id == 0x12 || c->id == 0x50 || (c->id >= 0x70 && c->id <= 0x72);
+        if (special || (after < 128 && (before >= 128 || eager)) || (after == 0 && before != 0)) {
+            consider(start);
+            return best;
+        }
+        engine = std::max(engine, start + c->cycles);
+        head = (head + need) % GeometryState::kRing;
+    }
+    consider(engine);
+    return best;
 }
 
 void arm_event(Machine& m, u64 when) {
@@ -161,13 +209,14 @@ void geometry_irq_hold(Machine& m) {
     if (irq_condition(G(m))) m.raise(0, irq::GeometryFifo);
 }
 
+void geometry_catch_up(Machine& m) { advance(m, m.now); }
+
 void geometry_event(Machine& m, u64 time) {
     GeometryState& g = G(m);
-    const u64 next = advance(m, time);
+    advance(m, time);
     if (irq_condition(g)) m.raise(0, irq::GeometryFifo);
     if (fifo_count(g) < 128) dma_trigger(m, 7);
-    if (next) arm_event(m, next);
-    else if (g.engine_time > m.now) arm_event(m, g.engine_time);
+    if (const u64 at = next_visible(m)) arm_event(m, at);
     m.note_change();
 }
 
@@ -229,6 +278,7 @@ void geometry_write(Machine& m, int cpu, u8 cmd, u32 value) {
 // the clear colour and depth, the fog colour, offset and table, the toon table and the edge colours. A swap hands the polygon list over at the same moment.
 void geometry_vblank(Machine& m) {
     GeometryState& g = G(m);
+    advance(m, m.now);   // a SWAP_BUFFERS that started by now has run
     gx::RenderRegisters& r = g.regs;
     auto u16at = [&](u32 a) { return static_cast<u32>(g.control[a] | (g.control[a + 1] << 8)); };
     auto u32at = [&](u32 a) { return u16at(a) | (u16at(a + 2) << 16); };
@@ -282,6 +332,7 @@ void register_geometry(std::vector<IoReg>& regs) {
     add(0x04000600, 4, "GXSTAT", [](Machine& m, int, u32) -> u32 { return geometry_status(m); },
         [](Machine& m, int, u32, u32 v) {
             GeometryState& g = G(m);
+            advance(m, m.now);
             if (v & 0x8000) {  // writing 1 clears the error flag and resets the projection stack pointer
                 g.engine.clear_stack_error();
                 g.engine.reset_projection_stack();
@@ -296,6 +347,7 @@ void register_geometry(std::vector<IoReg>& regs) {
                 guest_stop(*m.ctx[0], StopReason::UnimplementedRegisterBit, d);
             }
             if (irq_condition(g)) m.raise(0, irq::GeometryFifo);
+            if (const u64 at = next_visible(m)) arm_event(m, at);   // the IRQ mode decides which commands are seen
         });
     // RDLINES_COUNT (GBATEK, DS 3D Status: bits 0-5, the number of lines of the 3D image rendered ahead of the display, at most 46). MODEL (GBATEK gives no timing; melonDS returns a constant 46):
     // the renderer starts at scanline 214 and renders one line a scanline, stops after line 191, and the display takes a line a scanline: 0 from the end of the visible lines to scanline 214, then 1, 2, ...
@@ -308,16 +360,30 @@ void register_geometry(std::vector<IoReg>& regs) {
     }, nullptr, true);
     // The results the game can read (GBATEK, DS 3D Status, DS 3D Test commands, DS 3D Matrix Stack): the polygon and vertex counts, the POS_TEST and VEC_TEST results, and the clip and
     // vector matrices as the engine holds them now.
-    add(0x04000604, 4, "RAM_COUNT", [](Machine& m, int, u32) -> u32 { return G(m).engine.polygon_count() | (G(m).engine.vertex_count() << 16); }, nullptr, true);
+    // Each read first runs the commands that have started by now (commands run lazily: advance).
+    add(0x04000604, 4, "RAM_COUNT", [](Machine& m, int, u32) -> u32 {
+        advance(m, m.now);
+        return G(m).engine.polygon_count() | (G(m).engine.vertex_count() << 16);
+    }, nullptr, true);
     for (u32 i = 0; i < 4; ++i)
-        add(0x04000620 + 4 * i, 4, "POS_RESULT", [](Machine& m, int, u32 a) -> u32 { return static_cast<u32>(G(m).engine.pos_result()[(a - 0x04000620) >> 2]); }, nullptr);
+        add(0x04000620 + 4 * i, 4, "POS_RESULT", [](Machine& m, int, u32 a) -> u32 {
+            advance(m, m.now);
+            return static_cast<u32>(G(m).engine.pos_result()[(a - 0x04000620) >> 2]);
+        }, nullptr);
     for (u32 i = 0; i < 3; ++i)
-        add(0x04000630 + 2 * i, 2, "VEC_RESULT", [](Machine& m, int, u32 a) -> u32 { return static_cast<u32>(G(m).engine.vec_result()[(a - 0x04000630) >> 1]) & 0xFFFF; }, nullptr);
+        add(0x04000630 + 2 * i, 2, "VEC_RESULT", [](Machine& m, int, u32 a) -> u32 {
+            advance(m, m.now);
+            return static_cast<u32>(G(m).engine.vec_result()[(a - 0x04000630) >> 1]) & 0xFFFF;
+        }, nullptr);
     for (u32 i = 0; i < 16; ++i)
-        add(0x04000640 + 4 * i, 4, "CLIPMTX_RESULT", [](Machine& m, int, u32 a) -> u32 { return static_cast<u32>(G(m).engine.clip_matrix()[(a - 0x04000640) >> 2]); }, nullptr);
+        add(0x04000640 + 4 * i, 4, "CLIPMTX_RESULT", [](Machine& m, int, u32 a) -> u32 {
+            advance(m, m.now);
+            return static_cast<u32>(G(m).engine.clip_matrix()[(a - 0x04000640) >> 2]);
+        }, nullptr);
     for (u32 i = 0; i < 9; ++i)
         add(0x04000680 + 4 * i, 4, "VECMTX_RESULT", [](Machine& m, int, u32 a) -> u32 {
             static const u8 index[9] = {0, 1, 2, 4, 5, 6, 8, 9, 10};
+            advance(m, m.now);
             return static_cast<u32>(G(m).engine.vector_matrix()[index[(a - 0x04000680) >> 2]]);
         }, nullptr);
     // The 3D engine's write-only controls (GBATEK, DS 3D I/O Map): stored for the renderer (latched at each VBlank: geometry_vblank).
@@ -338,7 +404,10 @@ void register_geometry(std::vector<IoReg>& regs) {
             else add(c.address + off, 2, c.name, nullptr, [](Machine& m, int, u32 a, u32 v) {
                 const u16 h = static_cast<u16>(v);
                 std::memcpy(&G(m).control[(a - 0x04000000) & 0x3FF], &h, 2);
-                if (a == 0x04000610) G(m).engine.set_zero_dot_w_limit(((h & 0x7FFFu) * 0x200u) + 0x1FFu);   // DISP_1DOT_DEPTH: the W above which a zero-dot polygon is dropped
+                if (a == 0x04000610) {
+                    advance(m, m.now);   // the commands already started used the old limit
+                    G(m).engine.set_zero_dot_w_limit(((h & 0x7FFFu) * 0x200u) + 0x1FFu);
+                }   // DISP_1DOT_DEPTH: the W above which a zero-dot polygon is dropped
             });
         }
 }

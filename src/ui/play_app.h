@@ -46,7 +46,8 @@ struct PlayArgs {
     bool vk_validation = false;         // --vk-validation: the Khronos validation layer on the whole Vulkan device (composer, ring and presenter), counted in data/local/reports/nintendogs.json
     bool hidden = false;                // --hidden: the window is not shown (tests that only record)
     int overlay_page = -1;              // --overlay-page N: open the settings overlay on page N (0-8) at the start (screenshots and tests)
-    int overlay_hold_ms = 0;            // --overlay-hold MS: close it again after MS host milliseconds (a test of the pause: the report says which VBlanks it was open between)
+    int overlay_hold_ms = 0;            // --overlay-hold MS: close it again after MS host milliseconds (the report says which VBlanks it was open between: the game keeps running)
+    int scale = 0;                      // --scale N: the internal resolution of the 3D image for this run (1-4; not saved; 0: the settings')
 };
 
 int play_main(const InstallPaths& paths, const PlayArgs& args);

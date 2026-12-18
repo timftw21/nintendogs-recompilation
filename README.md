@@ -1,140 +1,215 @@
-# Nintendogs: Best Friends recompilation
+<p align="center">
+  <img src="resources/nintendogs.png" alt="Project icon, an orange paw print" width="128">
+</p>
 
-An unofficial, native, ahead-of-time recompilation of the Nintendo DS game
-*Nintendogs* (the "Best Friends" USA cartridge) for Windows x64, and later
-Linux x86-64. It aims for the original gameplay, timing, sound and look on
-both screens, with the touch screen driven by the mouse and the microphone by
-your PC's microphone. This fan project is independent of Nintendo.
+<h1 align="center">Nintendogs: Best Friends Recompilation</h1>
 
-**There are no game downloads.** You build the game yourself from your own
-dump of the cartridge. Game files and compiled game code are never distributed
-here.
+<p align="center">
+  <strong>An unofficial native PC version of the Nintendo DS game</strong>
+</p>
 
-**Early development.** Steps 1 to 4 are done and step 5 has begun: the game boots and plays in a window with both screens, buttons, the stylus (mouse, touch screen, pen or
-gamepad), saves and the clock. **There is no sound yet** (step 5, phase 2) and no settings screen (phase 3: the layout, keys and cursor are keys and a settings file for now). What the
-game contains is in [knowledge/](knowledge/README.md). [DESIGN.txt](DESIGN.txt) holds the design and the implementation order.
+<p align="center">
+  <em>From the creator of the <a href="https://github.com/timftw21/switchTTYD-recompilation">Paper Mario: The Thousand-Year Door</a>, <a href="https://github.com/timftw21/burnout2-recompilation">Burnout 2</a>, <a href="https://github.com/timftw21/scoobymm-recompilation">Scooby-Doo! Mystery Mayhem</a> and <a href="https://github.com/timftw21/smbd-recompilation">Super Monkey Ball Deluxe</a> recompilations.</em>
+</p>
 
-## Requirements (Windows x64)
+This project is an unofficial native version of the Nintendo DS game *Nintendogs* (the "Best Friends" USA cartridge) for Windows x64, with Linux x86-64 to follow. It aims for the original gameplay, timing, sound and look on both screens. Your mouse is the stylus and your PC's microphone is the DS microphone. Optional enhancements are available. This fan project is independent of Nintendo.
 
-- Clang/LLVM 23 or newer (the build checks), installed in its default folder or
-  on `PATH`
-- Visual Studio 2022 or newer with the C++ build tools (for the MSVC runtime
-  and the Windows SDK), and CMake and Ninja (Visual Studio's own are found)
-- The Vulkan SDK 1.4.357 or newer (`VULKAN_SDK` set; the build compiles its
-  shaders with its glslc) and a Vulkan 1.3 GPU with 64-bit shader integers
-- Your dump of *Nintendogs: Best Friends* (USA), game code AD5E: a `.nds` file,
-  either the full 256 Mbit dump or a trimmed copy
+**There are no game downloads.** You build the game yourself from your own dump of the cartridge. Game files and compiled game code are never distributed here. See [Legal](#legal).
 
-## Building
+**Early development.** The game boots, lets you choose your first puppy, plays and saves. Only the start of the game has been checked in detail, so expect bugs and stops further in.
 
-1. Put the `.nds` file in the `Nintendogs - Best Friends` folder.
-2. Run `Install.cmd`. It builds `nintendogs-tool`, checks its own code
-   (`selftest`), verifies and unpacks your ROM into `data\local` (`extract`)
-   and records what the game contains (`census`). Each step's report is in
-   `data\local\reports`.
+[Build instructions](#building-the-game-windows-x64) · [Updating an existing installation](#updating-an-existing-installation) · [Controls](#controls)
 
-`Install.cmd` names the problem in plain words when the ROM is not the
-supported one: another game, another revision, an incomplete dump or one with
-an encrypted secure area.
+## What's new
 
-## Playing
+- **Internal resolution.** Open **F1 → Enhancements**, turn **Original** off and choose 2×, 3× or 4×. The 3D scenes render at up to 1024×768 per screen, while 2D graphics stay as they were.
+- **Performance.** The 3D renderer now draws every scanline in parallel on the graphics card, cutting its time from about 4 ms to 0.4 ms a frame at native resolution. Geometry commands are processed in batches, and the emulation uses about a quarter less CPU time.
+- **Settings.** The settings window has a new look, with its pages listed down the left side and shorter descriptions.
+- **Project icon.** The game's window and executable now show a paw print.
 
-After `Install.cmd` has built everything and unpacked your game, `Play.cmd` opens it in a window (`Play.cmd --help` lists the options). The first start takes a few seconds while the game
-is prepared. The window shows the two screens one above the other; close it to quit.
+## AI disclosure
 
-**Buttons.** Keyboard, the preset "labels": arrows = D-pad, X = A, Z = B, S = X, A = Y, Q = L, W = R, Return = Start, Backspace = Select. The preset "positional" (`buttons.keyboard_layout` in
-`data\user\settings.json`) puts the D-pad on WASD and the face buttons on I J K L as the DS's diamond (L = A, K = B, I = X, J = Y), U and O are the shoulders. A gamepad: D-pad or left stick, the face
-buttons by position (east is A, as on the DS) or, with `buttons.gamepad_layout` "labels", by their printed letters; shoulders = L and R, Start and Back = Start and Select.
-
-**The stylus.** Press the left mouse button over the bottom screen; drag to move it; past the edge it stays on the edge while you hold. A touch screen or a pen works the same. With a gamepad
-the right stick moves a pointer over the bottom screen (faster the further you push), either trigger presses, a click of the right stick recentres it. The stylus is drawn over the screen and
-hides after three idle seconds.
-
-**The settings (F1).** F1, or a gamepad's Back and Start together (or its Guide button), opens the settings over the game and pauses it: display and screen layout, touch and the cursor,
-the microphone (device, gain with a live meter, noise gate, push-to-talk, recording voice clips), sound, the controls (every DS button, the lid, blow and push-to-talk on the keyboard
-and on a gamepad), your DS profile (name, birthday, favourite colour, language: used at the next start, with a Restart button) and the game's clock, importing and exporting the save,
-enhancements, and an advanced view. Use the mouse, or the arrow keys and Enter (a gamepad's D-pad and A); Page Up and Page Down (or the shoulder buttons) change the page; Escape (B)
-or F1 closes it. Changes apply at once and are saved.
-
-**Keys while playing.**
-
-| Key | What it does |
-|---|---|
-| F1 | the settings (above) |
-| F2 | pause the game's clock (the real-time clock keeps going) |
-| F3 | next layout: vertical, horizontal, focus, single, separate windows |
-| F4 | close or open the lid (rebind it in the settings) |
-| F5 | swap which screen is the large one (focus), the shown one (single) or the left one (horizontal) |
-| F6 | rotate the picture a quarter turn |
-| F7 | next filter: nearest, sharp bilinear, bilinear |
-| F8 | whole-number scaling on or off (Ctrl+F8: VSync on or off) |
-| F9 | debug: capture the next frame in `data\local\debug` (every line, layer and polygon; `nintendogs-tool frame <folder>` reads it) |
-| F10 | debug: capture 5 seconds of performance in `data\local\debug` |
-| F11 | full screen |
-| F12 | screenshot of both screens, 256x384, in `data\user\screenshots` |
-| [ and ] | gap between the screens, 2 pixels at a time |
-| V | push-to-talk: hold it while you speak (on by default; `microphone.push_to_talk`) |
-| B | hold to blow. A blue wind icon appears in the top right while you hold the key or bound controller button. |
-
-Everything above is kept in `data\user\settings.json`, which you may edit while the game is closed (a wrong value is an error that names it; delete the file to start again).
-
-**Saves.** The game's save is a plain 256 KiB `.sav` in `data\user\save\nintendogs.sav`, the same format flash carts and emulators use, written as soon as the game finishes saving. The
-Saves page imports one (the current save is kept as `nintendogs.sav.bak` and the game restarts) or exports a copy. **The clock.** The game sees your PC's local time, as a DS shows the
-time where you are; the Profile and clock page (or `clock.offset_seconds` in the settings) shifts it, at once.
-
-**Sound.** The game's sound plays on your default output device; F2 mutes it with the pause. `audio.volume` (0 to 1), `audio.enabled` and `audio.latency_ms` (how much sound is kept ready, 60 by
-default; raise it if you hear gaps) are in the settings. `Play.cmd --no-audio` starts without a device.
-
-**The microphone.** Nintendogs listens for your puppy's name, the commands you teach it and (for the bubble blower) blowing. The game starts listening as soon as you reach the kennel, and the
-window opens your recording device **only while the game is listening and you hold V** (push-to-talk); a red microphone disc in the top right corner of the window shows whenever your microphone is being captured, and
-nothing is written to disk (no audio, ever, except the clips you put in `data\user\mic` yourself). Settings (`"microphone"` in `data\user\settings.json`):
-
-| Setting | Meaning |
-|---|---|
-| `enabled` | `false` never opens the microphone (the game hears silence; the keys below still work) |
-| `device` | part of a recording device's name (empty: the default device) |
-| `gain` | input gain, a factor on what your microphone delivers (1 by default, up to 16): raise it if the dog does not hear you, lower it if the diagnostic reports clipping |
-| `gate` | noise gate, 0 to 1 (0, off, by default): 10 ms blocks quieter than this fraction of full scale read as silence; try 0.02 in a noisy room |
-| `push_to_talk` | `true` (the default): the microphone is open (and the game hears you) only while the push-to-talk key is held; a grey disc shows the game is waiting. `false` opens it whenever the game listens, which is most of a session |
-| `push_to_talk_key` | `"V"` by default (SDL key names) |
-| `blow_key` | Hold **B** (default) to use the Bubble Blower. This works with the microphone off and **V** released. |
-| `blow_level` | Strength of the simulated breath. The default of `0.5` produces sustained bubbles. The slider covers `0.25` to `1.0`. Lower values in older settings files may be too quiet for the game. |
-| `clips` | e.g. `{"1": "name.wav"}`: pressing the key plays that 16-bit WAV from `data\user\mic` into the microphone, so the game hears the same samples each time |
-| `diagnostic` | `true` (or start with `Play.cmd --mic-diagnostic`): writes `data\user\mic-diagnostic.json` when you quit: when the device opened and closed, samples delivered, peak and RMS level for every second, clipped samples, gate activity and what the game read. Levels and counts only, no audio |
-
-Train a command and use it with the same gain (the game learns the sound as it arrives). To try it: play to the kennel (the game starts sampling about 19 seconds after start; the grey disc appears), hold V, speak, and watch
-the red disc; with the diagnostic on, the report's per-second peaks should follow your voice. `Play.cmd --no-mic` never touches the microphone.
-
-## Tools
-
-`build\release\nintendogs-tool.exe <command>` runs one step at a time. Every
-command prints a JSON report and exits 0 on success, 1 when a check fails or
-the input is unsupported, 2 on a usage error and 3 on an internal error.
-
-| Command | What it does |
-|---|---|
-| `selftest` | checks hashing, CRCs, decompression, the ARM/Thumb decoder and the register names against known answers |
-| `verify` | checks the ROM without writing anything |
-| `extract` | verifies, then unpacks the binaries, overlays and NitroFS and records the layout in `knowledge/` |
-| `census` | explores both CPUs' code and counts instructions, functions, SWIs, I/O registers, assets, textures and sounds into `knowledge/` |
-| `inspect arm9 <address>` | which image holds an address, its memory region or register, and its disassembly |
-| `recompile --stage all` | translates every reached instruction of both CPUs into C++ in `data/local/generated/`; the next build compiles it into the tool |
-| `recompile --stage tests` | writes the CPU test functions to `data/local/generated_tests/` |
-| `cpu --smoke`, `--unicorn`, `--unicorn-functions` | checks the translated CPU against the host and against Unicorn (build it first with `third_party\unicorn\build.cmd`) |
-| `boot --plan` | the static boot path on both CPUs and the hardware it reaches |
-| `run --frames n` | runs the game headless on the native DS machine, rendering both screens offscreen (`--screenshots`, `--script`, `--save file.sav`, `--touch-trace`, `--check-video` and more: see AGENTS.md) |
-| `gx --check`, `gx --geometry` | checks the GPU renderer against the CPU reference renderer, and the geometry engine's arithmetic |
-| `compare`, `replay`, `frame` | compares screenshots with references, re-renders snapshots, and takes captured frames apart |
-| `touch --sweep` | puts the stylus on every pixel of the touch screen and checks that the game's own translated touch conversion gives the pixel back |
-| `sound --check` | replays the game's sound register writes through our mixer and through melonDS's and checks that the output is the same, sample for sample (`tests\sound-check.cmd`) |
-| `audio` | renders and analyses sound offline, makes synthetic test clips for the microphone (`--make-clip`), and writes what the game read from the microphone (`--mic`) |
-
-The tests in `tests\` play the game against melonDS 1.1 (`first-set.cmd`: the first 43 reference scenes; `shared-save.cmd`: both emulators started from one save with a dog), check
-saving (`saves.cmd`), the window's live input (`inject.cmd`) and the sound (`sound-check.cmd`).
+OpenAI Codex and Anthropic Claude have assisted with development and research. Changes are checked using CPU checks against the Unicorn reference emulator, comparisons between the graphics card's renderer and a CPU reference renderer, scripted gameplay compared frame by frame with melonDS, and frame and performance captures. Those checks establish specific results, rather than complete game compatibility.
 
 ## Legal
 
-This project contains no Nintendo code or assets. Use it only with a game you
-own and dumped yourself. The project's own code is licensed under the GNU GPL,
-version 3 or later ([LICENSE](LICENSE)); third-party components keep their
-own licences ([THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)).
+This section describes the project's policy. It is not legal advice, and you are responsible for following the laws where you live.
+
+- **Not affiliated with Nintendo.** This is an unofficial fan project, not affiliated with, endorsed or sponsored by Nintendo Co., Ltd. *Nintendo*, *Nintendo DS* and *Nintendogs* are trademarks of Nintendo. Their names appear here only to identify the game this project works with. The project icon is original artwork.
+- **No game content in this repository.** It holds original source code, third-party libraries under their own licenses, and factual records about the supported cartridge, used to verify your dump and work with it. These records are file names, sizes, hashes, addresses and instruction statistics. Apart from the screenshots in this README, the repository contains no game code, graphics, sound, text or firmware.
+- **You need your own copy.** You must own the game cartridge and dump it yourself. Everything made from your copy, including the unpacked files in the `data\local` folder and the compiled game in the `build` folder, stays on your machine.
+- **Nothing made from the game is shared.** A build contains code translated from the game, so this project never distributes builds, and you should not share yours. Do not share your `data\local` or `build` folders or your ROM either.
+- **No piracy.** Issues and pull requests that ask for, include or link to game files, ROMs, firmware or builds will be closed. This project does not help anyone obtain the game in any way other than buying it.
+- **Rights holders:** if you have a concern about this repository, please open an issue or contact the owner through GitHub, and it will be addressed promptly.
+
+## Screenshots
+
+Captured at 4× internal resolution.
+
+| The Kennel | Choosing a Puppy |
+| :---: | :---: |
+| [<img src="resources/screenshots/kennel-door.jpg" alt="The kennel's front door with the Please knock! bubble on the touch screen" width="400">](resources/screenshots/kennel-door.jpg) | [<img src="resources/screenshots/choosing-a-puppy.jpg" alt="Three Miniature Dachshund puppies on the kennel lawn, with the breed's description on the touch screen" width="400">](resources/screenshots/choosing-a-puppy.jpg) |
+| **Meeting Your Puppy** | **Home** |
+| [<img src="resources/screenshots/puppy-close-up.jpg" alt="A close-up of a Miniature Dachshund puppy, with its price and personality on the touch screen" width="400">](resources/screenshots/puppy-close-up.jpg) | [<img src="resources/screenshots/home.jpg" alt="The puppy sitting in the living room, with the Home menu on the touch screen" width="400">](resources/screenshots/home.jpg) |
+
+## Current status
+
+### Known issues
+
+- Only the start of the game has been checked in detail. Walks, shopping, contests and Bark Mode have barely been played.
+- Voice commands depend on your microphone and its gain. The thresholds the game uses to recognise speech and blowing have not been identified yet.
+- Sound is close to the DS but not yet proven identical to it.
+
+### What works
+
+- Startup, the logos, the kennel, choosing and buying your first puppy, and the first scenes at home. These match melonDS frame for frame at native resolution (43 of 43 reference scenes).
+- Both screens on Vulkan with vertical, horizontal, focus, single-screen and separate-window layouts, rotation and three filters.
+- The stylus by mouse, touch screen, pen or controller, and buttons by keyboard or controller, all rebindable.
+- Saving and loading. Saves are plain `.sav` files that flash carts and emulators also use, and an interrupted save never leaves a half-written file.
+- The real-time clock, the game's sound and the microphone, with push-to-talk, a blow key and recorded voice clips.
+- Enhancements: 1× to 4× internal resolution for 3D.
+- Frame captures and performance captures for bug reports.
+
+### What still needs work
+
+- Testing the rest of the game.
+- A setup program that installs the build tools.
+- More enhancements: widescreen 3D, pacing matched to your monitor, instant loading, LCD colour and network Bark Mode.
+- Linux x86-64. Windows comes first; macOS is undecided.
+
+## Building the game (Windows x64)
+
+### What you need
+
+- **Your own dump of *Nintendogs: Best Friends* (USA)**, game code AD5E: a `.nds` file, either the full 256 Mbit dump or a trimmed copy. Other games and revisions are refused.
+- Windows x64.
+- Visual Studio 2022 or newer with the C++ build tools and the Windows SDK.
+- Clang/LLVM 23 or newer, installed in its default folder or on `PATH`.
+- CMake and Ninja. Visual Studio's CMake tools include both.
+- The Vulkan SDK 1.4.357 or newer, with `VULKAN_SDK` set. Its installer sets it.
+- Git.
+- A graphics card and driver with Vulkan 1.3 and 64-bit shader integers, for example a recent NVIDIA GeForce or AMD Radeon.
+
+### Steps
+
+Install the tools, then clone the repository and run these from its folder in PowerShell:
+
+```powershell
+git clone https://github.com/timftw21/nintendogs-recompilation.git
+cd nintendogs-recompilation
+```
+
+1. Put your `.nds` file in the `Nintendogs - Best Friends` folder.
+2. Run `.\Install.cmd`.
+3. Run `.\Play.cmd` to start the game.
+
+Install.cmd does the following:
+
+1. Builds the tools and checks them.
+2. Checks your ROM against the supported cartridge's hashes.
+3. Unpacks the game into the `data\local` folder.
+4. Translates both of the DS's processors' code to C++ and compiles it.
+
+The compile is the longest step. Your ROM is never modified. If something is wrong, Install.cmd stops and says what in plain words, for example another game, another revision, an incomplete dump or one with an encrypted secure area.
+
+### Updating an existing installation
+
+1. Close the game and back up `data\user`, which holds your save and settings.
+2. Run `git pull --ff-only` in the source folder.
+3. Run `.\Install.cmd` again to rebuild the game, then start it with `.\Play.cmd`. The rebuild keeps your save and settings.
+
+## Game settings
+
+Press **F1**, or **Back** and **Start** together (or the **Guide** button) on a controller, to open the settings. The game keeps running behind them but takes no input. Changes apply at once and save automatically to `data\user\settings.json`.
+
+- **Display:** full screen, the display to use, vertical sync, the screen layout, rotation, the gap between the screens, integer scaling and filtering.
+- **Touch:** the cursor's look, when it hides, whether the mouse stays on the touch screen, and the controller pointer's speed.
+- **Microphone:** the device, a live level meter, gain, noise gate, push-to-talk, the blow key and voice clips.
+- **Audio:** sound on or off, volume, the output device and latency.
+- **Controls:** keyboard and controller presets, and every DS button, the lid, blow and push-to-talk on both.
+- **Profile:** your DS owner name, birthday, favourite colour and language (applied after a restart), and the game's clock.
+- **Saves:** import or export a `.sav`. Importing keeps your current save as `nintendogs.sav.bak` and restarts the game.
+- **Enhancements:** off by default, and all of them stay off while **Original** is on.
+  - **Internal resolution:** 1× (256×192, the original), 2×, 3× or 4× (1024×768) for 3D scenes. Text, menus and other 2D graphics stay at the DS's resolution.
+- **Advanced:** live diagnostics, input recording, debug captures and restoring every default.
+
+Use the mouse, or the arrow keys and Enter (a controller's D-pad and A). Page Up and Page Down (or the shoulder buttons) change the page, and Escape (B) or F1 closes the settings. The buttons at the bottom restart or quit the game.
+
+## Controls
+
+The mouse is the stylus: press the left button over the bottom screen and drag. Past the edge, the stylus stays on the edge while you hold the button. A touch screen or pen works the same way. On a controller, the right stick moves a pointer over the bottom screen, either trigger presses it and clicking the stick recentres it.
+
+Controllers use the DS's button positions: the right face button is **A** and the bottom one is **B**. The keyboard has two presets, **Letters** (the default) and **Positional**.
+
+| DS | Keyboard (Letters) | Keyboard (Positional) |
+| --- | --- | --- |
+| D-pad | Arrow keys | W / A / S / D |
+| A / B / X / Y | X / Z / S / A | L / K / I / J |
+| L / R | Q / W | U / O |
+| Start / Select | Enter / Backspace | Enter / Backspace |
+| Lid | F4 | F4 |
+| Blow into the microphone | Hold B | Hold B |
+| Push-to-talk | Hold V | Hold V |
+
+| Key | What it does |
+| --- | --- |
+| F1 | Open the settings |
+| F2 | Pause the game (the real-time clock keeps going) |
+| F3 | Next layout: vertical, horizontal, focus, single, separate windows |
+| F5 | Swap which screen is large, shown or on the left |
+| F6 | Rotate the picture a quarter turn |
+| F7 | Next filter: nearest, sharp bilinear, bilinear |
+| F8 | Integer scaling on or off (Ctrl+F8: vertical sync) |
+| F9 | Capture a frame for a bug report |
+| F10 | Record 5 seconds of performance |
+| F11 | Full screen |
+| F12 | Screenshot of both screens in `data\user\screenshots` |
+| [ and ] | Change the gap between the screens |
+
+Change bindings in **Controls**.
+
+### The microphone
+
+Nintendogs listens for your puppy's name, the commands you teach it and, for the Bubble Blower, your breath. The game opens your microphone **only while it is listening and you hold V** (push-to-talk, on by default). A red disc in the window's top right corner shows whenever your microphone is being captured, and a grey one shows that the game is waiting for push-to-talk. Nothing is ever written to disk except the voice clips you record yourself.
+
+Teach and use a command at the same gain, because the game learns the sound as it arrives. Hold **B** to blow without speaking into the microphone. `.\Play.cmd --no-mic` never opens the microphone.
+
+## Saves and bug reports
+
+The game's save is a plain 256 KiB `.sav` in `data\user\save\nintendogs.sav`, written as soon as the game finishes saving. Settings are in `data\user\settings.json`. **Back up the whole `data\user` folder.** The game's clock follows your PC's local time, as a DS shows the time where you are. **F1 → Profile** can shift it.
+
+F9 and F10 write into `data\local\debug`. To report a rendering bug, point the mouse at the wrong pixel and press F9: it writes a frame capture folder that `nintendogs-tool frame <folder>` reads. To report a slowdown, press F10 while it happens: it writes a `perf_*.json` report of frame times and hot spots, which you can attach to an issue. A frame capture holds pieces of the game's graphics, so never attach it; describe what you see instead.
+
+## Development and credits
+
+The game's code is translated ahead of time into native C++23 and compiled with Clang: the ARM9 program with all 30 overlays and the ARM7 program, in ARM and Thumb. There is no CPU emulator or interpreter at run time. The DS's hardware, its BIOS calls and the link between its two processors are implemented natively. The 2D engines, display capture and the 3D renderer run as Vulkan compute shaders that equal a CPU reference renderer bit for bit at native resolution, and the 16 sound channels are mixed natively at the DS's own 32,728.5 Hz.
+
+- SDL3: the window, input, controllers, audio output and the microphone.
+- Dear ImGui: the settings.
+- Vulkan, volk, the Vulkan Memory Allocator and the SPIR-V headers: rendering.
+- stb_image and stb_image_write: screenshots.
+- LLVM: disassembly for offline analysis.
+- Unicorn: the reference that the translated CPU code is checked against.
+- GBATEK and melonDS: public documentation and a reference implementation of the DS's hardware, used as research references and for frame-by-frame comparisons.
+
+`build\release\nintendogs-tool.exe <command>` runs one step at a time. Every command prints a JSON report (also saved in `data\local\reports`) and exits with 0 on success, 1 when a check fails, 2 on a usage error and 3 on an internal error.
+
+| Command | What it does |
+| --- | --- |
+| `selftest` | checks hashing, CRCs, decompression, the ARM/Thumb decoder, the settings and the overlay against known answers |
+| `verify`, `extract`, `census` | checks the ROM, unpacks it into `data\local` and records what the game contains in `knowledge/` |
+| `inspect arm9 <address>` | shows which image holds an address, its memory region or register, and its disassembly |
+| `recompile --stage all` | translates every reached instruction of both CPUs into C++; the next build compiles it |
+| `cpu --smoke`, `--unicorn` | checks the translated CPU against the host and against Unicorn |
+| `run --frames n` | runs the game headless (`--script`, `--save file.sav`, `--screenshots`, `--check-video`, `--scale 1-4`, `--profile` and more) |
+| `gx --check` | checks the GPU renderer against the CPU reference renderer |
+| `compare`, `replay`, `frame` | compares screenshots, re-renders snapshots and takes captured frames apart |
+| `touch --sweep`, `sound --check`, `audio` | checks the touch calibration on every pixel, the sound mixer against melonDS's, and the microphone path |
+
+The tests in `tests\` play the game against melonDS 1.1 (`first-set.cmd`, `shared-save.cmd`) and check saving (`saves.cmd`), live input (`inject.cmd`) and sound (`sound-check.cmd`).
+
+See [DESIGN.txt](DESIGN.txt), the [research notes](knowledge/README.md) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for the requirements, evidence and dependency notices. ROMs, extracted game files, generated game sources, saves and local diagnostics are intentionally excluded from this repository.
+
+## License
+
+This project's source code is licensed under the [GNU General Public License](LICENSE), version 3 or (at your option) any later version (GPL-3.0-or-later). Third-party components keep their own licenses, listed in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). The license does not cover Nintendogs itself or any of its game files, which remain the property of Nintendo and are not distributed here.

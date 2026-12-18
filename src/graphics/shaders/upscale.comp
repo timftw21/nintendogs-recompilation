@@ -1,0 +1,61 @@
+#version 450
+// The internal resolution enhancement's last pass: both screens at 256*scale x 192*scale. Every finer pixel repeats its native pixel, except where the 3D layer is engine A's top layer
+// (compose.comp records those pixels): there the finer 3D image (r3d_final.comp) goes through the same rules the composer applied to the native one: the 3D layer's alpha blend
+// with the layer beneath, the blend and brightness effects, then the master brightness. At the top-left finer pixel of each native pixel the result is the native pixel itself.
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+#include "ppu_common.glsl"
+
+layout(set = 0, binding = 12, std430) readonly buffer R3dOutHiBuf { uint r3dOutHi[]; };
+
+// melonDS GPU2D_Soft.h ColorBlend5, as compose.comp's.
+uint blend5(uint a, uint b, uint alpha) {
+    uint eva = alpha + 1u, evb = 32u - eva;
+    if (eva == 32u) return a;
+    uint o = 0u;
+    for (uint i = 0u; i < 3u; ++i) o |= min(63u, (chan(a, i) * eva + chan(b, i) * evb + 0x10u) >> 5) << (8u * i);
+    return o;
+}
+
+void main() {
+    uint s = pc.scale;
+    uint rw = 256u * s, rh = 192u * s;
+    uint X = gl_GlobalInvocationID.x, Y = gl_GlobalInvocationID.y, screen = gl_GlobalInvocationID.z;
+    if (X >= rw || Y >= rh || screen > 1u) return;
+    uint x = X / s, y = Y / s;
+    uint native = outPixels[screen * 49152u + y * 256u + x];
+    uint out_ = native;
+    // The engine shown on this screen at this line (POWCNT1 bit 15 puts engine A on top).
+    bool aOnTop = (lineInfo[y].w & 0x8000u) != 0u;
+    uint engine = screen ^ (aOnTop ? 0u : 1u);
+    if (engine == 0u) {
+        uint i = (y * 256u + x) * 3u;
+        uint info0 = upscaleInfo[i];
+        if ((info0 >> 31) != 0u) {
+            uint c3 = r3dOutHi[Y * rw + X];
+            uint alpha3d = c3 >> 24;
+            uint c;
+            if (alpha3d == 0u) {
+                c = upscaleInfo[i + 1u];
+            } else {
+                uint colour0 = c3 & 0xFFFFFFu, colour1 = info0 & 0xFFFFFFu;
+                bool target2 = ((info0 >> 24) & 1u) != 0u, control = ((info0 >> 25) & 1u) != 0u, target1 = ((info0 >> 28) & 1u) != 0u;
+                uint effect = (info0 >> 26) & 3u, info2 = upscaleInfo[i + 2u];
+                uint eva = info2 & 0x1Fu, evb = (info2 >> 5) & 0x1Fu, evy = (info2 >> 10) & 0x1Fu;
+                c = colour0;
+                if (target2) {
+                    c = blend5(colour0, colour1, alpha3d);
+                } else if (control) {
+                    if (effect == 1u) {
+                        if (target1 && target2) c = blendColours(colour0, colour1, eva, evb);
+                    } else if (effect >= 2u) {
+                        if (target1) c = brightnessEffect(colour0, effect - 1u, evy, false);
+                    }
+                }
+            }
+            out_ = displayPixel(c, 1u, LR(0u, y, LW_MASTERBRIGHT));
+        }
+    }
+    hiScreens[screen * rw * rh + Y * rw + X] = out_;
+}

@@ -69,6 +69,8 @@ public:
     bool recording() const { return recording_.load(std::memory_order_relaxed); }
     float recorded_seconds() const { return static_cast<float>(rec_count_.load(std::memory_order_relaxed)) / static_cast<float>(kRate); }
     std::string last_error() const { return open_failed_ ? last_error_ : std::string{}; }
+    // While the settings overlay is open the game takes no input: it reads silence even when a clip recording holds the device open.
+    void set_game_muted(bool muted) { game_muted_.store(muted, std::memory_order_release); }
 
     void finish(double host_seconds);                   // closes the device (main thread)
     void report(JsonWriter& json) const;                // main thread, after finish: the diagnostic report
@@ -90,7 +92,7 @@ private:
     std::unique_ptr<MicBackend> backend_;
     Config config_;
     std::atomic<float> gain_{1.0f}, gate_{0.0f};
-    std::atomic<bool> open_{false};
+    std::atomic<bool> open_{false}, game_muted_{false};
     std::atomic<u32> generation_{0};
     bool game_sampling_ = false;
     double last_update_ = 0;

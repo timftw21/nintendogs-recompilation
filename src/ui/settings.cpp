@@ -107,7 +107,7 @@ std::u16string utf16_nickname(const std::string& s, size_t limit) {
 std::string restart_reason(const Settings& a, const Settings& b) {
     const ProfileSettings &p = a.profile, &q = b.profile;
     if (p.nickname != q.nickname || p.birth_month != q.birth_month || p.birth_day != q.birth_day || p.colour != q.colour || p.language != q.language)
-        return "the owner profile is read when the game starts";
+        return "Restart to apply the owner profile.";
     return {};
 }
 
@@ -192,7 +192,7 @@ std::string settings_to_json(const Settings& s) {
     j.key("screenshots").begin_object().field("singles", s.screenshot_singles).end_object();
     j.key("profile").begin_object().field("nickname", s.profile.nickname).field("birth_month", s.profile.birth_month).field("birth_day", s.profile.birth_day);
     j.field("colour", s.profile.colour).field("language", s.profile.language).end_object();
-    j.key("enhancements").begin_object().field("original", s.original).end_object();
+    j.key("enhancements").begin_object().field("original", s.original).field("render_scale", s.render_scale).end_object();
     j.end_object();
     return j.text() + "\n";
 }
@@ -331,6 +331,7 @@ Settings settings_from_json(std::string_view text) {
     if (const JsonValue* e = root.find("enhancements")) {
         if (e->kind != JsonValue::Kind::object) fail("settings: enhancements must be an object");
         s.original = get_bool(*e, "original", true, "enhancements.original");
+        s.render_scale = static_cast<int>(get_integer(*e, "render_scale", 1, "enhancements.render_scale", 1, 4));
     }
     return s;
 }

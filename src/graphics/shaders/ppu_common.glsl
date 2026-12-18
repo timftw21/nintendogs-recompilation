@@ -29,12 +29,16 @@ layout(set = 0, binding = 8, std430) readonly buffer MmemBuf { uint mmem[]; };
 #define R3D_OUT_QUALIFIER readonly
 #endif
 layout(set = 0, binding = 15, std430) R3D_OUT_QUALIFIER buffer R3dOutBuf { uint r3dOut[]; };
+// At an internal resolution above 1: three words for each of engine A's pixels that tell the upscale pass how the 3D layer entered it (compose.comp), and the finer screens it writes.
+layout(set = 0, binding = 16, std430) buffer UpscaleInfoBuf { uint upscaleInfo[]; };
+layout(set = 0, binding = 17, std430) buffer HiScreensBuf { uint hiScreens[]; };
 
 layout(push_constant) uniform Params {
     uint dispcapcnt;   // DISPCAPCNT at line 0
     uint capture;      // the capture runs this frame
     uint hasMmem;      // the frame carries main memory display FIFO data
     uint firstLine;
+    uint scale;        // the internal resolution enhancement (1 native, up to 4): above 1 the composer records what the upscale pass needs
 } pc;
 
 const uint kRegionPages[10] = uint[10](32u, 16u, 8u, 8u, 2u, 1u, 2u, 1u, 32u, 8u);

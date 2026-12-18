@@ -13,6 +13,7 @@
 
 #include "common/file.h"
 #include "graphics/vk_device.h"
+#include "ui/overlay.h"
 
 namespace ndogs {
 
@@ -86,12 +87,9 @@ void OverlayLayer::init_platform() {
     io.LogFilename = nullptr;
     // NoMouseCursorChange: the cursor is the main thread's (on Windows a cursor change takes effect only on the window's own thread).
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NoMouseCursorChange;
-    ImGui::StyleColorsDark();
-    ImGuiStyle& style = ImGui::GetStyle();
     const float scale = std::max(SDL_GetWindowDisplayScale(window_), 1.0f);
-    style.WindowRounding = 6.0f, style.FrameRounding = 4.0f, style.GrabRounding = 4.0f, style.TabRounding = 4.0f;
-    style.WindowPadding = ImVec2(14, 12), style.FramePadding = ImVec2(8, 5), style.ItemSpacing = ImVec2(10, 7);
-    style.ScaleAllSizes(scale);
+    apply_overlay_style(scale);
+    ImGuiStyle& style = ImGui::GetStyle();
     style.FontScaleDpi = scale;
     style.FontSizeBase = 17.0f;
     if (const std::filesystem::path font = system_font(); !font.empty()) io.Fonts->AddFontFromFileTTF(font.string().c_str(), 17.0f);

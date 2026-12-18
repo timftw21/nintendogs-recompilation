@@ -276,6 +276,10 @@ if(WIN32)
     endif()
     # The guest address spaces sit at fixed addresses (src/cpu/layout.h), as in nintendogs-tool.
     target_link_options(nintendogs PRIVATE /HIGHENTROPYVA:NO)
+    # The project icon (resources/nintendogs.svg is its source): the executable's first icon, which SDL also gives the window and the taskbar.
+    enable_language(RC)
+    target_sources(nintendogs PRIVATE resources/nintendogs.rc)
+    set_property(SOURCE resources/nintendogs.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/nintendogs.ico")  # the resource compiler's scan misses it
     # SDL3.dll beside the executable.
     add_custom_command(TARGET nintendogs POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl3/bin/SDL3.dll" "$<TARGET_FILE_DIR:nintendogs>")
 endif()

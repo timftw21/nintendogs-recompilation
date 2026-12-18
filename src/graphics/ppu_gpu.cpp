@@ -36,6 +36,9 @@ const uint32_t kR3dLinesSpv[] =
 const uint32_t kR3dFinalSpv[] =
 #include "r3d_final.comp.spv.inc"
     ;
+const uint32_t kUpscaleSpv[] =
+#include "upscale.comp.spv.inc"
+    ;
 
 using Clock = std::chrono::steady_clock;
 double seconds_since(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
@@ -51,10 +54,10 @@ constexpr u32 kScreenWords = video::kWidth * video::kHeight;
 constexpr u32 kOutBytes = 3 * kScreenWords * 4;                         // top, bottom, engine A before brightness
 constexpr u32 kObjBytes = 2 * video::kHeight * video::kWidth * 4;
 constexpr u32 kFlagBytes = 16;
-// The 3D engine's buffers (graphics/shaders/r3d_common.glsl): the colour, depth and attribute planes (258x194 with a border, two layers), the shadow stencil, the polygon list (112 words a
-// polygon), the registers (82 words) and the image the 2D passes read.
-constexpr u32 kR3dBuf = 258 * 194, kR3dPlaneBytes = 2 * kR3dBuf * 4, kR3dStencilBytes = 192 * 256 * 4, kR3dPolyWords = 112, kR3dPolyBytes = gx::kMaxPolygons * kR3dPolyWords * 4,
-              kR3dRegBytes = 96 * 4, kR3dOutBytes = 256 * 192 * 4;
+// The 3D engine's buffers (graphics/shaders/r3d_common.glsl): the colour, depth and attribute planes ((256s+2)x(192s+2) at internal resolution s, with a border, two layers), the
+// polygon list (112 words a polygon), the registers (82 words) and the image the 2D passes read; at a scale above 1 the finer image and what the upscale pass reads and writes.
+constexpr u32 r3d_buf(u32 scale) { return (256 * scale + 2) * (192 * scale + 2); }
+constexpr u32 kR3dPolyWords = 112, kR3dPolyBytes = gx::kMaxPolygons * kR3dPolyWords * 4, kR3dRegBytes = 96 * 4, kR3dOutBytes = 256 * 192 * 4, kUpscaleInfoBytes = 256 * 192 * 3 * 4;
 
 // One frame's upload staging (laid out in this order).
 constexpr u32 kStLines = 0, kStInfo = kStLines + kLineBytes, kStMmem = kStInfo + kInfoBytes, kStPages = kStMmem + kMmemBytes, kStPal = kStPages + kPagesBytes,
@@ -64,24 +67,42 @@ constexpr u32 kRbFlags = 0, kRbOut = kFlagBytes, kRbVram = kRbOut + kOutBytes, k
 
 constexpr u64 kWaitMs = 10000;   // no GPU wait is longer
 
-// A polygon as the shaders read it (graphics/shaders/r3d_common.glsl): 112 words.
-void pack_polygon(const gx::Polygon& p, u32* w) {
+// A polygon as the shaders read it (graphics/shaders/r3d_common.glsl): 112 words. At an internal resolution `scale` above 1 the vertices are placed on the finer grid from their
+// sub-pixel positions, and the top and bottom vertex and Y bounds are found again there with the geometry engine's rules (video/geometry.cpp submit_polygon).
+void pack_polygon(const gx::Polygon& p, u32* w, u32 scale) {
     std::memset(w, 0, kR3dPolyWords * 4);
     const u32 flags = (p.facing_view ? 1u : 0) | (p.translucent ? 2u : 0) | (p.wbuffer ? 4u : 0) | (p.is_shadow ? 8u : 0) | (p.is_shadow_mask ? 16u : 0) | (p.degenerate ? 32u : 0);
+    const u32 n = std::min<u32>(p.nverts, 10);
+    s32 xs[10], ys[10];
+    u32 vtop = p.vtop, vbot = p.vbot;
+    s32 ytop = p.ytop, ybot = p.ybot;
+    for (u32 i = 0; i < n; ++i) {
+        xs[i] = scale == 1 ? p.v[i].x : (p.v[i].hx * static_cast<s32>(scale)) >> 4;
+        ys[i] = scale == 1 ? p.v[i].y : (p.v[i].hy * static_cast<s32>(scale)) >> 4;
+    }
+    if (scale != 1) {
+        s32 xbot = 0;
+        ytop = 192 * static_cast<s32>(scale), ybot = 0, vtop = vbot = 0;
+        for (u32 i = 0; i < n; ++i) {
+            if (ys[i] < ytop) ytop = ys[i], vtop = i;
+            if (ys[i] > ybot || (ys[i] == ybot && xs[i] > xbot)) xbot = xs[i], ybot = ys[i], vbot = i;
+        }
+    }
     w[0] = p.attr, w[1] = p.texparam, w[2] = p.texpal;
-    w[3] = p.nverts | (p.vtop << 8) | (p.vbot << 16) | (flags << 24);
-    w[4] = static_cast<u32>(p.ytop), w[5] = static_cast<u32>(p.ybot), w[6] = static_cast<u32>(p.xtop), w[7] = static_cast<u32>(p.xbot);
-    for (u32 i = 0; i < p.nverts && i < 10; ++i) {
+    w[3] = p.nverts | (vtop << 8) | (vbot << 16) | (flags << 24);
+    w[4] = static_cast<u32>(ytop), w[5] = static_cast<u32>(ybot), w[6] = static_cast<u32>(p.xtop), w[7] = static_cast<u32>(p.xbot);
+    for (u32 i = 0; i < n; ++i) {
         const gx::PolyVertex& v = p.v[i];
         u32* d = w + 16 + 9 * i;
-        d[0] = static_cast<u32>(v.x), d[1] = static_cast<u32>(v.y), d[2] = static_cast<u32>(v.r), d[3] = static_cast<u32>(v.g), d[4] = static_cast<u32>(v.b);
+        d[0] = static_cast<u32>(xs[i]), d[1] = static_cast<u32>(ys[i]), d[2] = static_cast<u32>(v.r), d[3] = static_cast<u32>(v.g), d[4] = static_cast<u32>(v.b);
         d[5] = static_cast<u32>(v.s), d[6] = static_cast<u32>(v.t), d[7] = static_cast<u32>(v.z), d[8] = static_cast<u32>(v.w);
     }
 }
 
 struct PushConstants {
-    u32 dispcapcnt, capture, has_mmem, first_line;
+    u32 dispcapcnt, capture, has_mmem, first_line, scale;
 };
+constexpr u32 kBindings = 18;
 
 void full_barrier(VkCommandBuffer cmd) {
     VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
@@ -139,10 +160,14 @@ struct GpuComposer::Impl {
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     VkDescriptorSet set = VK_NULL_HANDLE;
-    VkPipeline sprites = VK_NULL_HANDLE, compose = VK_NULL_HANDLE, capture = VK_NULL_HANDLE, r3d_clear = VK_NULL_HANDLE, r3d_lines = VK_NULL_HANDLE, r3d_final = VK_NULL_HANDLE;
+    VkPipeline sprites = VK_NULL_HANDLE, compose = VK_NULL_HANDLE, capture = VK_NULL_HANDLE, upscale = VK_NULL_HANDLE;
+    // The 3D passes for each internal resolution (index scale - 1; graphics/shaders/r3d_common.glsl SCALE).
+    VkPipeline r3d_clear[PresentRing::kMaxScale] = {}, r3d_lines[PresentRing::kMaxScale] = {}, r3d_final[PresentRing::kMaxScale] = {};
+    u32 max_scale = 1, fixed_scale = 1;
     Buffer vram, pal_oam, lines, pages, info, mmem, out, obj, flags;
-    Buffer r3d_color, r3d_depth, r3d_attr, r3d_stencil, r3d_polys, r3d_regs, r3d_out;
+    Buffer r3d_color, r3d_depth, r3d_attr, r3d_out_hi, r3d_polys, r3d_regs, r3d_out, upscale_info, hi_screens;
     std::shared_ptr<const std::vector<gx::Polygon>> uploaded_polys;   // the list the device holds (identity: a new swap is a new list)
+    u32 uploaded_scale = 0;                                            // the internal resolution it was packed for
     u64 polygon_uploads = 0, frames_3d = 0, frames_3d_submitted = 0, polygons_drawn = 0, polygons_max = 0;
     std::vector<float> gpu3d_ms;
     Slot slots[2];
@@ -168,7 +193,7 @@ struct GpuComposer::Impl {
 
     ~Impl();
     void create_pipelines();
-    VkPipeline make_pipeline(const uint32_t* code, size_t bytes, const char* name);
+    VkPipeline make_pipeline(const uint32_t* code, size_t bytes, const char* name, u32 scale = 0);
     // Collects a finished slot's results (its fence has been waited for).
     void collect(Slot& s, Result& r);
     void submit(Slot& s);
@@ -192,20 +217,28 @@ GpuComposer::Impl::~Impl() {
     if (util_pool) vkDestroyCommandPool(d, util_pool, nullptr);
     destroy_buffer(util_upload);
     destroy_buffer(util_readback);
-    for (Buffer* b : {&vram, &pal_oam, &lines, &pages, &info, &mmem, &out, &obj, &flags, &r3d_color, &r3d_depth, &r3d_attr, &r3d_stencil, &r3d_polys, &r3d_regs, &r3d_out}) destroy_buffer(*b);
-    for (VkPipeline p : {sprites, compose, capture, r3d_clear, r3d_lines, r3d_final})
+    for (Buffer* b : {&vram, &pal_oam, &lines, &pages, &info, &mmem, &out, &obj, &flags, &r3d_color, &r3d_depth, &r3d_attr, &r3d_out_hi, &r3d_polys, &r3d_regs, &r3d_out, &upscale_info, &hi_screens})
+        destroy_buffer(*b);
+    for (VkPipeline p : {sprites, compose, capture, upscale})
         if (p) vkDestroyPipeline(d, p, nullptr);
+    for (u32 i = 0; i < PresentRing::kMaxScale; ++i)
+        for (VkPipeline p : {r3d_clear[i], r3d_lines[i], r3d_final[i]})
+            if (p) vkDestroyPipeline(d, p, nullptr);
     if (pool) vkDestroyDescriptorPool(d, pool, nullptr);
     if (layout) vkDestroyPipelineLayout(d, layout, nullptr);
     if (set_layout) vkDestroyDescriptorSetLayout(d, set_layout, nullptr);
 }
 
-VkPipeline GpuComposer::Impl::make_pipeline(const uint32_t* code, size_t bytes, const char* name) {
+VkPipeline GpuComposer::Impl::make_pipeline(const uint32_t* code, size_t bytes, const char* name, u32 scale) {
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
     ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     ci.stage.module = make_module(code, bytes, name);
     ci.stage.pName = "main";
+    // The 3D passes' SCALE (constant 0).
+    const VkSpecializationMapEntry entry{0, 0, sizeof(u32)};
+    const VkSpecializationInfo spec{1, &entry, sizeof(u32), &scale};
+    if (scale) ci.stage.pSpecializationInfo = &spec;
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
     const VkResult result = vkCreateComputePipelines(vk().device, VK_NULL_HANDLE, 1, &ci, nullptr, &p);
@@ -216,10 +249,10 @@ VkPipeline GpuComposer::Impl::make_pipeline(const uint32_t* code, size_t bytes, 
 
 void GpuComposer::Impl::create_pipelines() {
     VkDevice d = vk().device;
-    VkDescriptorSetLayoutBinding bindings[16];
-    for (u32 i = 0; i < 16; ++i) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    VkDescriptorSetLayoutBinding bindings[kBindings];
+    for (u32 i = 0; i < kBindings; ++i) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    dl.bindingCount = 16;
+    dl.bindingCount = kBindings;
     dl.pBindings = bindings;
     vk_check(vkCreateDescriptorSetLayout(d, &dl, nullptr, &set_layout), "vkCreateDescriptorSetLayout");
     VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PushConstants)};
@@ -229,7 +262,7 @@ void GpuComposer::Impl::create_pipelines() {
     pl.pushConstantRangeCount = 1;
     pl.pPushConstantRanges = &range;
     vk_check(vkCreatePipelineLayout(d, &pl, nullptr, &layout), "vkCreatePipelineLayout");
-    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16};
+    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindings};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pi.maxSets = 1;
     pi.poolSizeCount = 1;
@@ -243,9 +276,12 @@ void GpuComposer::Impl::create_pipelines() {
     sprites = make_pipeline(kSpritesSpv, sizeof kSpritesSpv, "sprites pipeline");
     compose = make_pipeline(kComposeSpv, sizeof kComposeSpv, "compose pipeline");
     capture = make_pipeline(kCaptureSpv, sizeof kCaptureSpv, "capture pipeline");
-    r3d_clear = make_pipeline(kR3dClearSpv, sizeof kR3dClearSpv, "3D clear pipeline");
-    r3d_lines = make_pipeline(kR3dLinesSpv, sizeof kR3dLinesSpv, "3D polygon pipeline");
-    r3d_final = make_pipeline(kR3dFinalSpv, sizeof kR3dFinalSpv, "3D final pipeline");
+    upscale = make_pipeline(kUpscaleSpv, sizeof kUpscaleSpv, "upscale pipeline");
+    for (u32 s = 1; s <= max_scale; ++s) {
+        r3d_clear[s - 1] = make_pipeline(kR3dClearSpv, sizeof kR3dClearSpv, "3D clear pipeline", s);
+        r3d_lines[s - 1] = make_pipeline(kR3dLinesSpv, sizeof kR3dLinesSpv, "3D polygon pipeline", s);
+        r3d_final[s - 1] = make_pipeline(kR3dFinalSpv, sizeof kR3dFinalSpv, "3D final pipeline", s);
+    }
 }
 
 void gpu_set_stop_hook(void (*hook)(const std::string& text)) { vk_set_stop_hook(hook); }
@@ -256,8 +292,11 @@ GpuComposer::GpuComposer(const GpuOptions& options) : impl_(std::make_unique<Imp
     vk_init(vo);
     Impl& g = *impl_;
     VkDevice d = vk().device;
+    g.max_scale = std::clamp<u32>(options.max_scale, 1, PresentRing::kMaxScale);
+    g.fixed_scale = std::clamp<u32>(options.scale, 1, g.max_scale);
     g.create_pipelines();
     const VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    const u32 plane_bytes = 2 * r3d_buf(g.max_scale) * 4, hi_words = 256 * g.max_scale * 192 * g.max_scale;
     g.vram = create_buffer(video::kVramBytes, storage, BufferKind::device, "VRAM mirror");
     g.pal_oam = create_buffer(kPalOamBytes, storage, BufferKind::device, "palette and OAM versions");
     g.lines = create_buffer(kLineBytes, storage, BufferKind::device, "line registers");
@@ -267,17 +306,20 @@ GpuComposer::GpuComposer(const GpuOptions& options) : impl_(std::make_unique<Imp
     g.out = create_buffer(kOutBytes, storage, BufferKind::device, "output pixels");
     g.obj = create_buffer(kObjBytes, storage, BufferKind::device, "sprite pixels");
     g.flags = create_buffer(kFlagBytes, storage, BufferKind::device, "problem flags");
-    g.r3d_color = create_buffer(kR3dPlaneBytes, storage, BufferKind::device, "3D colour plane");
-    g.r3d_depth = create_buffer(kR3dPlaneBytes, storage, BufferKind::device, "3D depth plane");
-    g.r3d_attr = create_buffer(kR3dPlaneBytes, storage, BufferKind::device, "3D attribute plane");
-    g.r3d_stencil = create_buffer(kR3dStencilBytes, storage, BufferKind::device, "3D shadow stencil");
+    g.r3d_color = create_buffer(plane_bytes, storage, BufferKind::device, "3D colour plane");
+    g.r3d_depth = create_buffer(plane_bytes, storage, BufferKind::device, "3D depth plane");
+    g.r3d_attr = create_buffer(plane_bytes, storage, BufferKind::device, "3D attribute plane");
+    g.r3d_out_hi = create_buffer(g.max_scale > 1 ? hi_words * 4 : 16, storage, BufferKind::device, "3D image at the internal resolution");
     g.r3d_polys = create_buffer(kR3dPolyBytes, storage, BufferKind::device, "3D polygon list");
     g.r3d_regs = create_buffer(kR3dRegBytes, storage, BufferKind::device, "3D registers");
     g.r3d_out = create_buffer(kR3dOutBytes, storage, BufferKind::device, "3D image");
-    const Buffer* all[16] = {&g.vram, &g.pal_oam, &g.lines, &g.pages, &g.info, &g.out, &g.obj, &g.flags, &g.mmem, &g.r3d_color, &g.r3d_depth, &g.r3d_attr, &g.r3d_stencil, &g.r3d_polys, &g.r3d_regs, &g.r3d_out};
-    VkDescriptorBufferInfo infos[16];
-    VkWriteDescriptorSet writes[16];
-    for (u32 i = 0; i < 16; ++i) {
+    g.upscale_info = create_buffer(g.max_scale > 1 ? kUpscaleInfoBytes : 16, storage, BufferKind::device, "upscale information");
+    g.hi_screens = create_buffer(g.max_scale > 1 ? 2 * hi_words * 4 : 16, storage, BufferKind::device, "screens at the internal resolution");
+    const Buffer* all[kBindings] = {&g.vram,       &g.pal_oam,   &g.lines,     &g.pages,     &g.info,      &g.out,     &g.obj,     &g.flags,        &g.mmem,
+                                    &g.r3d_color,  &g.r3d_depth, &g.r3d_attr,  &g.r3d_out_hi, &g.r3d_polys, &g.r3d_regs, &g.r3d_out, &g.upscale_info, &g.hi_screens};
+    VkDescriptorBufferInfo infos[kBindings];
+    VkWriteDescriptorSet writes[kBindings];
+    for (u32 i = 0; i < kBindings; ++i) {
         infos[i] = {all[i]->buffer, 0, VK_WHOLE_SIZE};
         writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         writes[i].dstSet = g.set;
@@ -286,7 +328,7 @@ GpuComposer::GpuComposer(const GpuOptions& options) : impl_(std::make_unique<Imp
         writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         writes[i].pBufferInfo = &infos[i];
     }
-    vkUpdateDescriptorSets(d, 16, writes, 0, nullptr);
+    vkUpdateDescriptorSets(d, kBindings, writes, 0, nullptr);
 
     g.timestamps = vk().timestamp_bits != 0;
     for (Impl::Slot& s : g.slots) {
@@ -440,6 +482,8 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     // ---- the 3D engine: the polygon list (uploaded when a swap made a new one) and the registers
     const bool uses3d = video::frame_uses_3d(in);
     s.had_3d = uses3d;
+    // The internal resolution enhancement applies to frames that draw 3D (the presenter is told each frame's scale).
+    const u32 scale = !uses3d ? 1 : g.ring ? std::clamp<u32>(g.ring->render_scale(), 1, g.max_scale) : g.fixed_scale;
     bool upload_polys = false;
     u32 poly_count = 0;
     if (uses3d) {
@@ -447,11 +491,12 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
         const std::vector<gx::Polygon>& polys = in.polygons3d ? *in.polygons3d : kNone;
         if (polys.size() > gx::kMaxPolygons) fail("frame {}: {} polygons", frame, polys.size());
         poly_count = static_cast<u32>(polys.size());
-        if (in.polygons3d != g.uploaded_polys || (g.polygon_uploads == 0)) {
+        if (in.polygons3d != g.uploaded_polys || g.polygon_uploads == 0 || scale != g.uploaded_scale) {
             u32* w = reinterpret_cast<u32*>(st + kStPolys);
-            for (u32 i = 0; i < poly_count; ++i) pack_polygon(polys[i], w + i * kR3dPolyWords);
+            for (u32 i = 0; i < poly_count; ++i) pack_polygon(polys[i], w + i * kR3dPolyWords, scale);
             upload_polys = poly_count != 0;
             g.uploaded_polys = in.polygons3d;
+            g.uploaded_scale = scale;
             ++g.polygon_uploads;
         }
         u32* r = reinterpret_cast<u32*>(st + kStRegs);
@@ -528,23 +573,24 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     vkCmdFillBuffer(cmd, g.flags.buffer, 0, kFlagBytes, 0);
     full_barrier(cmd);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.layout, 0, 1, &g.set, 0, nullptr);
-    PushConstants pc{in.dispcapcnt, in.capture ? 1u : 0u, has_mmem ? 1u : 0u, 0};
+    PushConstants pc{in.dispcapcnt, in.capture ? 1u : 0u, has_mmem ? 1u : 0u, 0, scale};
     vkCmdPushConstants(cmd, g.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     if (uses3d) {
-        vk_note_dispatch("3d clear", frame, (kR3dBuf + 63) / 64, 1, 1);
+        const u32 clear_groups = (r3d_buf(scale) + 63) / 64;
+        vk_note_dispatch("3d clear", frame, clear_groups, 1, 1);
         vk_set_checkpoint(cmd, 10);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.r3d_clear);
-        vkCmdDispatch(cmd, (kR3dBuf + 63) / 64, 1, 1);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.r3d_clear[scale - 1]);
+        vkCmdDispatch(cmd, clear_groups, 1, 1);
         full_barrier(cmd);
-        vk_note_dispatch("3d polygons", frame, 3, 1, 1);
+        vk_note_dispatch("3d polygons", frame, 192 * scale, 1, 1);   // a workgroup a scanline
         vk_set_checkpoint(cmd, 11);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.r3d_lines);
-        vkCmdDispatch(cmd, 3, 1, 1);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.r3d_lines[scale - 1]);
+        vkCmdDispatch(cmd, 192 * scale, 1, 1);
         full_barrier(cmd);
-        vk_note_dispatch("3d final", frame, 16, 12, 1);
+        vk_note_dispatch("3d final", frame, 16 * scale, 12 * scale, 1);
         vk_set_checkpoint(cmd, 12);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.r3d_final);
-        vkCmdDispatch(cmd, 16, 12, 1);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.r3d_final[scale - 1]);
+        vkCmdDispatch(cmd, 16 * scale, 12 * scale, 1);
         full_barrier(cmd);
     }
     if (g.timestamps) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, 1);
@@ -578,6 +624,13 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
         }
     }
     full_barrier(cmd);
+    if (scale > 1) {
+        vk_note_dispatch("upscale", frame, 16 * scale, 12 * scale, 2);
+        vk_set_checkpoint(cmd, 4);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.upscale);
+        vkCmdDispatch(cmd, 16 * scale, 12 * scale, 2);
+        full_barrier(cmd);
+    }
     if (g.timestamps) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, 2);
     {
         VkBufferCopy c{0, kRbFlags, kFlagBytes};
@@ -601,12 +654,16 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
         g.claimed = true;
         VkBufferCopy c{0, 0, PresentRing::kBytes};
         vkCmdCopyBuffer(cmd, g.out.buffer, g.claim.buffer, 1, &c);
+        if (scale > 1) {
+            VkBufferCopy h{0, PresentRing::kBytes, PresentRing::scaled_bytes(scale)};
+            vkCmdCopyBuffer(cmd, g.hi_screens.buffer, g.claim.buffer, 1, &h);
+        }
     }
     host_barrier(cmd);
     vk_check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
     g.submit(s);
     if (g.claimed) {
-        g.ring->publish(g.claim, frame);
+        g.ring->publish(g.claim, frame, scale);
         g.claimed = false;
     }
     ++g.frames;

@@ -671,6 +671,7 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
     mo.video_check = options.check_video;
     mo.vk_validation = options.vk_validation;
     mo.eager_capture = options.eager_capture;
+    mo.render_scale = options.render_scale;
     mo.screenshot_dir = options.screenshot_dir.empty() ? paths.local / "screenshots" : utf8_path(options.screenshot_dir);
     mo.script_file = options.script;
     if (!options.frame_hashes.empty()) mo.frame_hashes_file = utf8_path(options.frame_hashes);

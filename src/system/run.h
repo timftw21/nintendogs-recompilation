@@ -56,6 +56,7 @@ struct RunOptions {
     bool profile = false;           // time the scheduler, the events and the I/O handlers, and sample the host's instruction pointer
     bool render = false, reference = false, check_video = false, vk_validation = false, eager_capture = false, no_render = false;   // a run renders on the GPU unless --reference (the CPU reference) or --no-render (no renderer: display capture then stops the run)   // 2D video: the GPU composer, the CPU reference, both compared; the Vulkan validation layer
     std::string script;             // --script: an input script (tests/README-input-script.txt), applied at fixed virtual times
+    u32 render_scale = 1;           // --scale: the internal resolution enhancement's scale for the GPU's 3D passes (a benchmark: the screens read back stay native)
     std::string vram_hashes;        // comma list of frames: sync every display capture result and hash VRAM at those VBlanks and at the end
     std::string screenshot_dir;     // --screenshot-dir: where --screenshots writes (default data/local/screenshots)
     std::string ram_dump;           // --ram-dump FRAME:FILE[,..]: main RAM (4 MiB) at the end of those frames, for comparing against tools/melonds-frames --ram-dump

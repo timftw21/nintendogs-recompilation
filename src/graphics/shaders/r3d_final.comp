@@ -1,7 +1,7 @@
 #version 450
 #extension GL_ARB_gpu_shader_int64 : require
 // The 3D engine's final pass (video/rasterizer_reference.cpp scanline_final_pass): edge marking, fog and anti-aliasing for one pixel and the pixel beneath it, then the image
-// the 2D engine reads. Every pixel is its own invocation: edge marking reads only the neighbours' polygon IDs and depths, which no pass changes.
+// the 2D engine reads (at SCALE above 1, also the finer image). Every pixel is its own invocation: edge marking reads only the neighbours' polygon IDs and depths, which no pass changes.
 
 #define R3D_OUT_QUALIFIER
 layout(local_size_x = 16, local_size_y = 16) in;
@@ -40,7 +40,7 @@ void applyFog(uint addr, bool fogcolor, uint fr, uint fg, uint fb, uint fa) {
 
 void main() {
     int x = int(gl_GlobalInvocationID.x), y = int(gl_GlobalInvocationID.y);
-    if (x >= 256 || y >= 192) return;
+    if (x >= RW || y >= RH) return;
     uint addr = uint(FIRSTPIXEL + y * SW + x);
     // Neighbours still read the polygon ID from this word. Coverage changes are local to this pixel.
     uint attr = r3dAttr[addr];
@@ -86,5 +86,12 @@ void main() {
             }
         }
     }
-    r3dOut[y * 256 + x] = r3dColor[addr];
+    uint final = r3dColor[addr];
+    if (SCALE == 1) {
+        r3dOut[y * 256 + x] = final;
+    } else {
+        // The finer image for the upscale pass, and its top-left sample of each native pixel for the passes that work at 256x192 (composition, display capture).
+        r3dOutHi[y * RW + x] = final;
+        if (x % SCALE == 0 && y % SCALE == 0) r3dOut[(y / SCALE) * 256 + x / SCALE] = final;
+    }
 }

@@ -15,12 +15,13 @@ namespace ndogs::gx {
 inline constexpr u32 kMaxPolygons = 2048, kMaxVertices = 6144;
 
 // One vertex of a polygon as the rasteriser sees it: screen position, 9-bit colour (the 5-bit channel widened `(c << 4) + 0xF`), texture coordinates (12.4), and the Z and W the
-// polygon's own normalisation gives.
+// polygon's own normalisation gives. hx and hy are the screen position with four fraction bits (hx >> 4 == x), read only by the internal resolution enhancement.
 struct PolyVertex {
     s32 x = 0, y = 0;
     s32 r = 0, g = 0, b = 0;
     s32 s = 0, t = 0;
     s32 z = 0, w = 0;
+    s32 hx = 0, hy = 0;
 };
 
 struct Polygon {
@@ -93,6 +94,7 @@ private:
         s32 tex[2] = {};
         bool clipped = false;
         s32 fpos[2] = {};
+        s32 hpos[2] = {};   // fpos with four fraction bits
         s32 fcolor[3] = {};
     };
     struct PolyRef {   // a polygon of the list as the strip logic needs to see it

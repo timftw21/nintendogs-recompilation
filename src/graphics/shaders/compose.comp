@@ -161,6 +161,56 @@ uint blend5(uint a, uint b, uint alpha) {
     return o;
 }
 
+// The pixel's layers as main() gathers them: the BG pixels (0 transparent, else OPAQUE | colour), the sprite pixel, the window's control bits and the blending registers.
+uint lBg[4];
+uint lDispcnt, lObjWord, lObjPrio, lObjAlpha, lBackdrop, lEffect, lTarget1, lTarget2, lEva, lEvb, lEvy, lControl, lY;
+bool lObjValid, lObjSemi;
+
+// The two topmost layers (GBATEK, DS Video: BG and OBJ priority), with BG0 taken as bg0: the layer numbers (0-3 BGs, 4 OBJ, 5 the backdrop) and colours, and the sprite's
+// semi-transparency.
+int findLayers(uint bg0, out int layer0, out int layer1, out uint colour0, out uint colour1, out bool semi, out uint semiEva) {
+    layer0 = 5; layer1 = 5;
+    colour0 = lBackdrop; colour1 = lBackdrop;
+    semi = false;
+    semiEva = 0u;
+    int found = 0;
+    for (uint prio = 0u; prio < 4u && found < 2; ++prio) {
+        if ((lControl & 0x10u) != 0u && lObjValid && lObjPrio == prio) {
+            if (found == 0) { layer0 = 4; colour0 = lObjWord & 0x3F3F3Fu; semi = lObjSemi; semiEva = lObjAlpha; }
+            else { layer1 = 4; colour1 = lObjWord & 0x3F3F3Fu; }
+            ++found;
+        }
+        for (uint n = 0u; n < 4u && found < 2; ++n) {
+            uint bgn = n == 0u ? bg0 : lBg[n];
+            if (((lDispcnt >> (8u + n)) & 1u) == 0u || (lControl & (1u << n)) == 0u || (LR(gE, lY, LW_BGCNT + n) & 3u) != prio || bgn == 0u) continue;
+            if (found == 0) { layer0 = int(n); colour0 = bgn & 0xFFFFFFu; }
+            else { layer1 = int(n); colour1 = bgn & 0xFFFFFFu; }
+            ++found;
+        }
+    }
+    return found;
+}
+
+// The colour special effects (GBATEK, GBA LCD I/O Color Special Effects, with the DS's 3D and bitmap sprite alpha).
+uint applyEffects(bool is3d, uint alpha3d, int found, int layer0, int layer1, uint colour0, uint colour1, bool semi, uint semiEva) {
+    uint c = colour0;
+    bool hasSecond = found >= 1;
+    if (is3d && layer0 == 0 && alpha3d != 0u && (lTarget2 & (1u << uint(layer1))) != 0u) {
+        c = blend5(colour0, colour1, alpha3d);
+    } else if (layer0 == 4 && semi && (lTarget2 & (1u << uint(layer1))) != 0u) {
+        c = semiEva != 0u ? blendColours(colour0, colour1, semiEva, 16u - semiEva) : blendColours(colour0, colour1, lEva, lEvb);
+    } else if ((lControl & 0x20u) != 0u && hasSecond) {
+        if (lEffect == 1u) {
+            if ((lTarget1 & (1u << uint(layer0))) != 0u && (lTarget2 & (1u << uint(layer1))) != 0u) c = blendColours(colour0, colour1, lEva, lEvb);
+        } else if (lEffect >= 2u) {
+            if ((lTarget1 & (1u << uint(layer0))) != 0u) c = brightnessEffect(colour0, lEffect - 1u, lEvy, false);
+        }
+    } else if ((lControl & 0x20u) != 0u && lEffect >= 2u && (lTarget1 & 0x20u) != 0u) {
+        c = brightnessEffect(colour0, lEffect - 1u, lEvy, false);
+    }
+    return c;
+}
+
 void main() {
     uint x = gl_GlobalInvocationID.x, y = pc.firstLine + gl_GlobalInvocationID.y;
     gE = gl_GlobalInvocationID.z;
@@ -173,8 +223,10 @@ void main() {
     uint mode = displayMode(gE, y, dispcnt);
     bool graphics = wantGraphics(gE, y, dispcnt);
     uint composed = 0u;
+    // At an internal resolution above 1, how the 3D layer enters engine A's pixel (upscale.comp): bit 31 set when it is the top layer wherever it is opaque.
+    uint info0 = 0u, info1 = 0u, info2 = 0u;
     if (graphics && bgmode != 7u && !(gE == 1u && bgmode == 6u)) {
-        uint bg[4] = uint[4](0u, 0u, 0u, 0u);
+        lBg = uint[4](0u, 0u, 0u, 0u);
         uint alpha3d = 0u;
         bool is3d = false;
         for (uint n = 0u; n < 4u; ++n) {
@@ -184,55 +236,51 @@ void main() {
             if (type == 5u || (n == 0u && gE == 0u && (dispcnt & 8u) != 0u)) {
                 is3d = true;
                 uint c3 = r3dOut[y * 256u + x];
-                if ((c3 >> 24) != 0u) { bg[n] = OPAQUE | (c3 & 0xFFFFFFu); alpha3d = c3 >> 24; }
+                if ((c3 >> 24) != 0u) { lBg[n] = OPAQUE | (c3 & 0xFFFFFFu); alpha3d = c3 >> 24; }
                 continue;
             }
-            bg[n] = bgPixel(n, y, x);
+            lBg[n] = bgPixel(n, y, x);
         }
-        uint objWord = objPixels[(gE * 192u + y) * 256u + x];
-        bool objValid = (objWord & (1u << 24)) != 0u, objSemi = (objWord & (1u << 25)) != 0u, objWin = (objWord & (1u << 28)) != 0u;
-        uint objPrio = (objWord >> 26) & 3u;
-        uint a15 = ((objWord >> 6) & 3u) | (((objWord >> 14) & 3u) << 2);   // a bitmap sprite's alpha (sprites.comp), 0 for the others
-        uint objAlpha = a15 != 0u ? a15 + 1u : 0u;
-        uint backdrop = from555(palHalf(0u)) & 0xFFFFFFu;
+        lY = y;
+        lDispcnt = dispcnt;
+        lObjWord = objPixels[(gE * 192u + y) * 256u + x];
+        lObjValid = (lObjWord & (1u << 24)) != 0u;
+        lObjSemi = (lObjWord & (1u << 25)) != 0u;
+        bool objWin = (lObjWord & (1u << 28)) != 0u;
+        lObjPrio = (lObjWord >> 26) & 3u;
+        uint a15 = ((lObjWord >> 6) & 3u) | (((lObjWord >> 14) & 3u) << 2);   // a bitmap sprite's alpha (sprites.comp), 0 for the others
+        lObjAlpha = a15 != 0u ? a15 + 1u : 0u;
+        lBackdrop = from555(palHalf(0u)) & 0xFFFFFFu;
         uint bld = LR(gE, y, LW_BLD), bldcnt = bld & 0xFFFFu, bldalpha = bld >> 16;
-        uint effect = (bldcnt >> 6) & 3u, target1 = bldcnt & 0x3Fu, target2 = (bldcnt >> 8) & 0x3Fu;
-        uint eva = bldalpha & 0x1Fu, evb = (bldalpha >> 8) & 0x1Fu, evy = LR(gE, y, LW_BLDY);
-        uint control = windowControl(y, x, objWin);
-        int layer0 = 5, layer1 = 5;
-        uint colour0 = backdrop, colour1 = backdrop;
-        bool semi = false;
-        uint semiEva = 0u;
-        int found = 0;
-        for (uint prio = 0u; prio < 4u && found < 2; ++prio) {
-            if ((control & 0x10u) != 0u && objValid && objPrio == prio) {
-                if (found == 0) { layer0 = 4; colour0 = objWord & 0x3F3F3Fu; semi = objSemi; semiEva = objAlpha; }
-                else { layer1 = 4; colour1 = objWord & 0x3F3F3Fu; }
-                ++found;
-            }
-            for (uint n = 0u; n < 4u && found < 2; ++n) {
-                if (((dispcnt >> (8u + n)) & 1u) == 0u || (control & (1u << n)) == 0u || (LR(gE, y, LW_BGCNT + n) & 3u) != prio || bg[n] == 0u) continue;
-                if (found == 0) { layer0 = int(n); colour0 = bg[n] & 0xFFFFFFu; }
-                else { layer1 = int(n); colour1 = bg[n] & 0xFFFFFFu; }
-                ++found;
+        lEffect = (bldcnt >> 6) & 3u;
+        lTarget1 = bldcnt & 0x3Fu;
+        lTarget2 = (bldcnt >> 8) & 0x3Fu;
+        lEva = bldalpha & 0x1Fu;
+        lEvb = (bldalpha >> 8) & 0x1Fu;
+        lEvy = LR(gE, y, LW_BLDY);
+        lControl = windowControl(y, x, objWin);
+        int layer0, layer1;
+        uint colour0, colour1, semiEva;
+        bool semi;
+        int found = findLayers(lBg[0], layer0, layer1, colour0, colour1, semi, semiEva);
+        composed = applyEffects(is3d, alpha3d, found, layer0, layer1, colour0, colour1, semi, semiEva);
+        if (pc.scale > 1u && gE == 0u && is3d && mode == 1u && (dispcnt & 0x100u) != 0u) {
+            // The pixel without the 3D layer, and the layers under the 3D layer were it opaque.
+            found = findLayers(0u, layer0, layer1, colour0, colour1, semi, semiEva);
+            uint without = applyEffects(is3d, 0u, found, layer0, layer1, colour0, colour1, semi, semiEva);
+            findLayers(OPAQUE, layer0, layer1, colour0, colour1, semi, semiEva);
+            if (layer0 == 0) {
+                info0 = (1u << 31) | (colour1 & 0xFFFFFFu) | (((lTarget2 >> uint(layer1)) & 1u) << 24) | (((lControl >> 5) & 1u) << 25) | (lEffect << 26) | ((lTarget1 & 1u) << 28);
+                info1 = without & 0xFFFFFFu;
+                info2 = min(lEva, 16u) | (min(lEvb, 16u) << 5) | (min(lEvy, 16u) << 10);
             }
         }
-        uint c = colour0;
-        bool hasSecond = found >= 1;
-        if (is3d && layer0 == 0 && alpha3d != 0u && (target2 & (1u << uint(layer1))) != 0u) {
-            c = blend5(colour0, colour1, alpha3d);
-        } else if (layer0 == 4 && semi && (target2 & (1u << uint(layer1))) != 0u) {
-            c = semiEva != 0u ? blendColours(colour0, colour1, semiEva, 16u - semiEva) : blendColours(colour0, colour1, eva, evb);
-        } else if ((control & 0x20u) != 0u && hasSecond) {
-            if (effect == 1u) {
-                if ((target1 & (1u << uint(layer0))) != 0u && (target2 & (1u << uint(layer1))) != 0u) c = blendColours(colour0, colour1, eva, evb);
-            } else if (effect >= 2u) {
-                if ((target1 & (1u << uint(layer0))) != 0u) c = brightnessEffect(colour0, effect - 1u, evy, false);
-            }
-        } else if ((control & 0x20u) != 0u && effect >= 2u && (target1 & 0x20u) != 0u) {
-            c = brightnessEffect(colour0, effect - 1u, evy, false);
-        }
-        composed = c;
+    }
+    if (pc.scale > 1u && gE == 0u) {
+        uint i = (y * 256u + x) * 3u;
+        upscaleInfo[i] = info0;
+        upscaleInfo[i + 1u] = info1;
+        upscaleInfo[i + 2u] = info2;
     }
     uint c = 0u;
     if (mode == 0u) c = 63u | (63u << 8) | (63u << 16);

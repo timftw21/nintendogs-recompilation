@@ -54,7 +54,7 @@ commands:
              reports data/local/reports/recompile.json and knowledge/recompile_summary.json (needs extract). --stage
              tests writes the CPU test functions to data/local/generated_tests instead.
   run        [--frames n] [--survey] [--watchdog-ms n] [--rtc 2000-01-01T00:00:00] [--state-hashes] [--snapshot list] [--profile]
-             [--render] [--reference] [--check-video] [--no-render] [--screenshots list] [--screenshot-dir dir] [--frame-hashes file] [--ram-dump frame:file,..] [--capture frames] [--vk-validation] [--eager-capture] [--vram-hashes list] [--script file] [--save file.sav] [--audio-wav file.wav] [--mic-wav file.wav] [--sound-log file] [--touch-trace file [--touch-trace-frames A-B]]
+             [--render] [--reference] [--check-video] [--no-render] [--screenshots list] [--screenshot-dir dir] [--frame-hashes file] [--ram-dump frame:file,..] [--capture frames] [--vk-validation] [--eager-capture] [--vram-hashes list] [--script file] [--save file.sav] [--scale 1-4] [--audio-wav file.wav] [--mic-wav file.wav] [--sound-log file] [--touch-trace file [--touch-trace-frames A-B]]
              boot the translated game on the machine, headless and muted, and run it until it stops, the frames are done or it hangs: the report
              names the stop, the progress, the hardware coverage by device, the ranked queue of what nothing implements yet and the run-time
              dispatch targets. --survey records unimplemented registers and SWIs and goes on (a diagnostic run, never a result). Needs recompile.
@@ -473,6 +473,13 @@ int main(int argc, char** argv) {
         }
         else if (arg == "--rtc") g_run_options.rtc = value;
         else if (arg == "--save") g_run_options.save = value;
+        else if (arg == "--scale") {
+            g_run_options.render_scale = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 10));
+            if (g_run_options.render_scale < 1 || g_run_options.render_scale > 4) {
+                std::print(stderr, "--scale needs 1 to 4\n");
+                return 2;
+            }
+        }
         else if (arg == "--touch-trace") g_run_options.touch_trace = value;
         else if (arg == "--audio-wav") g_run_options.audio_wav = value;
         else if (arg == "--mic-wav") g_run_options.mic_wav = value;

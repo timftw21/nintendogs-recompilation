@@ -80,9 +80,13 @@ struct Settings {
     s64 clock_offset_seconds = 0;
     bool screenshot_singles = false;         // F12 also writes each screen alone
     ProfileSettings profile;
-    // Enhancements (DESIGN.txt section 12): the Original switch turns every one of them off. None exists yet (step 7).
+    // Enhancements (DESIGN.txt section 12): the Original switch turns every one of them off.
     bool original = true;
+    int render_scale = 1;                    // the internal resolution of the 3D image: 1 native (256x192) to 4 (1024x768); only with original off
 };
+
+// The internal resolution in effect: 1 while the Original switch is on.
+inline int effective_render_scale(const Settings& s) { return s.original ? 1 : s.render_scale; }
 
 // The DS's 16 favourite colours (GBATEK, DS Firmware User Settings), for the overlay: a name and an sRGB colour (0xRRGGBB).
 const char* profile_colour_name(int colour);

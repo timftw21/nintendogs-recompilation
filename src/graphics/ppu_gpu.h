@@ -14,6 +14,8 @@ namespace ndogs {
 
 struct GpuOptions {
     bool validation = false;   // --vk-validation
+    u32 max_scale = 1;         // the largest internal resolution the composer prepares for (play: graphics/present_ring.h kMaxScale; the tool renders natively)
+    u32 scale = 1;             // the internal resolution without a present ring (run --scale, a benchmark); with one, the ring's request decides
 };
 
 // Where a Vulkan failure or a GPU wait that timed out goes: the machine installs a hook that ends the run with a stop report naming the last dispatches; without one (a tool that

@@ -477,8 +477,11 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
         push.axis_v[0] = p.axis_v[0], push.axis_v[1] = p.axis_v[1];
         push.mode = 0;
         push.filter = static_cast<u32>(scene.filter);
-        push.base = static_cast<u32>(i) * 256 * 192;
-        push.prescale = std::max(1.0f, std::floor(p.scale));
+        // At an internal resolution above 1 the finer screens follow the native ones in the slot (graphics/present_ring.h).
+        const u32 res = std::max<u32>(current_.scale, 1);
+        push.base = res == 1 ? static_cast<u32>(i) * 256 * 192 : 2 * 256 * 192 + static_cast<u32>(i) * (256 * res) * (192 * res);
+        push.prescale = std::max(1.0f, std::floor(p.scale / static_cast<float>(res)));
+        push.extra[0] = static_cast<float>(res);
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
         vkCmdDraw(cmd, 4, 1, 0, 0);
     }

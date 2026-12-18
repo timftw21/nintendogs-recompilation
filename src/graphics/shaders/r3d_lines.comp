@@ -1,14 +1,24 @@
 #version 450
 #extension GL_ARB_gpu_shader_int64 : require
-// The 3D engine's polygon pass: one invocation per scanline walks the polygon list in drawing order exactly as the CPU reference does (video/rasterizer_reference.cpp
-// render_polygon_scanline), with each polygon's edges set up afresh at this scanline (the reference steps them; both give the same edge state).
+// The 3D engine's polygon pass (video/rasterizer_reference.cpp render_polygon_scanline). One workgroup draws one scanline: its 256 invocations each own SCALE pixels of it (x =
+// invocation + 256 * k) and keep both layers of their colour, depth and attributes and the shadow stencil in registers. Every invocation walks the polygon list in drawing order and sets
+// up each polygon's edges at this scanline as the reference steps them (the setup is the same across the workgroup), then draws its own pixels. A pixel's result depends only on the
+// polygons drawn over it, in order, with one exception: the coverage of an anti-aliased x-major edge advances only over the edge's drawn opaque pixels, so those are counted across the
+// workgroup in shared memory first.
 
-layout(local_size_x = 64) in;
+layout(local_size_x = 256) in;
 
 #include "ppu_common.glsl"
 #include "r3d_common.glsl"
 
-// the current scanline and polygon
+// One pixel's state: the top layer (c0, d0, a0), the layer beneath it (c1, d1, a1) and the stencil bits a shadow mask leaves.
+struct Px {
+    uint c0, d0, a0, c1, d1, a1, st;
+};
+Px P[SCALE];
+shared uint sDrawn[8 * SCALE];   // a bit per pixel of the scanline: the edge pixel draws opaque
+
+// the current scanline and polygon (the same in every invocation)
 int gY;
 uint gP;
 uint gPattr, gPolyattr, gPtex, gPpal;
@@ -17,87 +27,107 @@ int gDtMode;
 int gZl, gZr;
 int gRl, gGl, gBl, gSl, gTl, gRr, gGr, gBr, gSr, gTr;
 Interp gInterpX;
-int gXcov, gLcov, gRcov;
+int gLcov, gRcov;
 uint gYtop, gYbot;
+// the spans of this scanline: the left edge [gL0, gL1), the inside [gI0, gI1), the right edge [gR0, gR1) (empty when not drawn)
+int gL0, gL1, gI0, gI1, gR0, gR1, gYedge;
+int gXcovL, gXcovR;   // the coverage accumulators' starting values
 
-void pushDown(uint addr) {
-    if (addr < uint(BUFSIZE)) {
-        r3dColor[addr + uint(BUFSIZE)] = r3dColor[addr];
-        r3dDepth[addr + uint(BUFSIZE)] = r3dDepth[addr];
-        r3dAttr[addr + uint(BUFSIZE)] = r3dAttr[addr];
+// Translucent pixels (melonDS GPU3D_Soft.cpp PlotTranslucentPixel) on one layer's state.
+void plotTranslucent(inout uint dc, inout uint dd, inout uint da, uint color, int z, uint polyattr, bool shadow) {
+    uint dstattr = da;
+    uint attr = (polyattr & 0xE0F0u) | ((polyattr >> 8) & 0xFF0000u) | (1u << 22) | (dstattr & 0xFF001F0Fu);
+    if (shadow) {
+        if ((dstattr & (1u << 22)) != 0u) { if ((dstattr & 0x007F0000u) == (attr & 0x007F0000u)) return; }
+        else { if ((dstattr & 0x3F000000u) == (polyattr & 0x3F000000u)) return; }
+    } else {
+        if ((dstattr & 0x007F0000u) == (attr & 0x007F0000u)) return;
     }
+    if ((dstattr & (1u << 15)) == 0u) attr &= ~(1u << 15);
+    color = alphaBlend3d(color, dc, color >> 24);
+    if (z != -1) dd = uint(z);
+    dc = color;
+    da = attr;
 }
 
-// One pixel of one span: kind 0 the inside, 1 the left edge, 2 the right edge (melonDS GPU3D_Soft.cpp RenderPolygonScanline / RenderShadowMaskScanline).
-void pixelAt(int px, int edge, int kind) {
-    uint addr = uint(FIRSTPIXEL + gY * SW + px);
-    uint dstattr = r3dAttr[addr];
+// One pixel of one span: kind 0 the inside, 1 the left edge, 2 the right edge (melonDS GPU3D_Soft.cpp RenderPolygonScanline / RenderShadowMaskScanline). `cov`: an anti-aliased
+// x-major edge's coverage here, counted beforehand. Without `commit` nothing changes. True when the pixel is drawn opaque (what advances the coverage of an x-major edge).
+bool pixelAt(inout Px X, int px, int edge, int kind, int cov, bool commit) {
+    bool lower = false;          // the pixel addressed: the top layer or the one beneath it
+    uint dstattr = X.a0;
     if (gShadowMask) {
         interpSetX(gInterpX, px);
         int z = interpolateZ(gInterpX, gZl, gZr);
-        if (!depthTest(gDtMode, int(r3dDepth[addr]), z, dstattr)) r3dStencil[gY * 256 + px] = 1u;
+        if (!commit) return false;
+        if (!depthTest(gDtMode, int(X.d0), z, dstattr)) X.st = 1u;
         if ((dstattr & 0xFu) != 0u) {
-            addr += uint(BUFSIZE);
-            if (!depthTest(gDtMode, int(r3dDepth[addr]), z, r3dAttr[addr])) r3dStencil[gY * 256 + px] |= 2u;
+            if (!depthTest(gDtMode, int(X.d1), z, X.a1)) X.st |= 2u;
         }
-        return;
+        return false;
     }
     if (gShadow) {
-        uint st = r3dStencil[gY * 256 + px];
-        if (st == 0u) return;
-        if ((st & 1u) == 0u) addr += uint(BUFSIZE);
+        uint st = X.st;
+        if (st == 0u) return false;
+        if ((st & 1u) == 0u) lower = true;
         if ((st & 2u) == 0u) dstattr &= ~0xFu;
     }
     interpSetX(gInterpX, px);
     int z = interpolateZ(gInterpX, gZl, gZr);
-    if (!depthTest(gDtMode, int(r3dDepth[addr]), z, dstattr)) {
-        if ((dstattr & 0xFu) == 0u || addr >= uint(BUFSIZE)) return;
-        addr += uint(BUFSIZE);
-        dstattr = r3dAttr[addr];
-        if (!depthTest(gDtMode, int(r3dDepth[addr]), z, dstattr)) return;
+    if (!depthTest(gDtMode, int(lower ? X.d1 : X.d0), z, dstattr)) {
+        if ((dstattr & 0xFu) == 0u || lower) return false;
+        lower = true;
+        dstattr = X.a1;
+        if (!depthTest(gDtMode, int(X.d1), z, dstattr)) return false;
     }
     uint cr = uint(interpolate(gInterpX, gRl, gRr)), cg = uint(interpolate(gInterpX, gGl, gGr)), cb = uint(interpolate(gInterpX, gBl, gBr));
     int s = (interpolate(gInterpX, gSl, gSr) << 16) >> 16, t = (interpolate(gInterpX, gTl, gTr) << 16) >> 16;
     uint color = renderPixel(gPattr, gPtex, gPpal, cr >> 3, cg >> 3, cb >> 3, s, t);
     uint alpha = color >> 24;
-    if (alpha <= rAlphaRef()) return;
+    if (alpha <= rAlphaRef()) return false;
     if (alpha == 31u) {
+        if (!commit) return true;
         uint attr = gPolyattr | uint(edge);
         bool aa = (rDispcnt() & 16u) != 0u;
+        bool push = false;   // the top pixel moves to the layer beneath before it is replaced
         if (kind == 1) {
             if (aa) {
-                int cov = gLcov;
-                if (cov < 0) {
-                    cov = gXcov >> 5;
-                    if (cov > 31) cov = 31;
-                    gXcov += gLcov & 0x3FF;
-                }
-                attr |= uint(cov) << 8;
-                pushDown(addr);
+                attr |= uint(gLcov < 0 ? cov : gLcov) << 8;
+                push = true;
             }
         } else if (kind == 2) {
             if (aa) {
-                int cov = gRcov;
-                if (cov < 0) {
-                    cov = 0x1F - (gXcov >> 5);
-                    if (cov < 0) cov = 0;
-                    gXcov += gRcov & 0x3FF;
-                }
-                attr |= uint(cov) << 8;
-                pushDown(addr);
+                attr |= uint(gRcov < 0 ? cov : gRcov) << 8;
+                push = true;
             }
         } else if (aa && (attr & 0xFu) != 0u) {
             attr |= 0x1Fu << 8;
-            pushDown(addr);
+            push = true;
         }
-        r3dDepth[addr] = uint(z);
-        r3dColor[addr] = color;
-        r3dAttr[addr] = attr;
-    } else {
-        if ((gPattr & (1u << 11)) == 0u) z = -1;
-        plotTranslucent(addr, color, z, gPolyattr, gShadow);
-        if ((dstattr & 0xFu) != 0u && addr < uint(BUFSIZE)) plotTranslucent(addr + uint(BUFSIZE), color, z, gPolyattr, gShadow);
+        if (lower) {
+            X.d1 = uint(z);
+            X.c1 = color;
+            X.a1 = attr;
+        } else {
+            if (push) {
+                X.c1 = X.c0;
+                X.d1 = X.d0;
+                X.a1 = X.a0;
+            }
+            X.d0 = uint(z);
+            X.c0 = color;
+            X.a0 = attr;
+        }
+        return true;
     }
+    if (!commit) return false;
+    if ((gPattr & (1u << 11)) == 0u) z = -1;
+    if (lower) {
+        plotTranslucent(X.c1, X.d1, X.a1, color, z, gPolyattr, gShadow);
+    } else {
+        plotTranslucent(X.c0, X.d0, X.a0, color, z, gPolyattr, gShadow);
+        if ((dstattr & 0xFu) != 0u) plotTranslucent(X.c1, X.d1, X.a1, color, z, gPolyattr, gShadow);
+    }
+    return false;
 }
 
 struct RPoly {
@@ -138,7 +168,8 @@ void setupRight(inout RPoly rp, int y) {
     rp.xr = slopeSetup(rp.r, vx(gP, rp.curvr), vx(gP, rp.nextvr), vy(gP, rp.curvr), vy(gP, rp.nextvr), vw(gP, rp.curvr), vw(gP, rp.nextvr), y, gWbuf);
 }
 
-void renderPolygon(int y) {
+// The polygon's state at scanline y and the spans the reference's three loops would walk; false when the polygon draws nothing here.
+bool setupPolygon(int y) {
     uint w3 = pw(gP, 3u);
     uint nverts = w3 & 0xFFu, vtop = (w3 >> 8) & 0xFFu, vbot = (w3 >> 16) & 0xFFu, flags = w3 >> 24;
     gFacing = (flags & 1u) != 0u;
@@ -232,7 +263,7 @@ void renderPolygon(int y) {
     }
     if (gShadowMask) {
         if (gWire) polyalpha = 31u;
-        if (polyalpha <= rAlphaRef()) return;
+        if (polyalpha <= rAlphaRef()) return false;
     } else {
         gRl = interpolate(interpStart, vr(gP, ilcur), vr(gP, ilnext)); gGl = interpolate(interpStart, vg(gP, ilcur), vg(gP, ilnext)); gBl = interpolate(interpStart, vb(gP, ilcur), vb(gP, ilnext));
         gSl = interpolate(interpStart, vs(gP, ilcur), vs(gP, ilnext)); gTl = interpolate(interpStart, vt(gP, ilcur), vt(gP, ilnext));
@@ -240,48 +271,69 @@ void renderPolygon(int y) {
         gSr = interpolate(interpEnd, vs(gP, ircur), vs(gP, irnext)); gTr = interpolate(interpEnd, vt(gP, ircur), vt(gP, irnext));
     }
     gZl = zl; gZr = zr; gLcov = lCov; gRcov = rCov;
-    int yedge = 0;
-    if (y == int(gYtop)) yedge = 4;
-    else if (y == int(gYbot) - 1) yedge = 8;
+    gYedge = 0;
+    if (y == int(gYtop)) gYedge = 4;
+    else if (y == int(gYbot) - 1) gYedge = 8;
     interpSetup(gInterpX, xstart, xend + 1, wl, wr, gWbuf, false);
-    int x = xstart;
-    if (x < 0) x = 0;
-    gXcov = 0;
-    // part 1: the left edge
-    int xlimit = xstart + lLen;
-    if (xlimit > xend + 1) xlimit = xend + 1;
-    if (xlimit > 256) xlimit = 256;
+    // The reference's three loops, as spans: each starts where the last stopped.
+    int x = max(xstart, 0);
+    int xlimit = min(min(xstart + lLen, xend + 1), RW);
+    gL0 = x;
+    gL1 = lFill ? xlimit : x;
+    x = max(x, xlimit);
+    xlimit = min(min(xend - rLen + 1, xend + 1), RW);
+    gI0 = x;
+    gI1 = (gWire && gYedge == 0) ? x : xlimit;
+    x = max(x, xlimit);
+    xlimit = min(xend + 1, RW);
+    gR0 = x;
+    gR1 = rFill ? xlimit : x;
+    gXcovL = 0;
     if (lCov < 0) {
-        gXcov = (lCov >> 12) & 0x3FF;
-        if (gXcov == 0x3FF) gXcov = 0;
+        gXcovL = (lCov >> 12) & 0x3FF;
+        if (gXcovL == 0x3FF) gXcovL = 0;
     }
-    if (!lFill) x = max(x, xlimit);
-    else for (; x < xlimit; ++x) pixelAt(x, yedge | 1, 1);
-    // part 2: the inside
-    xlimit = xend - rLen + 1;
-    if (xlimit > xend + 1) xlimit = xend + 1;
-    if (xlimit > 256) xlimit = 256;
-    if (gWire && yedge == 0) x = max(x, xlimit);
-    else for (; x < xlimit; ++x) pixelAt(x, yedge, 0);
-    // part 3: the right edge
-    xlimit = xend + 1;
-    if (xlimit > 256) xlimit = 256;
+    gXcovR = 0;
     if (rCov < 0) {
-        gXcov = (rCov >> 12) & 0x3FF;
-        if (gXcov == 0x3FF) gXcov = 0;
+        gXcovR = (rCov >> 12) & 0x3FF;
+        if (gXcovR == 0x3FF) gXcovR = 0;
     }
-    if (rFill) for (; x < xlimit; ++x) pixelAt(x, yedge | 2, 2);
+    return true;
+}
+
+// Which span holds pixel px: 1 the left edge, 0 the inside, 2 the right edge, -1 none.
+int spanOf(int px) {
+    if (px >= gL0 && px < gL1) return 1;
+    if (px >= gI0 && px < gI1) return 0;
+    if (px >= gR0 && px < gR1) return 2;
+    return -1;
+}
+
+// The drawn opaque pixels of [from, to) that the shared bits record.
+int countDrawn(int from, int to) {
+    int n = 0;
+    for (int w = from >> 5; w <= ((to - 1) >> 5) && from < to; ++w) {
+        uint bits = sDrawn[w];
+        int lo = max(from - (w << 5), 0), hi = min(to - (w << 5), 32);
+        uint mask = (hi >= 32 ? 0xFFFFFFFFu : ((1u << uint(hi)) - 1u)) & ~((1u << uint(lo)) - 1u);
+        n += bitCount(bits & mask);
+    }
+    return n;
 }
 
 void main() {
-    int y = int(gl_GlobalInvocationID.x);
-    if (y >= 192) return;
+    int y = int(gl_WorkGroupID.x);
+    int tid = int(gl_LocalInvocationID.x);
     gMap = lineInfo[0].z;
     gE = 0u;
     gY = y;
+    for (int k = 0; k < SCALE; ++k) {
+        clearPixel(tid + 256 * k, y, P[k].c0, P[k].d0, P[k].a0);
+        P[k].c1 = 0u; P[k].d1 = 0u; P[k].a1 = 0u; P[k].st = 0u;
+    }
     uint npolys = r3dRegs[7];
+    bool aaOn = (rDispcnt() & 16u) != 0u;
     bool prevMask = false;   // each scanline starts with a clear stencil row and no shadow mask behind it
-    for (uint i = 0u; i < 256u; ++i) r3dStencil[y * 256 + int(i)] = 0u;
     for (uint p = 0u; p < npolys; ++p) {
         uint w3 = pw(p, 3u);
         if (((w3 >> 24) & 32u) != 0u) continue;   // degenerate
@@ -290,11 +342,50 @@ void main() {
         gP = p;
         bool mask = ((w3 >> 24) & 16u) != 0u;
         if (mask) {
-            if (!prevMask) for (uint i = 0u; i < 256u; ++i) r3dStencil[y * 256 + int(i)] = 0u;
+            if (!prevMask) for (int k = 0; k < SCALE; ++k) P[k].st = 0u;
             prevMask = true;
         } else {
             prevMask = false;
         }
-        renderPolygon(y);
+        if (!setupPolygon(y)) continue;
+        // An anti-aliased x-major edge: count where it draws opaque before any pixel of it is written (the condition is the same for the whole workgroup).
+        bool countL = aaOn && !gShadowMask && gLcov < 0 && gL1 > gL0, countR = aaOn && !gShadowMask && gRcov < 0 && gR1 > gR0;
+        if (countL || countR) {
+            barrier();
+            for (int i = tid; i < 8 * SCALE; i += 256) sDrawn[i] = 0u;
+            barrier();
+            for (int k = 0; k < SCALE; ++k) {
+                int px = tid + 256 * k;
+                int kind = spanOf(px);
+                if ((kind == 1 && countL) || (kind == 2 && countR)) {
+                    Px probe = P[k];
+                    if (pixelAt(probe, px, gYedge | kind, kind, 0, false)) atomicOr(sDrawn[px >> 5], 1u << uint(px & 31));
+                }
+            }
+            barrier();
+        }
+        for (int k = 0; k < SCALE; ++k) {
+            int px = tid + 256 * k;
+            int kind = spanOf(px);
+            if (kind < 0) continue;
+            int cov = 0;
+            if (kind == 1 && countL) {
+                int xcov = gXcovL + countDrawn(gL0, px) * (gLcov & 0x3FF);
+                cov = min(xcov >> 5, 31);
+            } else if (kind == 2 && countR) {
+                int xcov = gXcovR + countDrawn(gR0, px) * (gRcov & 0x3FF);
+                cov = max(0x1F - (xcov >> 5), 0);
+            }
+            pixelAt(P[k], px, kind == 0 ? gYedge : (gYedge | kind), kind, cov, true);
+        }
+    }
+    for (int k = 0; k < SCALE; ++k) {
+        uint addr = uint(FIRSTPIXEL + y * SW + tid + 256 * k);
+        r3dColor[addr] = P[k].c0;
+        r3dDepth[addr] = P[k].d0;
+        r3dAttr[addr] = P[k].a0;
+        r3dColor[addr + uint(BUFSIZE)] = P[k].c1;
+        r3dDepth[addr + uint(BUFSIZE)] = P[k].d1;
+        r3dAttr[addr + uint(BUFSIZE)] = P[k].a1;
     }
 }

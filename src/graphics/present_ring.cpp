@@ -5,7 +5,7 @@
 
 namespace ndogs {
 
-PresentRing::PresentRing(bool lossless) : lossless_(lossless) {
+PresentRing::PresentRing(bool lossless, u32 max_scale) : lossless_(lossless), max_scale_(max_scale < 1 ? 1 : max_scale > kMaxScale ? kMaxScale : max_scale) {
     VkSemaphoreTypeCreateInfo ti{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
     ti.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
     ti.initialValue = 0;
@@ -13,7 +13,8 @@ PresentRing::PresentRing(bool lossless) : lossless_(lossless) {
     si.pNext = &ti;
     vk_check(vkCreateSemaphore(vk().device, &si, nullptr, &timeline_), "vkCreateSemaphore (timeline)");
     try {
-        for (Buffer& b : buffers_) b = create_buffer(kBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, BufferKind::device, "present slot");
+        const VkDeviceSize bytes = kBytes + (max_scale_ > 1 ? scaled_bytes(max_scale_) : 0);
+        for (Buffer& b : buffers_) b = create_buffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, BufferKind::device, "present slot");
     } catch (...) {
         for (Buffer& b : buffers_) destroy_buffer(b);
         vkDestroySemaphore(vk().device, timeline_, nullptr);
@@ -73,7 +74,7 @@ PresentRing::Claim PresentRing::claim(u64 wait_ms) {
     return c;
 }
 
-void PresentRing::publish(const Claim& claim, u64 frame) {
+void PresentRing::publish(const Claim& claim, u64 frame, u32 scale) {
     {
         std::lock_guard lock(lock_);
         if (latest_ >= 0 && latest_ != static_cast<int>(claim.slot)) {
@@ -82,6 +83,7 @@ void PresentRing::publish(const Claim& claim, u64 frame) {
         }
         state_[claim.slot] = State::published;
         frame_of_[claim.slot] = frame;
+        scale_of_[claim.slot] = scale;
         latest_ = static_cast<int>(claim.slot);
         ++stats_.published;
     }
@@ -99,6 +101,7 @@ bool PresentRing::take(Frame& out, u32 timeout_ms) {
     out.slot = s;
     out.value = value_of_[s];
     out.frame = frame_of_[s];
+    out.scale = scale_of_[s];
     out.buffer = buffers_[s].buffer;
     ++stats_.taken;
     cv_.notify_all();

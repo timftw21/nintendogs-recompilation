@@ -1,11 +1,12 @@
 #pragma once
 // The settings overlay (DESIGN.txt section 11): a Dear ImGui window over the game, opened and closed with F1 (or the gamepad's Back + Start), that edits the player's settings
-// (ui/settings.h). Pure ImGui and the standard library: no SDL, no Vulkan. Its pages: Display, Touch, Microphone, Audio, Controls, Profile and clock, Saves, Enhancements and Advanced.
+// (ui/settings.h). Pure ImGui and the standard library: no SDL, no Vulkan. Its pages, listed down the left side: Display, Touch, Microphone, Audio, Controls, Profile (the owner and the
+// clock), Saves, Enhancements and Advanced.
 //
 // Threads. `draw` runs on the presenter's thread between ImGui's NewFrame and Render (graphics/overlay_layer.h) and edits a working copy of the settings; everything else is the main
 // thread's. They meet under one lock: the main thread hands the overlay the settings as they are (sync) and a status (publish: the guest clock, the meters, the device lists, the save,
 // the game files, diagnostics), and takes the edited settings (take_settings) and the player's commands (take_commands: import a save, restart, record a clip or an input script, the
-// debug captures). While the overlay is open the game is paused and muted (the main thread does that) and takes no input.
+// debug captures). While the overlay is open the game keeps running and sounding but takes no input (the main thread releases what is held and mutes the microphone to it).
 //
 // Navigation: the mouse; the keyboard and the gamepad through ImGui's navigation (arrows or D-pad, Enter/Space or A to choose, Escape or B to back out); Page Up/Down, Q/E (outside a
 // text field) or the shoulder buttons change the page; Escape (outside a popup) or F1 closes. Rebinding: choosing a key's box asks the main thread for the next key or gamepad button
@@ -103,11 +104,13 @@ private:
     void page_enhancements();
     void page_advanced();
     void footer();
+    int footer_rows_ = 1;   // 2 when a restart reason does not fit beside the buttons (measured by the last frame)
     void changed() { dirty_ = true; }
     void command(OverlayAction action, std::string text = {});
     void begin_capture(Capture::Kind kind, int index);
     void apply_capture(const std::string& source);
-    bool binding_button(const char* id, const std::string& shown, Capture::Kind kind, int index);
+    // A key or button binding: fixed width in the Controls table; `label` makes it a key-sized chip with the label after it, as the other rows of a page.
+    bool binding_button(const char* id, const std::string& shown, Capture::Kind kind, int index, const char* label = nullptr);
 
     std::atomic<bool> open_{false}, capture_active_{false}, back_requested_{false};
     std::atomic<int> requested_page_{-1};
@@ -141,5 +144,8 @@ private:
     bool confirm_defaults_ = false;
     float scale_ = 1.0f;
 };
+
+// The overlay's look (colours, rounding, spacing), applied once to the current ImGui context; `scale` is the display's content scale.
+void apply_overlay_style(float scale);
 
 }  // namespace ndogs

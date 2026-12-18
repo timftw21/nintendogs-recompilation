@@ -150,6 +150,8 @@ void geometry_vblank(Machine& m);
 void geometry_write(Machine& m, int cpu, u8 cmd, u32 value);
 // GXSTAT as the hardware reads it now.
 u32 geometry_status(Machine& m);
+// Runs the commands that have started by now (they run lazily; see advance in system/geometry.cpp): for what reads the engine's state directly.
+void geometry_catch_up(Machine& m);
 
 // The card bus (system/card.cpp, GBATEK "DS Cartridge I/O Ports", "DS Cartridge Protocol", "DS Cartridge Backup", "DS Firmware Serial Flash Memory").
 struct CardState {

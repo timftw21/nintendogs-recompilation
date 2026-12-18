@@ -1,7 +1,7 @@
 #version 450
 #extension GL_ARB_gpu_shader_int64 : require
-// The 3D engine's clear plane (video/rasterizer_reference.cpp clear_buffers): the first layer of the colour, depth and attribute buffers, with the one-pixel border edge marking reads,
-// filled with the clear colour and depth, or with the clear image from texture slots 2 and 3.
+// The 3D engine's clear plane, the one-pixel border that edge marking reads around the image (video/rasterizer_reference.cpp clear_buffers): colour 0, the clear depth and the clear
+// polygon ID. The polygon pass (r3d_lines.comp) starts each of its pixels from the clear plane itself and writes both layers of every pixel inside the border.
 
 layout(local_size_x = 64) in;
 
@@ -11,38 +11,10 @@ layout(local_size_x = 64) in;
 void main() {
     uint idx = gl_GlobalInvocationID.x;
     if (idx >= uint(BUFSIZE)) return;
-    // Edge and shadow tests can consult the lower layer before any polygon has covered it.
-    uint lower = idx + uint(BUFSIZE);
-    r3dColor[lower] = 0u;
-    r3dDepth[lower] = 0u;
-    r3dAttr[lower] = 0u;
-    gMap = lineInfo[0].z;
     int x = int(idx) % SW, y = int(idx) / SW;
+    if (!(x == 0 || x == SW - 1 || y == 0 || y == RH + 1)) return;
     uint clear1 = r3dRegs[2], clear2 = r3dRegs[3];
-    uint clearz = ((clear2 & 0x7FFFu) * 0x200u) + 0x1FFu;
-    uint polyid = clear1 & 0x3F000000u;
-    if (x == 0 || x == 257 || y == 0 || y == 193) {
-        r3dColor[idx] = 0u;
-        r3dDepth[idx] = clearz;
-        r3dAttr[idx] = polyid;
-        return;
-    }
-    int px = x - 1, py = y - 1;
-    if ((rDispcnt() & (1u << 14)) != 0u) {
-        uint xoff = ((clear2 >> 16) & 0xFFu), yoff = ((clear2 >> 24) & 0xFFu);
-        xoff = (xoff + uint(px)) & 0xFFu;
-        yoff = (yoff + uint(py)) & 0xFFu;
-        uint v2 = tex16(0x40000u + (yoff << 9) + (xoff << 1)), v3 = tex16(0x60000u + (yoff << 9) + (xoff << 1));
-        uint r = widen5(v2), g = widen5(v2 >> 5), b = widen5(v2 >> 10);
-        uint a = (v2 & 0x8000u) != 0u ? 0x1F000000u : 0u;
-        r3dColor[idx] = r | (g << 8) | (b << 16) | a;
-        r3dDepth[idx] = ((v3 & 0x7FFFu) * 0x200u) + 0x1FFu;
-        r3dAttr[idx] = polyid | (v3 & 0x8000u);
-    } else {
-        uint r = widen5(clear1), g = widen5(clear1 >> 5), b = widen5(clear1 >> 10);
-        uint a = (clear1 >> 16) & 0x1Fu;
-        r3dColor[idx] = r | (g << 8) | (b << 16) | (a << 24);
-        r3dDepth[idx] = clearz;
-        r3dAttr[idx] = polyid | (clear1 & 0x8000u);
-    }
+    r3dColor[idx] = 0u;
+    r3dDepth[idx] = ((clear2 & 0x7FFFu) * 0x200u) + 0x1FFu;
+    r3dAttr[idx] = clear1 & 0x3F000000u;
 }

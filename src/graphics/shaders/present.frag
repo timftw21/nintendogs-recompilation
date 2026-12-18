@@ -1,6 +1,7 @@
 #version 450
 // The presenter's fragment shader. Mode 0: a screen, read straight from the ring slot's buffer (RGBA8 words, R in the low byte, engine A then engine B), by the nearest, sharp bilinear or
-// bilinear filter; the bytes are shown as they are (the swap chain format is UNORM: no colour conversion). Mode 1: the cursor, drawn as a signed distance field. Mode 2: a plain colour.
+// bilinear filter; the bytes are shown as they are (the swap chain format is UNORM: no colour conversion). At an internal resolution above 1 (extra.x) the screen is 256*extra.x x
+// 192*extra.x texels. Mode 1: the cursor, drawn as a signed distance field. Mode 2: a plain colour.
 layout(set = 0, binding = 0, std430) readonly buffer Screens { uint px[]; };
 layout(push_constant) uniform P {
     vec2 win;
@@ -16,9 +17,11 @@ layout(push_constant) uniform P {
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 outColor;
 
+int texScale() { return max(int(pc.extra.x), 1); }
 vec4 fetch(ivec2 p) {
-    p = clamp(p, ivec2(0), ivec2(255, 191));
-    return unpackUnorm4x8(px[pc.base + uint(p.y) * 256u + uint(p.x)]);
+    int s = texScale();
+    p = clamp(p, ivec2(0), ivec2(256 * s - 1, 192 * s - 1));
+    return unpackUnorm4x8(px[pc.base + uint(p.y) * uint(256 * s) + uint(p.x)]);
 }
 vec4 bilinear(vec2 t) {   // t in texel units, texel centres at +0.5
     vec2 f = fract(t - 0.5);
@@ -50,13 +53,14 @@ float triangle(vec2 p, vec2 a, vec2 b, vec2 c) {   // signed: negative inside
 
 void main() {
     if (pc.mode == 0u) {
+        vec2 tc = uv * float(texScale());   // texel units
         if (pc.filt == 0u) {
-            outColor = vec4(fetch(ivec2(floor(uv))).rgb, 1.0);
+            outColor = vec4(fetch(ivec2(floor(tc))).rgb, 1.0);
         } else if (pc.filt == 2u) {
-            outColor = vec4(bilinear(uv).rgb, 1.0);
+            outColor = vec4(bilinear(tc).rgb, 1.0);
         } else {
             // Sharp bilinear: whole texels inside a region around each texel centre, a linear ramp only across the thin seam between texels (the integer prescale keeps pixels crisp).
-            vec2 texel = uv;
+            vec2 texel = tc;
             vec2 fl = floor(texel);
             vec2 s = fract(texel);
             float scale = max(pc.prescale, 1.0);

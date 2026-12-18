@@ -141,7 +141,8 @@ void video_configure(Machine& m) {
             d.text = keep.c_str();
             guest_stop(*g_machine->ctx[0], StopReason::GpuFault, d);
         });
-        v.composer = std::make_unique<GpuComposer>(GpuOptions{o.vk_validation});
+        // Play may raise the internal resolution at any time (graphics/present_ring.h kMaxScale); a tool run keeps the one it was given.
+        v.composer = std::make_unique<GpuComposer>(GpuOptions{o.vk_validation, o.present_ring ? 4u : o.render_scale, o.render_scale});
         if (o.present_ring) v.composer->set_present_ring(o.present_ring);
         v.sync_buffer.assign(video::kVramBytes, 0);
     }

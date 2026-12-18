@@ -201,6 +201,7 @@ void Machine::fire(const Event& e) {
         case EventKind::Line: {
             const u32 line = e.arg;
             if (line == kVisibleLines) {
+                geometry_catch_up(*this);   // the observers below read the engine's state
                 ++frames;
                 if (pacer) pacer->note_vblank(e.time);
                 if (save_writer) save_writer->poll(*this);

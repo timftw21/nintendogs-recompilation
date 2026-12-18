@@ -690,9 +690,9 @@ its Guide button) provides:
   (256 KiB), applied once the game has stopped and its save writer finished,
   keeps the save it replaces as nintendogs.sav.bak, and restarts the game.
 Support keyboard, mouse and controller navigation, persistent settings,
-restore-defaults and clear errors. Opening the overlay pauses the virtual
-clock and mutes audio; the RTC keeps host time, as it does while a DS sleeps.
-The game takes no input while it is open (what is held is released).
+restore-defaults and clear errors. The game keeps running and sounding while
+the overlay is open, but takes no input (what is held is released and the
+microphone reads silence).
 Keep diagnostics in a separate advanced view, which can also record an input
 script from play (data/user/scripts). Two keys take debug captures for later
 analysis, in data/local/debug: F9 the next frame (a capture in the snapshot

@@ -32,6 +32,7 @@ options for players:
   --size WxH          the window's size           --vsync / --no-vsync
   --save-file file    use this .sav (read and written) instead of data/user/save/nintendogs.sav
   --settings file     use another settings file than data/user/settings.json
+  --scale 1-4         the internal resolution of the 3D image for this run (not saved; script mode is 1 otherwise)
 
 options for tests (they run the game without a player):
   --script file       drive the game from an input script, unpaced and deterministic, presenting every frame (tests/README-input-script.txt)
@@ -44,8 +45,8 @@ options for tests (they run the game without a player):
   --screens list      frames whose two screens are saved as 256x192 PNGs, as the presenter received them (script mode; `nintendogs-tool compare` reads them)
   --cursor-at X,Y     draw the stylus at that screen pixel   --swap   the top screen is the large, shown or left one
   --rtc YYYY-MM-DDTHH:MM:SS   the RTC at power on (script mode)   --hidden   do not show the window   --no-save-settings   --no-audio   --no-mic   --mic-diagnostic [file]   --vk-validation
-  --overlay-page N   open the settings overlay (F1) on page N at the start: 0 Display, 1 Touch, 2 Microphone, 3 Audio, 4 Controls, 5 Profile and clock, 6 Saves, 7 Enhancements, 8 Advanced
-  --overlay-hold MS   close that overlay again after MS milliseconds (the report's "overlay" says which VBlanks it was open between: a test of the pause)
+  --overlay-page N   open the settings overlay (F1) on page N at the start: 0 Display, 1 Touch, 2 Microphone, 3 Audio, 4 Controls, 5 Profile, 6 Saves, 7 Enhancements, 8 Advanced
+  --overlay-hold MS   close that overlay again after MS milliseconds (the report's "overlay" says which VBlanks it was open between: the game keeps running)
   --touch-trace file   a TSV of the touch controller's conversions and EXTKEYIN reads (with --touch-trace-frames A-B)
 )";
 
@@ -165,6 +166,13 @@ int main(int argc, char** argv) {
         else if (arg == "--hidden") args.hidden = true;
         else if (arg == "--overlay-page") args.overlay_page = std::atoi(value("--overlay-page").c_str());
         else if (arg == "--overlay-hold") args.overlay_hold_ms = std::atoi(value("--overlay-hold").c_str());
+        else if (arg == "--scale") {
+            args.scale = std::atoi(value("--scale").c_str());
+            if (args.scale < 1 || args.scale > 4) {
+                std::print(stderr, "--scale wants 1 to 4\n");
+                return 2;
+            }
+        }
         else if (arg == "--no-audio") args.no_audio = true;
         else if (arg == "--no-mic") args.no_mic = true;
         else if (arg == "--mic-diagnostic") args.mic_diagnostic = (i + 1 < argc && argv[i + 1][0] != '-') ? argv[++i] : "data/user/mic-diagnostic.json";

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- The project icon: an orange paw print on a transparent background. Original artwork, GPL-3.0-or-later like the rest of the project. nintendogs.png (256x256)
+       and nintendogs.ico (16 to 256 pixels) are rendered from these shapes. -->
+  <defs>
+    <linearGradient id="paw" x1="0" y1="11" x2="0" y2="245" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f7913a"/>
+      <stop offset="1" stop-color="#df5a18"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#paw)">
+    <!-- the main pad: every point within 41 of the triangle -->
+    <polygon points="128,147 76,204 180,204" stroke="url(#paw)" stroke-width="82" stroke-linejoin="round"/>
+    <ellipse cx="38" cy="96" rx="29" ry="38" transform="rotate(-30 38 96)"/>
+    <ellipse cx="93" cy="49" rx="29" ry="38" transform="rotate(-10 93 49)"/>
+    <ellipse cx="163" cy="49" rx="29" ry="38" transform="rotate(10 163 49)"/>
+    <ellipse cx="218" cy="96" rx="29" ry="38" transform="rotate(30 218 96)"/>
+  </g>
+</svg>

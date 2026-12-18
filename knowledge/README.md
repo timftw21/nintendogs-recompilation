@@ -770,7 +770,7 @@ read. By design (DESIGN.txt section 3), not a bug; those scenes cannot be reprod
 - With `run --script tests/scripts/first_set.txt --frames 9150 --check-video --vk-validation` (no `--survey`): 0 mismatches between the GPU and the CPU reference, 0 problems, 0 validation messages (`gx --check` covers the known answers and the 400-scene
   differential).
 
-**GPU 3D time and a tiling proposal (a step 6 item).** On the first set the GPU's three 3D passes take a median 3.85 ms (p99 8.9, max 9.6 ms) with up to 1,426 polygons in a frame, composition included a median 3.98 ms
+**GPU 3D time and a tiling proposal (a step 6 item; superseded: the polygon pass now runs a workgroup a scanline, see the performance round of 2026-12-18).** On the first set the GPU's three 3D passes take a median 3.85 ms (p99 8.9, max 9.6 ms) with up to 1,426 polygons in a frame, composition included a median 3.98 ms
 (p99 9.0): the budget is 1.000 ms at 1x. `r3d_lines.comp` runs one invocation per scanline (192) and each walks the whole polygon list, testing every polygon against its line, setting its edges up from scratch and drawing
 its span serially: the GPU is nearly idle and the heaviest lines set the time. Proposal: (1) the CPU already knows each polygon's y range when it uploads the list: bin the polygons into per-scanline lists in submission
 order (CSR: counts, offsets, indices) so a line walks only its own polygons (the walk shrinks from the list to the polygons covering the line); (2) split each scanline into x tiles of 32-64 pixels, one invocation per
@@ -1042,9 +1042,9 @@ and focus changes (the injected events carry their own device id) and counts wha
 both passed. Not proven to be the only cause of the earlier failure, but the one that fits. The marks run's live save now differs from the scripted one (it matched in phase 1; the test expects but does not require it): the puppies are seeded from timing.
 
 **The overlay.** `src/ui/overlay.*` (pure Dear ImGui, in the core) runs on the presenter's thread inside its pass (`PresenterOverlay`, `src/graphics/overlay_layer.*` in the game executable:
-the main thread drives the SDL3 platform backend and the presenter draws after the screens with Vulkan). ImGui's texture uploads take the queue lock. Opening it pauses the pacer
-and the sound (`--overlay-page 3 --overlay-hold 2000`: the game stayed at VBlank 1 for 2.0 s and resumed on time) and releases held input. Settings changes are applied by the main thread:
-a new audio device reopens the output while paused (the sink looks at its pause flag before its stream, so the emulation thread never touches a closing stream), the clip bank is swapped
+the main thread drives the SDL3 platform backend and the presenter draws after the screens with Vulkan). ImGui's texture uploads take the queue lock. Opening it releases held input
+and mutes the microphone to the game, which keeps running and sounding (it paused the pacer and the sound until 2026-12-18, when the player asked for a game that runs on). Settings changes are applied by the main thread:
+a new audio device reopens the output with the sink paused (the sink looks at its pause flag before its stream, so the emulation thread never touches a closing stream), the clip bank is swapped
 under a lock taken only when a clip plays, the clock offset is an atomic the RTC reads at each access. The owner profile goes into the synthesised firmware at boot (play only: test runs
 keep the defaults), so a change offers a restart (the process starts itself again with its own command line). A save import is checked, applied after the writer has finished, and keeps
 the old save as `.bak` (`save_import`, selftested). `selftest` draws all nine pages headless and drives the rebinding path (9 checks).
@@ -1092,6 +1092,48 @@ run after buying the puppy. All nine settings pages paused and resumed in
 hidden windows with Vulkan validation. Playback used SDL's dummy driver.
 Physical input devices, audible output, monitor placement and native file
 pickers still need manual verification.
+
+## Performance round and the internal resolution enhancement (2026-12-18)
+
+Measured on the reference machine (Ryzen 5 5600X, RTX 5060 Ti) with `nintendogs-tool run` and no `--profile` unless named. Before the round, the home scene from a save (`tests/scripts/home_from_save.txt`,
+2,600 frames, `--profile`) took 5.70 ms a frame, and the profile showed why: the GPU's three 3D passes took a median 5.51 ms a frame and the emulation thread waited for them (44 % of the samples in
+`ntdll.dll`); after them came the scheduler (7,200 geometry events a frame, 45.5 million scheduler rounds in the run) and the I/O lookup.
+
+**The 3D polygon pass, one workgroup a scanline.** `r3d_lines.comp` ran one invocation per scanline (192 in all), each walking the polygon list and drawing its spans serially (the tiling proposal of
+step 4 phase 3 above). It now runs one workgroup of 256 invocations per scanline: every invocation walks the list and sets each polygon's edges up at its line (the same values across the workgroup:
+the GPU runs them once per warp) and then draws only its own pixels, x = invocation + 256 k. Both layers of colour, depth and attributes and the shadow stencil of those pixels stay in registers from
+the clear value to the final store, so the pass reads the polygon list and VRAM and writes each pixel once. A pixel's result depends only on the polygons drawn over it in order, with one exception
+the reference makes: an anti-aliased x-major edge's coverage (`xcov`) advances only over the edge pixels that are drawn opaque (melonDS RenderPolygonScanline), which depends on other pixels' depth
+tests. For those polygons (anti-aliasing on, the edge's coverage negative) the workgroup first evaluates each edge pixel without writing, records "drawn opaque" as a bit in shared memory, and then
+each pixel counts the bits before it in its span: the coverage is the reference's, bit for bit. The clear pass now writes only the one-pixel border the edge marking reads.
+`gx --check`: the 9 known answers and the 400 random scenes (192 anti-aliased, 203 edge-marked, 1,971 shadow masks) equal the CPU reference, 0 pixels different. The 3D passes: the home scene
+median 5.51 ms to 0.60 ms; the first set (`first_set.txt`, 9,200 frames, up to 1,393 polygons) median 3.85 ms to 0.40 ms (p99 5.3 ms: a few heavy frames and the GPU's clock ramp).
+
+**Geometry commands run lazily.** Every geometry command used to be an event at its start time (geometry_event), each waking both CPUs' pollers. The engine is now brought up to date
+(`advance`, unchanged: every command whose start time has passed, at that start time) when something reads or changes its state: GXSTAT, RAM_COUNT, the test results, the clip and vector
+matrices, GXSTAT writes, DISP_1DOT_DEPTH, the VBlank (the swap, the latched registers and the observers) and `geometry_catch_up`. Events are scheduled only for the moments the guest can see
+without a read (`next_visible`): the command that takes the FIFO below half full (the GXFIFO IRQ and DMA; while a GXFIFO DMA waits or the IRQ is in mode 1, every command below half full), the
+one that empties it, matrix stack, test and swap commands (GXSTAT bits 0, 1, 14 and the swap's hold), the end of a stack or test command's busy time and the moment the engine falls idle (bit 27).
+Checked: the frame hashes of `home_from_save.txt` (2,600 frames) and `first_set.txt` (9,200 frames) are identical with a build that schedules every command. Geometry events fell from 18.7 to
+1.3 million in the home run and scheduler rounds from 45.5 to 11.0 million; the home run took 5.67 s with every command scheduled and 4.17 s lazily (both with the I/O table below).
+`find_command` is a table instead of a search over the 40 commands.
+
+**The I/O lookup.** `Machine::find_reg` binary-searched the register table on every access (26,700 a frame here, mostly GXFIFO words from DMA). Registers at 0x04000000-0x04001FFF now come from
+a table per CPU filled from the search itself when the devices register, so the answers are the same.
+
+Altogether the same profiled home run went from 14.8 s (a median 5.68 ms a frame) to 6.0 s (1.98 ms); without the profiler it now takes 4.2 s (1.57 ms). The first set takes 17.7 s with rendering (median 1.65 ms a frame).
+
+**The internal resolution enhancement (step 7, the first enhancement).** Settings `enhancements.render_scale` (1-4, the overlay's Enhancements page; 1 while `enhancements.original` is on, the
+default) renders the 3D image at 256s x 192s. The geometry engine keeps each vertex's screen position with four fraction bits (`PolyVertex::hx`, `hy`: the integer part is always the hardware's
+`x`, `y`, even where the viewport transform's 32-bit product wraps; `sizeof(Polygon)` grew, so older snapshots are refused with "take the snapshot again"). `pack_polygon` places the vertices at
+`(h * s) >> 4` and finds the top and bottom vertex and the Y bounds again with the geometry engine's rules; the 3D passes take SCALE as a specialisation constant (one pipeline per scale), and
+above 1 the interpolator's numerator is 64-bit (a 1,024-pixel span overflows the hardware's 32 bits). The final pass writes the finer image and its top-left sample of each native pixel, so
+composition, display capture and every native readback stay 256x192. The composer records, for each of engine A's pixels where the 3D layer would be the top layer were it opaque, the colour
+without the 3D layer, the layer beneath it and the blend registers (`upscaleInfo`, three words); `upscale.comp` then writes both screens at 256s x 192s: every finer pixel repeats its native
+pixel except those, where the finer 3D pixel goes through the composer's rules (the 3D alpha blend with the layer beneath, the blend and brightness effects, the master brightness). The present
+ring carries the finer screens after the native ones and each frame's scale; the presenter samples them (F12 and `--screens` stay native). Off in every accuracy run: the tool renders natively
+unless `run --scale n` asks (a benchmark: the screens read back stay native), and the game's script mode is native unless `--scale n`. The 3D passes on the home scene: 0.60 ms at 1x, 1.19 ms
+at 2x, 1.71 ms at 3x, 3.14 ms at 4x (median); the first set at 4x 2.56 ms (p99 7.8 ms). Known limits: a captured image (display capture) shows the native 3D; edge marking is one finer pixel wide.
 
 ## Open items
 
