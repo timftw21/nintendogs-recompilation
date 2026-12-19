@@ -2049,8 +2049,12 @@ void App::start_threads() {
     };
     emu_thread_ = std::thread([this] {
         try {
+#if defined(NDOGS_HAVE_GUEST) || defined(NDOGS_PLAYER)
 #ifdef NDOGS_HAVE_GUEST
             tables_install(&guest_tables());
+#else
+            if (!tables_installed()) fail("the game module is not loaded: run KennelSetup.exe again to reinstall the game");   // play.cpp loads it at start
+#endif
             RunOptions ro;
             ro.frames = args_.frames;
             ro.script = script_mode_ ? args_.script : std::string();

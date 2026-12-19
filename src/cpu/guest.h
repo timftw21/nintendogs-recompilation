@@ -15,8 +15,7 @@
 
 #include <immintrin.h>
 
-#include <cstdint>
-#include <cstring>
+#include <stdint.h>
 
 #include "cpu/context.h"
 #include "cpu/dispatch.h"

@@ -14,19 +14,31 @@
 // the state of the running function and is never stored). R15 holds a PC only at the boundaries
 // the runtime reports (stops, services); generated code computes PC reads as constants.
 
-#include <cstddef>
-#include <cstdint>
+// The C headers, not the C++ ones: the setup compiles the player's translated code as a DLL with Clang's freestanding headers alone (src/setup/,
+// NDOGS_MODULE), so the headers that code includes (this one, layout.h, runtime.h, stop.h, dispatch.h, guest.h) need no C++ library there.
+#include <stddef.h>
+#include <stdint.h>
+
+// What crosses between the game module (nintendogs-guest.dll, NDOGS_MODULE) and the game that loads it (built with NDOGS_PLAYER by the setup preset):
+// the runtime functions and data the translated code reaches. Empty in a developer build, where the translated code is linked in.
+#if defined(NDOGS_MODULE)
+#define NDOGS_API __declspec(dllimport)
+#elif defined(NDOGS_PLAYER)
+#define NDOGS_API __declspec(dllexport)
+#else
+#define NDOGS_API
+#endif
 
 namespace ndogs {
 
-using u8 = std::uint8_t;
-using u16 = std::uint16_t;
-using u32 = std::uint32_t;
-using u64 = std::uint64_t;
-using s8 = std::int8_t;
-using s16 = std::int16_t;
-using s32 = std::int32_t;
-using s64 = std::int64_t;
+using u8 = uint8_t;
+using u16 = uint16_t;
+using u32 = uint32_t;
+using u64 = uint64_t;
+using s8 = int8_t;
+using s16 = int16_t;
+using s32 = int32_t;
+using s64 = int64_t;
 
 // Processor modes (CPSR bits 4..0).
 inline constexpr u32 kModeUsr = 0x10, kModeFiq = 0x11, kModeIrq = 0x12, kModeSvc = 0x13, kModeAbt = 0x17, kModeUnd = 0x1B, kModeSys = 0x1F;

@@ -437,7 +437,8 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
     release_finished();
     const bool overlay = view.overlay && overlay_ && overlay_->frame(t.format, static_cast<u32>(t.images.size()));
 
-    const bool read_window = new_frame && window_wanted_ && window_done_ && window_wanted_(current_.frame, t.id);
+    const u64 shown = frameless_ ? stats_.passes : current_.frame;   // a frameless window counts its passes
+    const bool read_window = (new_frame || frameless_) && window_wanted_ && window_done_ && window_wanted_(shown, t.id);
     Buffer& window_buffer = t.window_buffer;
     if (read_window && !t.can_read) fail("the window's swap chain does not support screen capture");
     if (read_window) window_buffer = create_buffer(static_cast<VkDeviceSize>(t.extent.width) * t.extent.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, BufferKind::readback, "window readback");
@@ -581,7 +582,7 @@ bool Presenter::draw(Target& t, const View& view, bool new_frame) {
         else
             for (u32& v : wc.rgba) v |= 0xFF000000u;
         destroy_buffer(window_buffer);
-        window_done_(current_.frame, t.id, std::move(wc));
+        window_done_(frameless_ ? stats_.passes : current_.frame, t.id, std::move(wc));
     }
     return true;
 }
@@ -643,7 +644,7 @@ Presenter::Result Presenter::pass(const std::vector<View>& views, u32 timeout_ms
         ++stats_.new_frames;
     }
     if (have_current_ && (screens_request_ || (got && frame_hook_))) read_screens(got && frame_hook_);
-    if (!have_current_ || (!got && !redraw)) {
+    if ((!have_current_ && !frameless_) || (!got && !redraw)) {
         std::lock_guard guard(stats_lock_);
         published_stats_.passes = stats_.passes;
         return r;

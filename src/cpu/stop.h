@@ -8,9 +8,11 @@
 // address, width and value involved, and the registers in the context, and then ends the process.
 // It never throws and never returns.
 
-#include <string>
-
 #include "cpu/context.h"
+
+#ifndef NDOGS_MODULE
+#include <string>
+#endif
 
 namespace ndogs {
 
@@ -58,10 +60,12 @@ struct StopDetail {
 };
 
 // Writes the report and ends the process with kStopExitCode.
-[[noreturn]] void guest_stop(Context& c, StopReason reason, const StopDetail& detail);
-[[noreturn]] void guest_stop(Context& c, StopReason reason, u32 pc, u32 address = 0, const char* text = nullptr);
+[[noreturn]] NDOGS_API void guest_stop(Context& c, StopReason reason, const StopDetail& detail);
+[[noreturn]] NDOGS_API void guest_stop(Context& c, StopReason reason, u32 pc, u32 address = 0, const char* text = nullptr);
 
 inline constexpr int kStopExitCode = 1;
+
+#ifndef NDOGS_MODULE  // the rest is the host's
 
 // What the last stop was, for the hook (filled in before the hook runs).
 struct StopInfo {
@@ -89,5 +93,6 @@ void stop_set_report_file(const std::string& path);
 // Called with the report text just before the process ends, so a harness can flush what it has.
 using StopHook = void (*)(const std::string& report);
 void stop_set_hook(StopHook hook);
+#endif
 
 }  // namespace ndogs

@@ -12,6 +12,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# KennelSetup.exe (DESIGN.txt section 9; the windows-setup preset turns this on): nintendogs.exe without translated code, exporting the runtime the game module
+# imports (NDOGS_API, src/cpu/context.h), with the installer inside, packed with the compiler into one setup file (src/setup/package.cmake). Off for developers.
+option(NDOGS_PACKAGE "Build KennelSetup.exe: the player without translated code, and its setup" OFF)
+if(NDOGS_PACKAGE)
+    # Players have no Visual C++ runtime: it is linked in, and the Universal C runtime that Windows 10 and 11 include is used as a DLL (the nintendogs target).
+    set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
+endif()
+
 if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     # clang-cl
     add_compile_options(/utf-8 /clang:-march=x86-64-v3)
@@ -121,6 +129,7 @@ add_library(ndogs_core STATIC
     src/ui/settings.cpp
     src/ui/ui_selftest.cpp
     src/ui/overlay.cpp
+    src/ui/style.cpp
     src/system/io.cpp
     src/system/ipc.cpp
     src/system/observe.cpp
@@ -226,7 +235,7 @@ function(ndogs_generated_code_options target)
     target_compile_options(${target} PRIVATE -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-label)
 endfunction()
 
-if(EXISTS "${NDOGS_GUEST_SOURCES_FILE}")
+if(EXISTS "${NDOGS_GUEST_SOURCES_FILE}" AND NOT NDOGS_PACKAGE)   # the setup's player never holds a developer's translated code
     include("${NDOGS_GUEST_SOURCES_FILE}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NDOGS_GUEST_SOURCES_FILE}")
     add_library(ndogs_guest STATIC ${NDOGS_GUEST_SOURCES})
@@ -241,7 +250,7 @@ endif()
 # chosen reached instruction, built like the guest code and linked into nintendogs-tool only. Without the sources.cmake
 # nintendogs-tool still builds (without them), so generation can bootstrap.
 set(NDOGS_TESTS_SOURCES_FILE "${CMAKE_SOURCE_DIR}/data/local/generated_tests/sources.cmake")
-if(EXISTS "${NDOGS_TESTS_SOURCES_FILE}")
+if(EXISTS "${NDOGS_TESTS_SOURCES_FILE}" AND NOT NDOGS_PACKAGE)
     include("${NDOGS_TESTS_SOURCES_FILE}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NDOGS_TESTS_SOURCES_FILE}")
     add_library(ndogs_guest_tests STATIC ${NDOGS_TEST_SOURCES})
@@ -283,4 +292,17 @@ if(WIN32)
     set_property(SOURCE resources/nintendogs.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/nintendogs.ico")  # the resource compiler's scan misses it
     # SDL3.dll beside the executable.
     add_custom_command(TARGET nintendogs POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl3/bin/SDL3.dll" "$<TARGET_FILE_DIR:nintendogs>")
+    if(NDOGS_PACKAGE)
+        # The player: it exports the runtime (NDOGS_PLAYER makes NDOGS_API dllexport; ENABLE_EXPORTS writes nintendogs.lib, which the game module links against),
+        # links the whole core so that every exported helper is there whatever the game itself calls, loads the module (src/setup/module_load.cpp) and installs
+        # the game (nintendogs.exe --install, src/setup/install.cpp). nintendogs-tool is a developer's and stays out.
+        target_compile_definitions(ndogs_core PUBLIC NDOGS_PLAYER=1)
+        set_target_properties(nintendogs PROPERTIES ENABLE_EXPORTS ON)
+        target_link_libraries(nintendogs PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,ndogs_core>")
+        target_sources(nintendogs PRIVATE src/setup/module_load.cpp src/setup/install.cpp src/setup/installer_window.cpp)
+        target_link_libraries(nintendogs PRIVATE shell32 ucrt)
+        target_link_options(nintendogs PRIVATE /NODEFAULTLIB:libucrt.lib)
+        set_target_properties(nintendogs-tool PROPERTIES EXCLUDE_FROM_ALL ON)
+        include(src/setup/package.cmake)
+    endif()
 endif()

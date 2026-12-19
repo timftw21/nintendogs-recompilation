@@ -1145,6 +1145,21 @@ ring carries the finer screens after the native ones and each frame's scale; the
 unless `run --scale n` asks (a benchmark: the screens read back stay native), and the game's script mode is native unless `--scale n`. The 3D passes on the home scene: 0.60 ms at 1x, 1.19 ms
 at 2x, 1.71 ms at 3x, 3.14 ms at 4x (median); the first set at 4x 2.56 ms (p99 7.8 ms). Known limits: a captured image (display capture) shows the native 3D; edge marking is one finer pixel wide.
 
+
+## Kennel Setup: the game module built on the player's PC (2026-12-18)
+
+Modelled on the fes-recompilation's New Moon Setup. The setup build (`windows-setup` preset, `NDOGS_PACKAGE`) of `nintendogs.exe` holds no translated code: it exports
+the runtime the translated code calls (`NDOGS_API`, `src/cpu/context.h`: the helpers of `runtime.h`, `guest_stop`, `dispatch_call`, `dispatch_jump`, `overlay_select`,
+`dispatch_lookup`, the data `g_resident_overlay` and the ten `bind_*` functions of `threads.cpp`), links the whole core so that every export is present, and writes
+`nintendogs.lib`. The headers the translated code includes now use the C headers and fence off their host-only parts, so the translation compiles with Clang's
+freestanding headers alone: `/X --no-default-config /clang:-ffreestanding /Zl /GS- /Zc:threadSafeInit- /DNDOGS_MODULE=1`, linked `/dll /noentry /nodefaultlib`
+against `nintendogs.lib`. Guest memory sits at constant addresses (`layout.h`), so nothing but calls and one variable cross the boundary; no unresolved symbol remained.
+The 119 generated files and the module entry (`src/setup/module_entry.cpp`) compile in 65 s three at a time and link in under a second (22.8 MB). With the module,
+the first set's 9,200 frame hashes equal the developer build's, at the same speed (15.2 s both). The translation itself does not need LLVM (only its report text does),
+so the setup build never loads it; the installer checks the generated SHA-256 against `recompile_summary.json`. A full install through `KennelSetup.exe --rom --to`
+(75.8 MB, MSZIP) took 68 s on the reference machine and leaves a 96 MB folder: the ROM, `data/local`, `knowledge/`, the game, its module, SDL3.dll and the licenses.
+The C++ runtime is linked in and the Universal C runtime is the system's, so the player needs only Windows' DLLs and SDL3.dll.
+
 ## Open items
 
 - Step 5 phase 2, not done (stopped early at the coordinator's request): the 10-minute paced run (`nintendogs --inject tests/scripts/first_set.txt --frames 36000 --exit --no-save-settings --save-file data/local/playtest/run10.sav --mic-diagnostic data/local/playtest/mic-diagnostic10.json --pacing-trace data/local/playtest/pacing10.tsv`, then read `data/local/reports/nintendogs.json` `audio`, `microphone` and `worst_vblanks`), the game's speech-start threshold (voice module around 0x02096ee0), and the name-teaching scenario as a test and in the melonDS comparison (dropped from phase 2). The sequencer's first two notes differ between emulators in pitch and length for an unknown reason.

@@ -27,7 +27,12 @@ struct LlvmC {
 };
 
 void* open_library(std::string& path) {
-#ifdef _WIN32
+#if defined(NDOGS_PLAYER)
+    // The installer's translation (src/setup/install.cpp) uses LLVM only for the text of its reports, and players have no LLVM: the setup build never
+    // loads it, so that every PC translates alike.
+    (void)path;
+    return nullptr;
+#elif defined(_WIN32)
     const char* candidates[] = {"LLVM-C.dll", "C:\\Program Files\\LLVM\\bin\\LLVM-C.dll"};
     for (const char* c : candidates)
         if (HMODULE h = LoadLibraryA(c)) {

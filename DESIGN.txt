@@ -595,9 +595,15 @@ Two executables share one core: nintendogs (the game with its settings) and
 nintendogs-tool (install, recompilation and diagnostics). Gameplay stays in one
 process. Players need three files. Install.cmd verifies, extracts, recompiles
 and builds. Play.cmd starts the game. README.md explains both. Linux uses
-Install.sh and Play.sh. KennelSetup.exe stands apart from the core: it
-installs the build tools (and can clone the source) for players who have none,
-holds no game code, and is built only on request (target nintendogs-setup).
+Install.sh and Play.sh. KennelSetup.exe is the one file players download (the
+windows-setup preset): it holds the game program without translated code,
+clang-cl and lld-link with Clang's freestanding headers, the headers the
+translated code includes and knowledge/, and no game code. It runs
+`nintendogs.exe --install`, which verifies the player's ROM, extracts and
+translates it, and compiles the translation into nintendogs-guest.dll with the
+bundled tools; the game loads that module at start and imports its runtime from
+nintendogs.exe. No developer tools or network are needed, and the installed
+game equals a developer build frame for frame.
 
   Nintendogs - Best Friends/  the player's ROM, never modified
   src/play.cpp, src/tool.cpp  the two executables
@@ -617,7 +623,8 @@ holds no game code, and is built only on request (target nintendogs-setup).
   src/audio/        sound channels, capture units and mixer
   src/ui/           SDL3 windows, screen layouts, input (keys, touch and
                     cursor, microphone) and ImGui settings
-  src/setup/        KennelSetup.exe, the build-tool installer
+  src/setup/        KennelSetup.exe: the launcher, the installer, the game
+                    module's boundary and the package list
   src/diagnostics/  batches, captures, comparison and benchmarks
   knowledge/        verified facts about the supported build
   resources/        the project icon, cursors, README screenshots and Windows
@@ -662,10 +669,11 @@ Silicon. On Apple Silicon the generated C++ compiles to native ARM64.
 
 11. User-friendly settings
 
-Use Dear ImGui with its SDL3 and Vulkan backends. The installer
-(nintendogs-tool install, opened by Install.cmd) has one file picker, for the
-ROM. It shows verification and progress, and explains every failure in plain
-words (including a trimmed, encrypted or different dump).
+Use Dear ImGui with its SDL3 and Vulkan backends. The installer (Kennel
+Setup's window, nintendogs.exe --install, in the settings overlay's look) asks
+for the ROM (a file picker or a dropped file) and where to install. It shows
+each step and its progress, and explains every failure in plain words
+(including a trimmed, encrypted or different dump).
 
 In game, a settings overlay (F1, or a controller's Back and Start together or
 its Guide button) provides:

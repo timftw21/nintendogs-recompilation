@@ -19,6 +19,12 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "windows-setup",
+      "inherits": "windows-base",
+      "binaryDir": "${sourceDir}/build/setup",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "NDOGS_PACKAGE": "ON" }
+    },
+    {
       "name": "windows-debug",
       "inherits": "windows-base",
       "binaryDir": "${sourceDir}/build/debug",
@@ -39,6 +45,7 @@
   ],
   "buildPresets": [
     { "name": "windows-release", "configurePreset": "windows-release", "jobs": 3 },
+    { "name": "windows-setup", "configurePreset": "windows-setup", "jobs": 3 },
     { "name": "windows-debug", "configurePreset": "windows-debug", "jobs": 3 },
     { "name": "linux-release", "configurePreset": "linux-release", "jobs": 3 }
   ]

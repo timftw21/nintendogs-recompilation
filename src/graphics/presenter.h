@@ -73,6 +73,8 @@ public:
     };
     // The settings overlay's ImGui layer (graphics/overlay_layer.h), drawn last into the views that ask for it. Set before the thread starts.
     void set_overlay(PresenterOverlay* overlay) { overlay_ = overlay; }
+    // A window with no screens (the installer, src/setup/installer_window.cpp): every pass that asks to redraw draws the background and the overlay, though no frame ever came.
+    void set_frameless(bool frameless) { frameless_ = frameless; }
     struct Result {
         bool new_frame = false;
         u64 frame = 0;
@@ -150,7 +152,7 @@ private:
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkDescriptorSet sets_[PresentRing::kSlots] = {};
     // the frame on screen and the slots the presenter still holds (slot -> the done value of the last submit that read it)
-    bool have_current_ = false;
+    bool have_current_ = false, frameless_ = false;
     PresentRing::Frame current_;
     struct Held {
         u32 slot;

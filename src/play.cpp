@@ -12,6 +12,10 @@
 #include "install/install.h"
 #include "install/supported.h"
 #include "ui/play_app.h"
+#ifdef NDOGS_PLAYER
+#include "setup/install.h"
+#include "setup/module.h"
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -177,6 +181,18 @@ int main(int argc, char** argv) {
     leave_own_console();
     AddVectoredExceptionHandler(0, crash_reporter);
 #endif
+#ifdef NDOGS_PLAYER
+    // The installer (setup/install.h): KennelSetup.exe runs nintendogs.exe --install from its unpacked files.
+    if (argc >= 2 && std::string_view(argv[1]) == "--install") {
+        try {
+            return setup::install_main(executable_folder(), argc, argv, 2);
+        } catch (const std::exception& e) {
+            std::println(stderr, "error: {}", e.what());
+            MessageBoxW(nullptr, utf8_path(std::string("Setup could not continue.\n\n") + e.what()).wstring().c_str(), L"Kennel Setup", MB_OK | MB_ICONERROR);
+            return 3;
+        }
+    }
+#endif
     PlayArgs args;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
@@ -247,6 +263,9 @@ int main(int argc, char** argv) {
     }
     InstallPaths paths{fs::path(std::string(kGameFolder)), {}, "data/local", "knowledge"};
     try {
+#ifdef NDOGS_PLAYER
+        tables_install(setup::load_module(executable_folder()));   // the setup build: the translated game is the module the installer compiled (setup/module.h)
+#endif
         return play_main(paths, args);
     } catch (const Failure& f) {
         std::println(stderr, "error: {}", f.what());

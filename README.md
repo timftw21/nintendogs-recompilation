@@ -14,14 +14,19 @@
 
 This project is an unofficial native version of the Nintendo DS game *Nintendogs* (the "Best Friends" USA cartridge) for Windows x64, with Linux x86-64 to follow. It aims for the original gameplay, timing, sound and look on both screens. Your mouse is the stylus and your PC's microphone is the DS microphone. Optional enhancements are available. This fan project is independent of Nintendo.
 
-**There are no game downloads.** You build the game yourself from your own dump of the cartridge. Game files and compiled game code are never distributed here. See [Legal](#legal).
+**There are no game downloads.** Kennel Setup builds the game on your PC from your own dump of the cartridge. It contains the project's own program and a compiler, and no game code. Game files and compiled game code are never distributed here. See [Legal](#legal).
 
 **Early development.** The game boots, lets you choose your first puppy, plays and saves. Only the start of the game has been checked in detail, so expect bugs and stops further in.
 
-[Build instructions](#building-the-game-windows-x64) · [Updating an existing installation](#updating-an-existing-installation) · [Controls](#controls)
+**[Download Kennel Setup 0.1.0 for Windows x64](https://github.com/timftw21/nintendogs-recompilation/releases/download/v0.1.0/KennelSetup.exe)** · [Release notes](https://github.com/timftw21/nintendogs-recompilation/releases/tag/v0.1.0) · [Installation](#installing-with-kennel-setup-windows-x64) · [Building from source](#building-the-game-windows-x64) · [Controls](#controls)
 
-## What's new
+## What's new in 0.1.0
 
+The first release.
+
+- **Kennel Setup.** One download installs the game: choose your `.nds` file and select **Install**. Setup checks your copy, then translates and compiles the game on your PC, in about a minute on a recent one. No developer tools or network connection are needed.
+- **No terminal window.** The game no longer opens a terminal window when you start it from Explorer or `Play.cmd`.
+- **Bubble Blower fix.** The game could hang on a white screen after you chose the Bubble Blower. If the game ever stops responding, it now says so within 5 seconds and closes.
 - **Internal resolution.** Open **F1 → Enhancements**, turn **Original** off and choose 2×, 3× or 4×. The 3D scenes render at up to 1024×768 per screen, while 2D graphics stay as they were.
 - **Performance.** The 3D renderer now draws every scanline in parallel on the graphics card, cutting its time from about 4 ms to 0.4 ms a frame at native resolution. Geometry commands are processed in batches, and the emulation uses about a quarter less CPU time.
 - **Settings.** The settings window has a new look, with its pages listed down the left side and shorter descriptions.
@@ -38,7 +43,7 @@ This section describes the project's policy. It is not legal advice, and you are
 - **Not affiliated with Nintendo.** This is an unofficial fan project, not affiliated with, endorsed or sponsored by Nintendo Co., Ltd. *Nintendo*, *Nintendo DS* and *Nintendogs* are trademarks of Nintendo. Their names appear here only to identify the game this project works with. The project icon is original artwork.
 - **No game content in this repository.** It holds original source code, third-party libraries under their own licenses, and factual records about the supported cartridge, used to verify your dump and work with it. These records are file names, sizes, hashes, addresses and instruction statistics. Apart from the screenshots in this README, the repository contains no game code, graphics, sound, text or firmware.
 - **You need your own copy.** You must own the game cartridge and dump it yourself. Everything made from your copy, including the unpacked files in the `data\local` folder and the compiled game in the `build` folder, stays on your machine.
-- **Nothing made from the game is shared.** A build contains code translated from the game, so this project never distributes builds, and you should not share yours. Do not share your `data\local` or `build` folders or your ROM either.
+- **Nothing made from the game is shared.** A build contains code translated from the game, so this project never distributes builds, and you should not share yours. Kennel Setup contains no game code: it builds the game from your copy on your PC. Do not share the folder it installs into, your `data\local` or `build` folders, or your ROM.
 - **No piracy.** Issues and pull requests that ask for, include or link to game files, ROMs, firmware or builds will be closed. This project does not help anyone obtain the game in any way other than buying it.
 - **Rights holders:** if you have a concern about this repository, please open an issue or contact the owner through GitHub, and it will be addressed promptly.
 
@@ -76,6 +81,16 @@ Captured at 4× internal resolution.
 - A setup program that installs the build tools.
 - More enhancements: widescreen 3D, pacing matched to your monitor, instant loading, LCD colour and network Bark Mode.
 - Linux x86-64. Windows comes first; macOS is undecided.
+
+## Installing with Kennel Setup (Windows x64)
+
+You need Windows 10 or 11 x64, a processor with AVX2 (most made since 2015), a graphics card and driver with Vulkan 1.3 and 64-bit shader integers, about 1 GB of free space, and your own dump of *Nintendogs: Best Friends* (USA), game code AD5E, as a `.nds` file.
+
+1. Download `KennelSetup.exe` from the [Releases page](https://github.com/timftw21/nintendogs-recompilation/releases/latest), open it and choose your `.nds` file, or drop it on the window. The game goes into `%LOCALAPPDATA%\Programs\Nintendogs Recompilation` unless you choose another place with **Change**. Setup makes a new folder and leaves existing files alone.
+2. Select **Install**. Setup checks your copy against the supported cartridge's hashes, then translates and compiles the game on your PC, which takes a minute or a few depending on your PC. If something is wrong, it says what in plain words.
+3. Select **Play**. Later, open `nintendogs.exe` in the installed folder.
+
+Setup is not code-signed, so Windows may warn about an unknown publisher. The installed folder holds everything the game needs, and nothing is written elsewhere. To remove it, close the game and delete the folder, after backing up `data\user` if you want to keep your save and settings. To update, back up `data\user`, delete the old folder, install the new version and copy `data\user` back.
 
 ## Building the game (Windows x64)
 
@@ -190,7 +205,7 @@ The game's code is translated ahead of time into native C++23 and compiled with 
 - Dear ImGui: the settings.
 - Vulkan, volk, the Vulkan Memory Allocator and the SPIR-V headers: rendering.
 - stb_image and stb_image_write: screenshots.
-- LLVM: disassembly for offline analysis.
+- LLVM: disassembly for offline analysis, and the `clang-cl` and LLD that Kennel Setup compiles the game with.
 - Unicorn: the reference that the translated CPU code is checked against.
 - GBATEK and melonDS: public documentation and a reference implementation of the DS's hardware, used as research references and for frame-by-frame comparisons.
 
@@ -209,6 +224,10 @@ The game's code is translated ahead of time into native C++23 and compiled with 
 | `touch --sweep`, `sound --check`, `audio` | checks the touch calibration on every pixel, the sound mixer against melonDS's, and the microphone path |
 
 The tests in `tests\` play the game against melonDS 1.1 (`first-set.cmd`, `shared-save.cmd`) and check saving (`saves.cmd`), live input (`inject.cmd`) and sound (`sound-check.cmd`).
+
+### Building Kennel Setup
+
+Run `.\Build.cmd windows-setup` (no ROM needed). It writes `build\setup\KennelSetup.exe`, the only file a release contains. Setup holds the game program without translated code, its import library, `SDL3.dll`, the `clang-cl` and `lld-link` of your LLVM installation with Clang's own headers, the few project headers the translated code includes, `knowledge\` and the licenses ([the list](src/setup/package.cmake)). It runs `nintendogs.exe --install`, which checks the player's ROM, translates it and compiles `nintendogs-guest.dll` with those tools ([src/setup/install.cpp](src/setup/install.cpp)). Running `KennelSetup.exe --rom <file> --to <folder>` installs without the window.
 
 See [DESIGN.txt](DESIGN.txt), the [research notes](knowledge/README.md) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for the requirements, evidence and dependency notices. ROMs, extracted game files, generated game sources, saves and local diagnostics are intentionally excluded from this repository.
 

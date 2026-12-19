@@ -7,6 +7,13 @@ LLVM-C (from the Clang/LLVM installation the build requires; not redistributed)
   Licence:  Apache License 2.0 with LLVM Exceptions
   Used by:  nintendogs-tool, loaded at run time for disassembly in censuses and inspection
 
+Clang and LLD (clang-cl.exe, lld-link.exe and Clang's own headers, from the Clang/LLVM installation the
+build uses; redistributed in KennelSetup.exe only)
+  Licence:  Apache License 2.0 with LLVM Exceptions (third_party/llvm/clang-LICENSE.txt, lld-LICENSE.txt,
+            llvm-LICENSE.txt; the setup installs them in licenses/)
+  Used by:  KennelSetup.exe, which compiles the game module from the player's ROM on the player's PC
+            (src/setup/package.cmake, src/setup/install.cpp)
+
 Unicorn 2.1.4 (ARM only; built locally, not in the repository and not redistributed)
   Pin:      third_party/unicorn/VERSION.txt (source URL, size, SHA-256, tag commit)
   Build:    third_party/unicorn/build.cmd, into data/local/unicorn/

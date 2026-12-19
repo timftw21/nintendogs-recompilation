@@ -292,15 +292,16 @@ static u32 bind_load_context(Context& c, GuestFn translated) {
     return caller;
 }
 
-u32 bind_a9_0207fb00(Context& c, GuestFn translated) { return bind_save_context(c, translated); }
-u32 bind_a9_0207fb4c(Context& c, GuestFn translated) { return bind_load_context(c, translated); }
-u32 bind_a7_037fc3fc(Context& c, GuestFn translated) { return bind_save_context(c, translated); }
-u32 bind_a7_037fc430(Context& c, GuestFn translated) { return bind_load_context(c, translated); }
+// The bindings (bindings.tsv) are called by the translated code: the setup build exports them to the game module (NDOGS_API).
+NDOGS_API u32 bind_a9_0207fb00(Context& c, GuestFn translated) { return bind_save_context(c, translated); }
+NDOGS_API u32 bind_a9_0207fb4c(Context& c, GuestFn translated) { return bind_load_context(c, translated); }
+NDOGS_API u32 bind_a7_037fc3fc(Context& c, GuestFn translated) { return bind_save_context(c, translated); }
+NDOGS_API u32 bind_a7_037fc430(Context& c, GuestFn translated) { return bind_load_context(c, translated); }
 
 // FS_StartOverlay(info): the overlay's bytes are in RAM, to be decompressed and initialised. The overlay is resident from here: its static
 // initialisers (run inside) call into the overlay region.
 // Every load must be image-checked: the check runs in the cache routine's binding below, before the overlay's initialisers; a start that returns without it stops the run.
-u32 bind_a9_020888e0(Context& c, GuestFn translated) {
+NDOGS_API u32 bind_a9_020888e0(Context& c, GuestFn translated) {
     Machine* machine_ptr = machine();
     if (!machine_ptr) return translated(c);
     Machine& m = *machine_ptr;
@@ -338,7 +339,7 @@ u32 bind_a9_020888e0(Context& c, GuestFn translated) {
 // The SDK's cache routine (invalidate and clean a range, 21 callers). FS_StartOverlay calls it at 0x0208898c, after decompressing the overlay and
 // before running its initialisers, with the overlay's address and size: that call is where the loaded bytes are checked against the extracted image.
 // The call site is data (bindings.tsv, `call_site`: the address of the bl): the return address a generated call leaves in LR is the site plus 4.
-u32 bind_a9_0208022c(Context& c, GuestFn translated) {
+NDOGS_API u32 bind_a9_0208022c(Context& c, GuestFn translated) {
     Machine* machine_ptr = machine();
     if (!machine_ptr) return translated(c);
     Machine& m = *machine_ptr;
@@ -357,7 +358,7 @@ u32 bind_a9_0208022c(Context& c, GuestFn translated) {
 // cpu_copy32(source, destination, bytes): a word copy. The SDK's cartridge-module code copies 156 bytes out of the ARM9 BIOS ROM at 0xFFFF0020 (the
 // logo the BIOS keeps to compare with a GBA cartridge's). The BIOS is never dumped: those 156 bytes are the cartridge header's logo, which GBATEK says is the
 // same as the GBA header's. Every other read of the BIOS ROM stops, as any unmapped address does.
-u32 bind_a9_0206cc0c(Context& c, GuestFn translated) {
+NDOGS_API u32 bind_a9_0206cc0c(Context& c, GuestFn translated) {
     Machine* m = machine();
     if (!m) return translated(c);
     Machine::BindingRow* row = m->binding("bios_logo_window", 0);
@@ -386,7 +387,7 @@ u32 bind_a9_0206cc0c(Context& c, GuestFn translated) {
 // polls between spins never let the ARM7 or an interrupt change what it polls: the sound library's wait for the ARM7's reply (0x020c593c) spun forever when every
 // command buffer was in flight (the Bubble Blower's load, 2026-12-18). The body runs as translated (its r0 and flags), then the CPU waits the loop's time on the
 // virtual clock: r0 / 4 + 1 iterations of 4 ARM9 cycles, 2 master cycles each.
-u32 bind_a9_02080c98(Context& c, GuestFn translated) {
+NDOGS_API u32 bind_a9_02080c98(Context& c, GuestFn translated) {
     const u64 iterations = static_cast<u64>(c.r[0] / 4) + 1;
     const u32 result = translated(c);
     if (Machine* m = machine()) {
@@ -397,7 +398,7 @@ u32 bind_a9_02080c98(Context& c, GuestFn translated) {
 }
 
 // The end of each CPU's start-up code: the RAM must now equal the extracted images.
-u32 bind_a9_02000b24(Context& c, GuestFn translated) {
+NDOGS_API u32 bind_a9_02000b24(Context& c, GuestFn translated) {
     if (Machine* m = machine()) {
         if (Machine::BindingRow* b = m->binding("startup_done", 0)) ++b->calls;
         check_startup_images(*m, c);
@@ -405,7 +406,7 @@ u32 bind_a9_02000b24(Context& c, GuestFn translated) {
     return translated(c);
 }
 
-u32 bind_a7_037f846c(Context& c, GuestFn translated) {
+NDOGS_API u32 bind_a7_037f846c(Context& c, GuestFn translated) {
     if (Machine* m = machine()) {
         if (Machine::BindingRow* b = m->binding("startup_done", 1)) ++b->calls;
         check_startup_images(*m, c);

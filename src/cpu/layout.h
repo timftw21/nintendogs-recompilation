@@ -17,37 +17,37 @@
 // arena's view API (cpu/arena.h), and the bytes of the I/O registers stay out of the reservation:
 // the generated code reaches the 0x04xxxxxx range through the I/O handlers, never by a plain access.
 
-#include <cstdint>
+#include <stdint.h>
 
 namespace ndogs::layout {
 
-inline constexpr std::uint64_t kArm9Base = 0x10'0000'0000ull;
-inline constexpr std::uint64_t kArm7Base = 0x11'0000'0000ull;
-inline constexpr std::uint64_t kSpace = 0x1'0000'0000ull;  // 4 GiB per CPU
+inline constexpr uint64_t kArm9Base = 0x10'0000'0000ull;
+inline constexpr uint64_t kArm7Base = 0x11'0000'0000ull;
+inline constexpr uint64_t kSpace = 0x1'0000'0000ull;  // 4 GiB per CPU
 
 // Memory-mapped I/O: every address whose top byte is 0x04 (0x04000000-0x04FFFFFF, wireless included).
-inline constexpr std::uint32_t kIoBegin = 0x04000000, kIoEnd = 0x05000000;
-constexpr bool is_io(std::uint32_t address) { return (address >> 24) == 4; }
+inline constexpr uint32_t kIoBegin = 0x04000000, kIoEnd = 0x05000000;
+constexpr bool is_io(uint32_t address) { return (address >> 24) == 4; }
 
 // The ARM9 overlays all load here (DESIGN.txt section 2).
-inline constexpr std::uint32_t kOverlayBase = 0x0215A0C0;
+inline constexpr uint32_t kOverlayBase = 0x0215A0C0;
 inline constexpr int kOverlayCount = 30;
 
 // The ARM9's CP15 control word places ITCM and DTCM; this build's startup code (knowledge/README.md)
 // puts ITCM at 0x01FF8000 (autoload, 32 KiB) and DTCM at 0x027C0000 (16 KiB).
-inline constexpr std::uint32_t kMainRamBase = 0x02000000, kMainRamSize = 0x400000;  // 4 MiB, mirrored through 0x02FFFFFF
-inline constexpr std::uint32_t kItcmBase = 0x01FF8000, kItcmSize = 0x8000;
-inline constexpr std::uint32_t kDtcmBase = 0x027C0000, kDtcmSize = 0x4000;
-inline constexpr std::uint32_t kArm7WramBase = 0x037F8000, kArm7WramEnd = 0x03808000;  // see kRegions
+inline constexpr uint32_t kMainRamBase = 0x02000000, kMainRamSize = 0x400000;  // 4 MiB, mirrored through 0x02FFFFFF
+inline constexpr uint32_t kItcmBase = 0x01FF8000, kItcmSize = 0x8000;
+inline constexpr uint32_t kDtcmBase = 0x027C0000, kDtcmSize = 0x4000;
+inline constexpr uint32_t kArm7WramBase = 0x037F8000, kArm7WramEnd = 0x03808000;  // see kRegions
 
-enum class Backing : std::uint8_t {
+enum class Backing : uint8_t {
     plain,  // private pages, committed zeroed by arena_commit_defaults (phase 2)
     view,   // step 3: a view of shared pages (mirror, shared WRAM, VRAM bank, palette, OAM)
 };
 
 struct Region {
     int cpu;  // 9 or 7
-    std::uint32_t base, size;
+    uint32_t base, size;
     const char* name;
     Backing backing;
 };
