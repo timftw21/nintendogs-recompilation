@@ -18,19 +18,24 @@ This project is an unofficial native version of the Nintendo DS game *Nintendogs
 
 **Early development.** The game boots, lets you choose your first puppy, plays and saves. Only the start of the game has been checked in detail, so expect bugs and stops further in.
 
-**[Download Kennel Setup 0.1.0 for Windows x64](https://github.com/timftw21/nintendogs-recompilation/releases/download/v0.1.0/KennelSetup.exe)** · [Release notes](https://github.com/timftw21/nintendogs-recompilation/releases/tag/v0.1.0) · [Installation](#installing-with-kennel-setup-windows-x64) · [Building from source](#building-the-game-windows-x64) · [Controls](#controls)
+**[Download Kennel Setup 0.2.0 for Windows x64](https://github.com/timftw21/nintendogs-recompilation/releases/download/v0.2.0/KennelSetup.exe)** · [Release notes](https://github.com/timftw21/nintendogs-recompilation/releases/tag/v0.2.0) · [Installation](#installing-with-kennel-setup-windows-x64) · [Building from source](#building-the-game-windows-x64) · [Controls](#controls)
 
-## What's new in 0.1.0
+## What's new in 0.2.0
 
-The first release.
+Every source file was checked against the cartridge, the DS's hardware documentation and melonDS. Most of these fixes come from that. To update, see [Installing with Kennel Setup](#installing-with-kennel-setup-windows-x64).
 
-- **Kennel Setup.** One download installs the game: choose your `.nds` file and select **Install**. Setup checks your copy, then translates and compiles the game on your PC, in about a minute on a recent one. No developer tools or network connection are needed.
-- **No terminal window.** The game no longer opens a terminal window when you start it from Explorer or `Play.cmd`.
-- **Bubble Blower fix.** The game could hang on a white screen after you chose the Bubble Blower. If the game ever stops responding, it now says so within 5 seconds and closes.
-- **Internal resolution.** Open **F1 → Enhancements**, turn **Original** off and choose 2×, 3× or 4×. The 3D scenes render at up to 1024×768 per screen, while 2D graphics stay as they were.
-- **Performance.** The 3D renderer now draws every scanline in parallel on the graphics card, cutting its time from about 4 ms to 0.4 ms a frame at native resolution. Geometry commands are processed in batches, and the emulation uses about a quarter less CPU time.
-- **Settings.** The settings window has a new look, with its pages listed down the left side and shorter descriptions.
-- **Project icon.** The game's window and executable now show a paw print.
+- **Bark Mode** no longer stops the game. It searches for other players, keeps going with the lid closed and takes you back to the Home menu. Meeting another player is not possible yet.
+- **Your save is safer.** Importing a save never overwrites an earlier backup, two running copies of the game can no longer overwrite each other's progress, and a save that cannot be written when you close the game is kept in a file beside it.
+- **Smoother saving.** The game no longer falls behind, with a gap in the sound, each time it saves.
+- **Fewer stops.** Opening the lid could freeze the game, and a trimmed `.nds` file stopped it at the training book.
+- **Like a DS.** Answering Yes to "Power off now?" closes the game. Moving the clock forward no longer makes your dogs hungry and dirty; clock changes now apply after a restart.
+- **Settings.** Escape closes a list instead of the whole window, the microphone's level meter works, controllers connected later can use the settings, and separate windows and full screen follow the right monitor.
+- **Input and sound.** Clicks land on the exact pixel in rotated and full-screen layouts, taps made while the game is paused are ignored, a sound device or microphone you unplug works again when it returns, and closing the lid no longer pops.
+- **Internal resolution.** The intro and the kennel door no longer flicker, and textures are sharper at 2× to 4×.
+- **Clear messages.** If the game cannot start or has to close, it says why.
+- **Kennel Setup** accepts your dump whatever its file extension, and a virus scanner checking the new files no longer spoils the installation.
+
+Version 0.1.0 is described in [its release notes](https://github.com/timftw21/nintendogs-recompilation/releases/tag/v0.1.0).
 
 ## AI disclosure
 
@@ -61,7 +66,8 @@ Captured at 4× internal resolution.
 
 ### Known issues
 
-- Only the start of the game has been checked in detail. Walks, shopping and contests have barely been played. Bark Mode has been checked with nobody in range only: there is no way yet to meet another player.
+- Only the start of the game has been checked in detail. Walks, shopping and contests have barely been played.
+- Bark Mode cannot meet another player yet.
 - Voice commands depend on your microphone and its gain. The thresholds the game uses to recognise speech and blowing have not been identified yet.
 - Sound is close to the DS but not yet proven identical to it.
 
@@ -71,6 +77,7 @@ Captured at 4× internal resolution.
 - Both screens on Vulkan with vertical, horizontal, focus, single-screen and separate-window layouts, rotation and three filters.
 - The stylus by mouse, touch screen, pen or controller, and buttons by keyboard or controller, all rebindable.
 - Saving and loading. Saves are plain `.sav` files that flash carts and emulators also use, and an interrupted save never leaves a half-written file.
+- Bark Mode's search, with nobody in range.
 - The real-time clock, the game's sound and the microphone, with push-to-talk, a blow key and recorded voice clips.
 - Enhancements: 1× to 4× internal resolution for 3D.
 - Frame captures and performance captures for bug reports.
@@ -135,7 +142,7 @@ The compile is the longest step. Your ROM is never modified. If something is wro
 
 ## Game settings
 
-Press **F1**, or **Back** and **Start** together (or the **Guide** button) on a controller, to open the settings. The game keeps running behind them but takes no input. Changes apply at once and save automatically to `data\user\settings.json`.
+Press **F1**, or **Back** and **Start** together (or the **Guide** button) on a controller, to open the settings. The game keeps running behind them but takes no input. Changes save automatically to `data\user\settings.json` and apply at once, except the owner profile and the clock, which need a restart.
 
 - **Display:** full screen, the display to use, vertical sync, the screen layout, rotation, the gap between the screens, integer scaling and filtering.
 - **Touch:** the cursor's look, when it hides, whether the mouse stays on the touch screen, and the controller pointer's speed.
@@ -145,7 +152,7 @@ Press **F1**, or **Back** and **Start** together (or the **Guide** button) on a 
 - **Profile:** your DS owner name, birthday, favourite colour and language, and the game's clock (all applied after a restart). As on a DS, moving the clock forward does not make your dogs hungry or dirty.
 - **Saves:** import or export a `.sav`. Importing keeps your current save as `nintendogs.sav.bak` (with the date in the name when there is one already) and restarts the game. To go back, import that file.
 - **Enhancements:** off by default, and all of them stay off while **Original** is on.
-  - **Internal resolution:** 1× (256×192, the original), 2×, 3× or 4× (1024×768) for 3D scenes. Text, menus and other 2D graphics stay at the DS's resolution.
+  - **Internal resolution:** 1× (256×192, the original), 2×, 3× or 4× (1024×768) for 3D scenes. Text, menus and other 2D graphics stay at the DS's resolution, and so does 3D while the game shows it on both screens (the intro and the kennel door).
 - **Advanced:** live diagnostics, input recording, debug captures and restoring every default.
 
 Use the mouse, or the arrow keys and Enter (a controller's D-pad and A). Page Up and Page Down (or the shoulder buttons) change the page, and Escape (B) or F1 closes the settings. The buttons at the bottom restart or quit the game.
@@ -191,7 +198,7 @@ Teach and use a command at the same gain, because the game learns the sound as i
 
 ## Saves and bug reports
 
-The game's save is a plain 256 KiB `.sav` in `data\user\save\nintendogs.sav`, written as soon as the game finishes saving. Settings are in `data\user\settings.json`. **Back up the whole `data\user` folder.** Only one running game can use a save: a second start says that the first is still running. The game's clock follows your PC's local time, as a DS shows the time where you are. **F1 → Profile** can shift it.
+The game's save is a plain 256 KiB `.sav` in `data\user\save\nintendogs.sav`, written as soon as the game finishes saving. Settings are in `data\user\settings.json`. **Back up the whole `data\user` folder.** If the save cannot be written when the game closes, it is kept beside it as `nintendogs.unsaved.sav`: import that file in **F1 → Saves**. Only one running game can use a save: a second start says that the first is still running. The game's clock follows your PC's local time, as a DS shows the time where you are. **F1 → Profile** can shift it.
 
 If the game cannot start or has to close, it says why. If it stops on something it cannot do yet, or stops responding for 5 seconds, it also writes `data\local\reports\run.json`: attach that file to an issue. Started without a terminal (from Explorer or by double-clicking `Play.cmd`), it writes what it would print to `data\local\reports\nintendogs-stderr.txt`. Started from a terminal, it prints there as before.
 
@@ -207,7 +214,8 @@ The game's code is translated ahead of time into native C++23 and compiled with 
 - stb_image and stb_image_write: screenshots.
 - LLVM: disassembly for offline analysis, and the `clang-cl` and LLD that Kennel Setup compiles the game with.
 - Unicorn: the reference that the translated CPU code is checked against.
-- GBATEK and melonDS: public documentation and a reference implementation of the DS's hardware, used as research references and for frame-by-frame comparisons.
+- GBATEK: public documentation of the DS's hardware.
+- melonDS: a reference implementation of that hardware, used for research and for frame-by-frame comparisons. Part of the wireless model ([src/system/wifi.cpp](src/system/wifi.cpp)) is derived from it, under the GPL.
 
 `build\release\nintendogs-tool.exe <command>` runs one step at a time. Every command prints a JSON report (also saved in `data\local\reports`) and exits with 0 on success, 1 when a check fails, 2 on a usage error and 3 on an internal error.
 
