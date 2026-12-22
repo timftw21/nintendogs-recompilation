@@ -155,7 +155,8 @@ std::unique_ptr<Machine> boot_machine(const InstallPaths& paths, const MachineOp
     m.images = &data.images;
     m.firmware = &data.firmware.image;
     m.card->rom = &data.rom.bytes;
-    m.card->chip_id = chip_id_of(data.rom.header);
+    m.card->chip_id = chip_id_of(data.rom.header);   // which checks the capacity code
+    m.card->rom_bytes = 0x20000u << data.rom.header.device_capacity;
     if (!options.touch_trace_file.empty()) {
         m.touch_tracing = true;
         m.touch_trace.reserve(1 << 21);
@@ -167,14 +168,16 @@ std::unique_ptr<Machine> boot_machine(const InstallPaths& paths, const MachineOp
     load_system_state(m, paths.knowledge / "hints" / "system_state.tsv");
     {
         const Tsv t = read_tsv(paths.knowledge / "hints" / "thread_switch.tsv");
-        const int cpu = t.column("cpu"), load = t.column("load_return"), save = t.column("save_resume"), modes = t.column("modes");
-        if (cpu < 0 || load < 0 || save < 0 || modes < 0) fail("thread_switch.tsv: needs the columns cpu, load_return, save_resume and modes");
+        const int cpu = t.column("cpu"), load = t.column("load_return"), save = t.column("save_resume"), modes = t.column("modes"), offset = t.column("state_offset"), ended = t.column("state_ended");
+        if (cpu < 0 || load < 0 || save < 0 || modes < 0 || offset < 0 || ended < 0) fail("thread_switch.tsv: needs the columns cpu, load_return, save_resume, modes, state_offset and state_ended");
         for (const auto& row : t.rows) {
-            if (row.size() <= static_cast<size_t>(std::max({cpu, load, save, modes}))) fail("incomplete row in the boot hints");
+            if (row.size() <= static_cast<size_t>(std::max({cpu, load, save, modes, offset, ended}))) fail("incomplete row in the boot hints");
             Machine::ThreadPair& p = m.thread_pair[row[cpu] == "arm7" ? 1 : 0];
             p.load_return = static_cast<u32>(parse_number(row[load]));
             p.save_resume = static_cast<u32>(parse_number(row[save]));
             p.modes = 1u << (parse_number(row[modes]) & 31);  // the column is the CPSR mode number (0x1f: System)
+            p.state_offset = static_cast<u32>(parse_number(row[offset]));
+            p.state_ended = static_cast<u32>(parse_number(row[ended]));
         }
     }
 

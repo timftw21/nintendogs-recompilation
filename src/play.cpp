@@ -9,11 +9,13 @@
 #include <vector>
 
 #include "common/file.h"
+#include "common/option_value.h"
 #include "install/install.h"
 #include "install/supported.h"
+#include "setup/install.h"
+#include "system/host.h"
 #include "ui/play_app.h"
 #ifdef NDOGS_PLAYER
-#include "setup/install.h"
 #include "setup/module.h"
 #endif
 
@@ -97,16 +99,7 @@ bool hand_over_from_play_cmd() {
     SetEnvironmentVariableW(L"NINTENDOGS_PLAY_CMD", nullptr);
     DWORD processes[3] = {};
     if (!GetConsoleWindow() || GetConsoleProcessList(processes, 3) != 2) return false;
-    std::wstring exe(4096, L'\0');
-    exe.resize(GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size())));
-    std::wstring command = GetCommandLineW();
-    STARTUPINFOW si{};
-    si.cb = sizeof si;
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) return false;   // then it plays here, as before
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return true;
+    return start_program_again({}, true) == 0;   // refused: it plays here, as before
 }
 
 // Points a standard stream at a file and the process's standard handle at the same file, so a direct write to the handle (GetStdHandle) lands there too.
@@ -137,15 +130,81 @@ void leave_own_console() {
 }
 #endif
 
-fs::path executable_folder() {
+// Why nothing runs, for the player: on stderr, and in a box, which a start from Explorer needs (it shows no stderr). Never a box in a test's run, which would wait for someone to close it, nor for
+// a mistake in the command line typed in a terminal, which shows the text.
+int could_not_start(const std::string& why, int code, bool test_run) {
+    std::println(stderr, "error: {}", why);
 #ifdef _WIN32
-    std::wstring buffer(4096, L'\0');
-    const DWORD n = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-    buffer.resize(n);
-    return fs::path(buffer).parent_path();
+    if (!test_run && (code != 2 || !GetConsoleWindow())) MessageBoxW(nullptr, utf8_path("The game could not start.\n\n" + why).c_str(), L"Nintendogs", MB_OK | MB_ICONERROR);
 #else
-    return fs::read_symlink("/proc/self/exe").parent_path();
+    (void)test_run;
 #endif
+    return code;
+}
+
+// Reads the options into `args`; a UsageError says what is wrong with them. False: the player asked for the list of options, which is printed.
+bool parse_arguments(int argc, char** argv, PlayArgs& args) {
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        auto value = [&]() -> std::string {
+            if (i + 1 >= argc) fail_usage("{} needs a value (nintendogs --help lists the options)", arg);
+            return argv[++i];
+        };
+        auto number = [&]<class T>(T lo, T hi) { return option_number<T>(arg, value(), lo, hi); };
+        auto file = [&] {   // a relative name starts from the folder the player typed it in, not from the install the game has moved to
+            const std::string name = value();
+            return name.empty() ? name : display(args.started_in / utf8_path(name));
+        };
+        if (arg == "--help" || arg == "-h") {
+            std::print("{}", kUsage);
+            return false;
+        }
+        else if (arg == "--script") args.script = file();
+        else if (arg == "--frames") args.frames = number(u64{1}, u64{1} << 40);
+        else if (arg == "--frame-hashes") args.frame_hashes = file();
+        else if (arg == "--exit") args.exit_when_done = true;
+        else if (arg == "--inject") args.inject = file();
+        else if (arg == "--layout") args.layout = value();
+        else if (arg == "--filter") args.filter = value();
+        else if (arg == "--rotation") args.rotation = number(0, 3);
+        else if (arg == "--gap") args.gap = number(0, 128);
+        else if (arg == "--swap") args.swap = 1;
+        else if (arg == "--integer-scale") args.integer_scale = 1;
+        else if (arg == "--fit") args.integer_scale = 0;
+        else if (arg == "--vsync") args.vsync = 1;
+        else if (arg == "--no-vsync") args.vsync = 0;
+        else if (arg == "--size") {
+            const std::string size = value();
+            const size_t by = size.find('x');
+            if (by == size.npos) fail_usage("--size wants WIDTHxHEIGHT, not '{}'", size);
+            args.width = option_number("the width of --size", std::string_view(size).substr(0, by), 64, 32767);
+            args.height = option_number("the height of --size", std::string_view(size).substr(by + 1), 64, 32767);
+        }
+        else if (arg == "--cursor-at") args.cursor_at = value();
+        else if (arg == "--window-shots") args.window_shots = value();
+        else if (arg == "--screens") args.screens = value();
+        else if (arg == "--pacing-trace") args.pacing_trace = file();
+        else if (arg == "--press-keys") args.press_keys = value();
+        else if (arg == "--screenshot-at") args.screenshot_at = value();
+        else if (arg == "--screenshot-singles") args.screenshot_singles = true;
+        else if (arg == "--shot-dir") args.shot_dir = file();
+        else if (arg == "--save-file") args.save_file = file();
+        else if (arg == "--rtc") args.rtc = value();
+        else if (arg == "--settings") args.settings_file = file();
+        else if (arg == "--no-save-settings") args.no_save_settings = true;
+        else if (arg == "--hidden") args.hidden = true;
+        else if (arg == "--overlay-page") args.overlay_page = number(0, 8);
+        else if (arg == "--overlay-hold") args.overlay_hold_ms = number(1, 86'400'000);
+        else if (arg == "--scale") args.scale = number(1, 4);
+        else if (arg == "--no-audio") args.no_audio = true;
+        else if (arg == "--no-mic") args.no_mic = true;
+        else if (arg == "--mic-diagnostic") args.mic_diagnostic = (i + 1 < argc && argv[i + 1][0] != '-') ? file() : "data/user/mic-diagnostic.json";
+        else if (arg == "--vk-validation") args.vk_validation = true;
+        else if (arg == "--touch-trace") args.touch_trace = file();
+        else if (arg == "--touch-trace-frames") args.touch_trace_frames = value();
+        else fail_usage("unknown option {} (nintendogs --help lists the options)", arg);
+    }
+    return true;
 }
 
 }  // namespace
@@ -161,22 +220,12 @@ int wmain(int argc, wchar_t** wargv) {
 #else
 int main(int argc, char** argv) {
 #endif
-    // The install root: the folder with knowledge/ and DESIGN.txt, the current folder when it is one, else the nearest above the executable.
-    {
-        std::error_code ec;
-        fs::path root = fs::current_path(ec);
-        if (!fs::exists(root / "knowledge", ec)) {
-            fs::path from = executable_folder();
-            for (int i = 0; i < 6 && !from.empty(); ++i) {
-                if (fs::exists(from / "knowledge", ec)) {
-                    root = from;
-                    break;
-                }
-                from = from.parent_path();
-            }
-        }
-        fs::current_path(root, ec);
-    }
+    // The game names its own files from the install (knowledge/, data/, the ROM's folder), wherever it was started.
+    PlayArgs args;
+    std::error_code ec;
+    args.started_in = fs::current_path(ec);
+    const fs::path program_folder = program_path().parent_path();
+    fs::current_path(install_root(program_folder, args.started_in), ec);
 #ifdef _WIN32
     leave_own_console();
     AddVectoredExceptionHandler(0, crash_reporter);
@@ -185,7 +234,7 @@ int main(int argc, char** argv) {
     // The installer (setup/install.h): KennelSetup.exe runs nintendogs.exe --install from its unpacked files.
     if (argc >= 2 && std::string_view(argv[1]) == "--install") {
         try {
-            return setup::install_main(executable_folder(), argc, argv, 2);
+            return setup::install_main(program_folder, argc, argv, 2);
         } catch (const std::exception& e) {
             std::println(stderr, "error: {}", e.what());
             MessageBoxW(nullptr, utf8_path(std::string("Setup could not continue.\n\n") + e.what()).wstring().c_str(), L"Kennel Setup", MB_OK | MB_ICONERROR);
@@ -193,88 +242,23 @@ int main(int argc, char** argv) {
         }
     }
 #endif
-    PlayArgs args;
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view arg = argv[i];
-        auto value = [&](const char* what) -> std::string {
-            if (i + 1 >= argc) {
-                std::print(stderr, "{} needs a value\n{}", what, kUsage);
-                std::exit(2);
-            }
-            return argv[++i];
-        };
-        if (arg == "--help" || arg == "-h") {
-            std::print("{}", kUsage);
-            return 0;
-        }
-        else if (arg == "--script") args.script = value("--script");
-        else if (arg == "--frames") args.frames = std::strtoull(value("--frames").c_str(), nullptr, 10);
-        else if (arg == "--frame-hashes") args.frame_hashes = value("--frame-hashes");
-        else if (arg == "--exit") args.exit_when_done = true;
-        else if (arg == "--inject") args.inject = value("--inject");
-        else if (arg == "--layout") args.layout = value("--layout");
-        else if (arg == "--filter") args.filter = value("--filter");
-        else if (arg == "--rotation") args.rotation = std::atoi(value("--rotation").c_str());
-        else if (arg == "--gap") args.gap = std::atoi(value("--gap").c_str());
-        else if (arg == "--swap") args.swap = 1;
-        else if (arg == "--integer-scale") args.integer_scale = 1;
-        else if (arg == "--fit") args.integer_scale = 0;
-        else if (arg == "--vsync") args.vsync = 1;
-        else if (arg == "--no-vsync") args.vsync = 0;
-        else if (arg == "--size") {
-            const std::string v = value("--size");
-            if (std::sscanf(v.c_str(), "%dx%d", &args.width, &args.height) != 2 || args.width < 64 || args.height < 64) {
-                std::print(stderr, "--size wants WIDTHxHEIGHT, not '{}'\n", v);
-                return 2;
-            }
-        }
-        else if (arg == "--cursor-at") args.cursor_at = value("--cursor-at");
-        else if (arg == "--window-shots") args.window_shots = value("--window-shots");
-        else if (arg == "--screens") args.screens = value("--screens");
-        else if (arg == "--pacing-trace") args.pacing_trace = value("--pacing-trace");
-        else if (arg == "--press-keys") args.press_keys = value("--press-keys");
-        else if (arg == "--screenshot-at") args.screenshot_at = value("--screenshot-at");
-        else if (arg == "--screenshot-singles") args.screenshot_singles = true;
-        else if (arg == "--shot-dir") args.shot_dir = value("--shot-dir");
-        else if (arg == "--save-file") args.save_file = value("--save-file");
-        else if (arg == "--rtc") args.rtc = value("--rtc");
-        else if (arg == "--settings") args.settings_file = value("--settings");
-        else if (arg == "--no-save-settings") args.no_save_settings = true;
-        else if (arg == "--hidden") args.hidden = true;
-        else if (arg == "--overlay-page") args.overlay_page = std::atoi(value("--overlay-page").c_str());
-        else if (arg == "--overlay-hold") args.overlay_hold_ms = std::atoi(value("--overlay-hold").c_str());
-        else if (arg == "--scale") {
-            args.scale = std::atoi(value("--scale").c_str());
-            if (args.scale < 1 || args.scale > 4) {
-                std::print(stderr, "--scale wants 1 to 4\n");
-                return 2;
-            }
-        }
-        else if (arg == "--no-audio") args.no_audio = true;
-        else if (arg == "--no-mic") args.no_mic = true;
-        else if (arg == "--mic-diagnostic") args.mic_diagnostic = (i + 1 < argc && argv[i + 1][0] != '-') ? argv[++i] : "data/user/mic-diagnostic.json";
-        else if (arg == "--vk-validation") args.vk_validation = true;
-        else if (arg == "--touch-trace") args.touch_trace = value("--touch-trace");
-        else if (arg == "--touch-trace-frames") args.touch_trace_frames = value("--touch-trace-frames");
-        else {
-            std::print(stderr, "unknown option {}\n{}", arg, kUsage);
-            return 2;
-        }
-    }
-    InstallPaths paths{fs::path(std::string(kGameFolder)), {}, "data/local", "knowledge"};
+    bool test_run = false;   // looked for before the options are read, as a mistake among them can come first
+    for (int i = 1; i < argc; ++i)
+        for (const std::string_view option : {"--hidden", "--script", "--inject"}) test_run |= argv[i] == option;
+    const InstallPaths paths{fs::path(std::string(kGameFolder)), {}, "data/local", "knowledge"};
     try {
+        if (!parse_arguments(argc, argv, args)) return 0;
 #ifdef NDOGS_PLAYER
-        tables_install(setup::load_module(executable_folder()));   // the setup build: the translated game is the module the installer compiled (setup/module.h)
+        tables_install(setup::load_module(program_folder));   // the setup build: the translated game is the module the installer compiled (setup/module.h)
 #endif
         return play_main(paths, args);
-    } catch (const Failure& f) {
-        std::println(stderr, "error: {}", f.what());
+    } catch (const UsageError& e) {
+        return could_not_start(e.what(), 2, test_run);
 #ifdef _WIN32
-        if (!args.hidden && args.script.empty() && args.inject.empty()) MessageBoxW(nullptr, utf8_path(std::string("The game could not start.\n\n") + f.what()).wstring().c_str(), L"Nintendogs", MB_OK | MB_ICONERROR);
+    } catch (const fs::filesystem_error& e) {
+        return could_not_start(setup::file_error_text(e), 3, test_run);
 #endif
-        return 3;
     } catch (const std::exception& e) {
-        std::println(stderr, "internal error: {}", e.what());
-        return 3;
+        return could_not_start(e.what(), 3, test_run);
     }
 }

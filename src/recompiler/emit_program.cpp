@@ -74,16 +74,29 @@ bool generated(const fs::path& path) {
 
 }  // namespace
 
+// The text goes to a file beside the target that then takes its name, so that a full disk or a kill leaves the target whole. An empty file is ours too: it is what
+// such an end left behind when the target itself was written, and it holds nothing of anyone's.
 bool put_generated(const fs::path& path, const std::string& text) {
-    if (linked(path.parent_path()) || linked(path)) fail("refusing to write through a link at {}", display(path));
-    if (fs::exists(path)) {
-        if (!generated(path) || fs::hard_link_count(path) != 1) fail("unowned output file {}", display(path));
-        if (fs::file_size(path) == text.size()) {
-            const auto old = read_file(path);
-            if (old.size() == text.size() && !std::memcmp(old.data(), text.data(), text.size())) return false;
-        }
+    fs::path beside = path;
+    beside += ".new";
+    if (linked(path.parent_path())) fail("refusing to write through a link at {}", display(path));
+    for (const fs::path& p : {path, beside}) {
+        if (linked(p)) fail("refusing to write through a link at {}", display(p));
+        if (fs::exists(p) && (!fs::is_regular_file(p) || (fs::file_size(p) && !generated(p)) || fs::hard_link_count(p) != 1)) fail("unowned output file {}", display(p));
     }
-    write_text(path, text);
+    if (fs::exists(path) && fs::file_size(path) == text.size()) {
+        const auto old = read_file(path);
+        if (old.size() == text.size() && !std::memcmp(old.data(), text.data(), text.size())) return false;
+    }
+    std::error_code ec;
+    try {
+        write_text(beside, text);
+        fs::rename(beside, path, ec);
+        if (ec) fail("cannot replace {}: {}", display(path), ec.message());
+    } catch (...) {
+        fs::remove(beside, ec);
+        throw;
+    }
     return true;
 }
 
@@ -134,9 +147,11 @@ GenerateSummary generate_program(const Program& program, const GenerateOptions& 
         std::set<emit::IoStub> io;
     };
     std::map<std::string, Shard> shards;  // by file name, in order
+    EmittedHash emitted;
     for (const FnBody& f : program.functions) {
         const Image& image = set.images[f.image];
         emit::FunctionOut fo = emit::emit_function(program, f, stats);
+        emitted.add(fo);
         const u32 window = (f.entry - image.base) / options.shard_window;
         const std::string name = std::format("{}_{:08x}.cpp", program.shard_tag(f.image), image.base + window * options.shard_window);
         Shard& shard = shards[name];
@@ -268,7 +283,7 @@ GenerateSummary generate_program(const Program& program, const GenerateOptions& 
         for (const Image& im : set.images)
             if (im.code()) ++code_images;
         text += std::format("        kImages, {}, 0x{:08x}u, 0x{:08x}u,\n", code_images, set.overlay_base, set.overlay_end);
-        text += std::format("        {{kBoundBodies_arm9, {}}},\n        {{kBoundBodies_arm7, {}}},\n    }};\n    return tables;\n}}\n}}  // namespace ndogs\n", bodies[0].size(), bodies[1].size());
+        text += std::format("        {{kBoundBodies_arm9, {}}},\n        {{kBoundBodies_arm7, {}}},\n        \"{}\",\n    }};\n    return tables;\n}}\n}}  // namespace ndogs\n", bodies[0].size(), bodies[1].size(), emitted.text());
         out.put("tables.cpp", text);
     }
 

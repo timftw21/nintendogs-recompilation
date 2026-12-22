@@ -162,6 +162,9 @@ std::string Machine::remap_arm9() {
 
 std::string Machine::remap_arm7() {
     std::vector<View> all;
+    // The BIOS as code outside it sees it: FFh in every byte (GBATEK, DS Memory Control - BIOS), and a store to a ROM does nothing. The SDK's wireless library counts on both: its request thread
+    // (0x027e1d04) goes through a pointer that stays null until the first request has been handled. The BIOS's own routines are native (bios.cpp), so nothing reads its real contents.
+    all.push_back({.guest = 0x00000000, .size = phys::kBiosAreaSize, .offset = phys::kBiosArea, .writable = false, .ignores_stores = true});
     add_mirrors(all, 0x02000000, 0x03000000, phys::kMainRamSize, phys::kMainRam, phys::kMainRamSize);
 
     // The shared WRAM the ARM7 owns mirrors over 0x03000000-0x037FFFFF; with none, those addresses show the ARM7's own 64 KiB (GBATEK, WRAMCNT).
@@ -184,7 +187,7 @@ std::string Machine::remap_arm7() {
     all.push_back({0x0A000000, phys::kEmptySlotSize, phys::kEmptySlot, false});
     sort_views(all);
 
-    static constexpr u32 kZones[][2] = {{0x02000000, 0x03000000}, {0x03000000, 0x04000000}, {0x06000000, 0x07000000}, {0x08000000, 0x0B000000}};
+    static constexpr u32 kZones[][2] = {{0x00000000, 0x02000000}, {0x02000000, 0x03000000}, {0x03000000, 0x04000000}, {0x06000000, 0x07000000}, {0x08000000, 0x0B000000}};
     for (const auto& z : kZones) {
         std::vector<View> in_zone = within(all, z[0], z[1]);
         for (;;) {

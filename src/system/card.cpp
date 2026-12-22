@@ -72,7 +72,7 @@ void start_block(Machine& m, int cpu, u32 value) {
             c.kind = kRead;
             const u32 address = (static_cast<u32>(cmd[1]) << 24) | (static_cast<u32>(cmd[2]) << 16) | (static_cast<u32>(cmd[3]) << 8) | cmd[4];
             c.address = address < 0x8000 ? 0x8000 + (address & 0x1FF) : address;  // GBATEK: 0-7FFFh read as 8000h + (addr AND 1FFh)
-            if (static_cast<u64>(c.address & ~0xFFFu) + 0x1000 > c.rom->size()) card_stop(m, 0x040001A8, 8, cmd[1], "a ROM read beyond the ROM image (a trimmed dump has no data there)");
+            if (c.address >= c.rom_bytes) card_stop(m, 0x040001A8, 8, c.address, "a ROM read beyond the end of the cartridge's ROM");
             break;
         }
         default: card_stop(m, 0x040001A8, 8, command, "a card command other than 00h, 90h, 9Fh, B7h and B8h");
@@ -98,7 +98,11 @@ u32 next_word(Machine& m) {
             case kHeader: byte = (*c.rom)[at & 0x1FF]; break;  // the header repeats (GBATEK: every 1000h bytes; a block is at most 200h here)
             case kChipId: byte = static_cast<u8>(c.chip_id >> (8 * (at & 3))); break;
             case kDummy: byte = 0xFF; break;
-            case kRead: byte = (*c.rom)[(c.address & ~0xFFFu) + ((c.address + at) & 0xFFF)]; break;  // a read wraps within its 4 KiB block
+            case kRead: {  // a read wraps within its 4 KiB block
+                const u32 from = (c.address & ~0xFFFu) + ((c.address + at) & 0xFFF);
+                byte = from < c.rom->size() ? (*c.rom)[from] : 0xFF;
+                break;
+            }
         }
         v |= static_cast<u32>(byte) << (8 * i);
     }

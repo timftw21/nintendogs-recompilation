@@ -50,6 +50,9 @@ public:
     Result render(const video::FrameInput& in, u64 frame, const std::vector<u32>& dirty_pages, video::FrameOutput* out);
     // Waits for everything submitted and copies bytes of the mirrored VRAM out (after a capture the guest's copy of those bytes is stale: system/video_system.cpp syncs it).
     void read_vram(u32 offset, u32 size, u8* destination);
+    // The last frame's two screens at its internal resolution, as the present ring carries them (top, then bottom), into `screens`; returns that resolution (1: the frame was native, nothing is
+    // read). Waits: for the checks (graphics/scale_tests.h).
+    u32 read_finer_screens(std::vector<u32>& screens);
     // The mirror equals `vram` byte for byte (a check, not a steady-state operation).
     bool mirror_equals(const u8* vram, u32& first_difference);
     // Overwrites the mirror's `size` bytes at `offset` from `source` and waits (a tool path: the machine uploads through render()).

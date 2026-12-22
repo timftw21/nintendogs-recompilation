@@ -23,18 +23,13 @@ public:
         SDL_AudioDeviceID id = SDL_AUDIO_DEVICE_DEFAULT_RECORDING;
         name_.clear();
         if (!device.empty()) {
-            int count = 0;
-            if (SDL_AudioDeviceID* devices = SDL_GetAudioRecordingDevices(&count)) {
-                for (int i = 0; i < count; ++i) {
-                    const char* n = SDL_GetAudioDeviceName(devices[i]);
-                    if (n && std::string_view(n).contains(device)) {
-                        if (id == SDL_AUDIO_DEVICE_DEFAULT_RECORDING || device == n) id = devices[i];
-                        if (device == n) break;
-                    }
-                }
-                SDL_free(devices);
-            }
-            if (id == SDL_AUDIO_DEVICE_DEFAULT_RECORDING) {
+            int count = 0, best = 0;
+            SDL_AudioDeviceID* devices = SDL_GetAudioRecordingDevices(&count);
+            for (int i = 0; devices && i < count; ++i)
+                if (const char* n = SDL_GetAudioDeviceName(devices[i]))
+                    if (const int match = audio_device_match(n, device); match > best) best = match, id = devices[i];
+            SDL_free(devices);
+            if (!best) {
                 why = "the selected microphone is unavailable";
                 return false;
             }
@@ -65,6 +60,7 @@ public:
     }
 
     std::string device_name() const override { return name_; }
+    u32 device_id() const override { return stream_ ? SDL_GetAudioStreamDevice(stream_) : 0; }
 
 private:
     static void SDLCALL callback(void* user, SDL_AudioStream* stream, int additional, int) {
@@ -88,5 +84,15 @@ private:
 }  // namespace
 
 std::unique_ptr<MicBackend> make_sdl_mic_backend() { return std::make_unique<SdlMic>(); }
+
+void mic_device_event(MicCapture& mic, const SDL_AudioDeviceEvent& event) {
+    if (!event.recording || (event.type != SDL_EVENT_AUDIO_DEVICE_ADDED && event.type != SDL_EVENT_AUDIO_DEVICE_REMOVED)) return;
+    AudioDeviceChange change;
+    change.added = event.type == SDL_EVENT_AUDIO_DEVICE_ADDED;
+    change.in_use = event.which && event.which == mic.device_id();
+    const char* name = change.added ? SDL_GetAudioDeviceName(event.which) : nullptr;
+    change.name = name ? name : "";
+    mic.device_changed(change);
+}
 
 }  // namespace ndogs

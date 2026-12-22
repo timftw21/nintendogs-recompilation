@@ -52,9 +52,7 @@ void Pacer::start(bool paced) {
     paced_ = paced;
     origin_ns_.store(now_ns(), std::memory_order_release);
     horizon_ns_ = 0;
-    lateness_us_.clear();
-    published_.store(0, std::memory_order_release);
-    lateness_us_.reserve(1 << 20);
+    lateness_us_.assign(paced ? kSeries : 0, 0.0f);   // here, so that a VBlank allocates nothing
     started_.store(true, std::memory_order_release);
 }
 
@@ -64,6 +62,8 @@ s64 Pacer::ns_from_virtual(u64 cycles) const {
 
 u64 Pacer::virtual_from_ns(s64 ns) const {
     if (!started_.load(std::memory_order_acquire)) return 0;   // the machine has not started its clock: nothing has happened yet
+    // What happens in a pause happens, for the guest, at the moment it was paused (resume moves the origin by the time since then).
+    if (paused_.load(std::memory_order_acquire)) ns = std::min(ns, paused_at_.load(std::memory_order_relaxed));
     const s64 d = ns - origin_ns_.load(std::memory_order_acquire);
     if (d <= 0) return 0;
     return static_cast<u64>(static_cast<double>(d) * static_cast<double>(kMasterClockHz) / 1e9);
@@ -105,25 +105,36 @@ void Pacer::wait_until(u64 cycles, bool strict) {
 }
 
 void Pacer::note_vblank(u64 cycles) {
-    vblanks_.fetch_add(1, std::memory_order_relaxed);
-    if (!paced_ || lateness_us_.size() >= lateness_us_.capacity()) return;
-    const float late = static_cast<float>(static_cast<double>(now_ns() - ns_from_virtual(cycles)) / 1e3);
-    lateness_us_.push_back(late);
-    published_.store(lateness_us_.size(), std::memory_order_release);   // another thread (F10) may read the series up to here
-    if (late > worst_[4].us) {
-        worst_[4] = {vblanks_.load(std::memory_order_relaxed), late};
-        for (int i = 4; i > 0 && worst_[i].us > worst_[i - 1].us; --i) std::swap(worst_[i], worst_[i - 1]);
+    const u64 n = vblanks_.load(std::memory_order_relaxed) + 1;
+    if (!lateness_us_.empty()) {
+        const float late = static_cast<float>(static_cast<double>(now_ns() - ns_from_virtual(cycles)) / 1e3);
+        lateness_us_[(n - 1) % kSeries] = late;
+        if (late > worst_[4].us) {
+            worst_[4] = {n, late};
+            for (int i = 4; i > 0 && worst_[i].us > worst_[i - 1].us; --i) std::swap(worst_[i], worst_[i - 1]);
+        }
     }
+    vblanks_.store(n, std::memory_order_release);   // another thread (F10) may read the series up to here
+}
+
+std::vector<float> Pacer::lateness(u64 after, u64 last) const {
+    std::vector<float> out;
+    if (lateness_us_.empty()) return out;
+    if (last > kSeries) after = std::max(after, last - kSeries);
+    out.reserve(last - std::min(after, last));
+    for (u64 n = after; n < last; ++n) out.push_back(lateness_us_[n % kSeries]);
+    return out;
 }
 
 void Pacer::pause() {
-    if (paused_.exchange(true)) return;
-    paused_at_ = now_ns();
+    if (paused_.load(std::memory_order_relaxed)) return;
+    paused_at_.store(now_ns(), std::memory_order_relaxed);
+    paused_.store(true, std::memory_order_release);
 }
 
 void Pacer::resume() {
     if (!paused_.load(std::memory_order_acquire)) return;
-    origin_ns_.fetch_add(now_ns() - paused_at_, std::memory_order_acq_rel);   // the paused time is not the guest's
+    origin_ns_.fetch_add(now_ns() - paused_at_.load(std::memory_order_relaxed), std::memory_order_acq_rel);   // the paused time is not the guest's
     paused_.store(false, std::memory_order_release);
 }
 
@@ -133,8 +144,8 @@ Pacer::Stats Pacer::stats() const {
     s.resyncs = resyncs_;
     for (int i = 0; i < 5; ++i) s.worst[i] = {worst_[i].vblank, static_cast<double>(worst_[i].us)};
     s.waits = waits_;
-    if (lateness_us_.empty()) return s;
-    std::vector<float> v = lateness_us_;
+    std::vector<float> v = lateness(0, s.vblanks);
+    if (v.empty()) return s;
     double sum = 0;
     for (float f : v) sum += f;
     s.lateness_mean_us = sum / static_cast<double>(v.size());

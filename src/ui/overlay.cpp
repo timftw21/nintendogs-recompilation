@@ -24,6 +24,8 @@ constexpr const char* kPageNames[SettingsOverlay::kPages] = {"Display", "Touch",
 constexpr DsButton kButtonOrder[] = {DsButton::A, DsButton::B, DsButton::X, DsButton::Y, DsButton::L, DsButton::R, DsButton::Start, DsButton::Select, DsButton::Up, DsButton::Down, DsButton::Left, DsButton::Right};
 constexpr const char* kMonths[12] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
 constexpr int kMonthDays[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+constexpr int kMicrophonePage = 2;
+constexpr int kPadQuietFrames = 3;
 
 // A combo over a list of labels; true when the choice changed.
 bool combo(const char* label, int& index, const std::vector<std::string>& items) {
@@ -32,7 +34,9 @@ bool combo(const char* label, int& index, const std::vector<std::string>& items)
     if (ImGui::BeginCombo(label, preview)) {
         for (int i = 0; i < static_cast<int>(items.size()); ++i) {
             const bool selected = i == index;
+            ImGui::PushID(i);   // two devices can have one name
             if (ImGui::Selectable(items[static_cast<size_t>(i)].c_str(), selected)) index = i, changed = true;
+            ImGui::PopID();
             if (selected) ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
@@ -59,7 +63,19 @@ bool device_combo(const char* label, std::string& device, const std::vector<std:
     return true;
 }
 
+// A message in one of the palette's colours, wrapped.
+void colored_text(const ImVec4& color, const std::string& text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, color);
+    ImGui::TextWrapped("%s", text.c_str());
+    ImGui::PopStyleColor();
+}
 
+// Whether a button of a gamepad is down (not the triggers, which can rest a little off zero).
+bool pad_button_down() {
+    for (int k = ImGuiKey_GamepadStart; k <= ImGuiKey_GamepadR3; ++k)
+        if (k != ImGuiKey_GamepadL2 && k != ImGuiKey_GamepadR2 && ImGui::IsKeyDown(static_cast<ImGuiKey>(k))) return true;
+    return false;
+}
 
 // A gamepad binding as the player reads it: SDL's names ("b", "dpup") as positions and the usual printed symbols.
 std::string pad_label(const std::string& names) {
@@ -131,6 +147,11 @@ void SettingsOverlay::sync(const Settings& settings) {
     has_incoming_ = true;
 }
 
+void SettingsOverlay::amend(const std::function<void(Settings&)>& change) {
+    std::lock_guard lock(lock_);
+    change(incoming_), change(outgoing_), change(work_);
+}
+
 void SettingsOverlay::set_running(const Settings& running) {
     std::lock_guard lock(lock_);
     running_ = running;
@@ -178,6 +199,16 @@ void SettingsOverlay::begin_capture(Capture::Kind kind, int index) {
     capture_.kind = kind;
     capture_.index = index;
     capture_active_.store(true, std::memory_order_relaxed);
+    pad_quiet_ = kPadQuietFrames;
+    if (ImGuiIO& io = ImGui::GetIO(); io.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad, pad_nav_off_ = true;
+}
+
+// The button that answers a rebinding reaches ImGui too (its SDL3 backend reads the gamepads itself), where it would close the window, turn the page or choose the box again. So the gamepad
+// does not work the window from the choice of a box until its buttons are up. A frame prepared before the answer still has the buttons as they were: a few such frames are waited for, not one.
+void SettingsOverlay::update_pad_quiet() {
+    if (!pad_quiet_) return;
+    pad_quiet_ = capturing() || pad_button_down() ? kPadQuietFrames : pad_quiet_ - 1;
+    if (!pad_quiet_ && pad_nav_off_) ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad, pad_nav_off_ = false;
 }
 
 void SettingsOverlay::apply_capture(const std::string& source) {
@@ -236,6 +267,8 @@ void SettingsOverlay::page_display() {
     int mode = static_cast<int>(work_.fullscreen_mode);
     if (combo("Full screen mode", mode, {"Borderless", "Exclusive"})) work_.fullscreen_mode = static_cast<FullscreenMode>(mode), changed();
     std::vector<std::string> displays = shown_.displays;
+    for (size_t i = 0; i < displays.size(); ++i)   // monitors of one model have one name: the later ones get a number
+        if (const auto same = std::count(shown_.displays.begin(), shown_.displays.begin() + static_cast<std::ptrdiff_t>(i), shown_.displays[i])) displays[i] += std::format(" ({})", same + 1);
     if (displays.empty()) displays.push_back("Primary display");
     int display = std::clamp(work_.display, 0, static_cast<int>(displays.size()) - 1);
     if (combo("Display", display, displays)) work_.display = display, work_.window_position.reset(), changed();
@@ -297,6 +330,7 @@ void SettingsOverlay::page_microphone() {
     if (ImGui::Checkbox("Microphone", &work_.mic_enabled)) changed();
     help("When off, the game hears silence. The blow key and clip keys still work.");
     if (device_combo("Device", work_.mic_device, shown_.mic_devices, "Default")) changed();
+    if (!shown_.mic_error.empty()) colored_text(kError, shown_.mic_error);
     // The meter: what the game would hear now (after the gain and the gate).
     const float level = std::clamp(shown_.mic_level, 0.0f, 1.0f);
     const float db = level > 1e-5f ? 20.0f * std::log10(level) : -100.0f;
@@ -366,6 +400,7 @@ void SettingsOverlay::page_audio() {
     float percent = work_.audio_volume * 100.0f;
     if (ImGui::SliderFloat("Volume", &percent, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) work_.audio_volume = percent / 100.0f, changed();
     if (device_combo("Device", work_.audio_device, shown_.audio_devices, "Default")) changed();
+    if (!shown_.audio_error.empty()) colored_text(kError, shown_.audio_error);
     int latency = static_cast<int>(work_.audio_latency_ms);
     if (ImGui::SliderInt("Latency", &latency, 20, 250, "%d ms", ImGuiSliderFlags_AlwaysClamp)) work_.audio_latency_ms = static_cast<u32>(latency), changed();
     help("Raise it if you hear gaps.");
@@ -481,12 +516,20 @@ void SettingsOverlay::page_profile() {
     if (combo("Language", language, languages)) work_.profile.language = language, changed();
 
     section("Clock");
+    ImGui::TextDisabled("Takes effect after a restart.");
     if (ImGui::BeginTable("clock", 2, ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::TextDisabled("Game");
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(shown_.guest_time.c_str());
+        if (!shown_.guest_time_next.empty()) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("After a restart");
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(shown_.guest_time_next.c_str());
+        }
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::TextDisabled("This PC");
@@ -506,7 +549,7 @@ void SettingsOverlay::page_profile() {
     edited |= ImGui::InputInt("##minutes", &offset_minutes_);
     ImGui::SameLine();
     ImGui::TextUnformatted("Offset");
-    help("Days, hours and minutes added to this PC's time. Applies at once.");
+    help("Days, hours and minutes added to this PC's time. As on a DS, the game knows that the clock was moved and by how much: moving it forward does not make your dogs hungry or dirty.");
     if (edited) {
         offset_days_ = std::clamp(offset_days_, -36500, 36500);
         offset_hours_ = std::clamp(offset_hours_, -23, 23);
@@ -536,7 +579,7 @@ void SettingsOverlay::page_saves() {
     ImGui::TextWrapped("%s", shown_.save_file.c_str());
     if (!shown_.save_state.empty()) ImGui::TextDisabled("%s", shown_.save_state.c_str());
     if (ImGui::Button("Import...")) command(OverlayAction::import_save);
-    help("Replaces the save with a .sav file (the current one is kept as nintendogs.sav.bak) and restarts the game.");
+    help("Replaces the save with a .sav file (the current one is kept beside it as a .bak file) and restarts the game.");
     ImGui::SameLine();
     if (ImGui::Button("Export...")) command(OverlayAction::export_save);
     section("Files");
@@ -594,17 +637,13 @@ void SettingsOverlay::page_advanced() {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 }
 
 void SettingsOverlay::footer() {
-    if (!shown_message_.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, shown_message_error_ ? kError : kSuccess);
-        ImGui::TextWrapped("%s", shown_message_.c_str());
-        ImGui::PopStyleColor();
-    }
+    if (!shown_message_.empty()) colored_text(shown_message_error_ ? kError : kSuccess, shown_message_);
     // Left: why a restart is wanted, when a setting needs one (on its own line if the window is too narrow). Right: Restart game, Quit game, Close.
     const ImGuiStyle& style = ImGui::GetStyle();
     const auto width = [&](const char* text) { return ImGui::CalcTextSize(text).x + style.FramePadding.x * 2; };
@@ -665,12 +704,14 @@ void SettingsOverlay::draw(float scale) {
     if (!is_open()) return;
 
     ImGuiIO& io = ImGui::GetIO();
+    update_pad_quiet();
+    const bool pad = !pad_quiet_;
     // Paging: Page Up/Down, Q/E outside a text field, the shoulder buttons.
     int page = page_;
     if (const int asked = requested_page_.exchange(-1); asked >= 0 && asked < kPages) page = asked;
     if (!io.WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
-        if (ImGui::IsKeyPressed(ImGuiKey_PageDown, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) page = (page + 1) % kPages;
-        if (ImGui::IsKeyPressed(ImGuiKey_PageUp, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) page = (page + kPages - 1) % kPages;
+        if (ImGui::IsKeyPressed(ImGuiKey_PageDown, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) || (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false))) page = (page + 1) % kPages;
+        if (ImGui::IsKeyPressed(ImGuiKey_PageUp, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) || (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false))) page = (page + kPages - 1) % kPages;
     }
     page_ = page;
 
@@ -728,10 +769,13 @@ void SettingsOverlay::draw(float scale) {
         footer();
     }
     ImGui::End();
-    // Closing: the window's own X, Escape or the gamepad's B when nothing else takes it (a popup, an open combo, an active field).
-    const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-    const bool back = back_requested_.exchange(false) || (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) && !ImGui::IsAnyItemActive());
-    if (!keep || (back && !popup && !ImGui::IsAnyItemActive())) open_.store(false, std::memory_order_relaxed);
+    microphone_page_.store(page_ == kMicrophonePage, std::memory_order_relaxed);
+    // Closing: the window's own X, Escape or the gamepad's B when nothing else takes it (a popup, an open combo, an active field). By now ImGui has used the same press to close the popup or leave
+    // the field, so what was open when the last frame ended counts too.
+    const bool busy = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || ImGui::IsAnyItemActive();
+    const bool back = back_requested_.exchange(false) || (pad && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false));
+    if (!keep || (back && !busy && !was_busy_)) open_.store(false, std::memory_order_relaxed);
+    was_busy_ = busy;
     if (dirty_) {
         outgoing_ = work_;
         has_outgoing_ = true;

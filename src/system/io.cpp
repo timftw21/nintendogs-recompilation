@@ -217,14 +217,19 @@ void Machine::io_write(Context& c, u32 address, u32 width, u32 value, u32 pc) {
     }
 }
 
-// The runtime's entry points (cpu/runtime.h): with a machine installed they dispatch to its table, without one they stop as they always did.
+// The runtime's entry points (cpu/runtime.h): with a machine installed they dispatch to its table, without one they stop, unless the CPU checks set a handler.
+static IoHandler* g_io_without_machine = nullptr;
+void io_set_handler(IoHandler* handler) { g_io_without_machine = handler; }
+
 u32 io_read(Context& c, u32 address, u32 width, u32 pc) {
     if (Machine* m = machine()) return m->io_read(c, address, width, pc);
+    if (g_io_without_machine) return g_io_without_machine->read(address, width);
     io_unhandled(c, address, width, false, 0, pc);
 }
 
 void io_write(Context& c, u32 address, u32 width, u32 value, u32 pc) {
     if (Machine* m = machine()) return m->io_write(c, address, width, value, pc);
+    if (g_io_without_machine) return g_io_without_machine->write(address, width, value);
     io_unhandled(c, address, width, true, value, pc);
 }
 
@@ -289,7 +294,7 @@ std::vector<IoReg> make_io_table() {
                            m.dispstat_enable[c] = static_cast<u16>(v & 0x38);
                            m.vcount_target[c] = static_cast<u16>(((v >> 8) & 0xFF) | ((v & 0x80) << 1));
                        }));
-    regs.push_back(reg(0x04000006, 2, kBoth, "VCOUNT", "display", [](Machine& m, int, u32) -> u32 { return m.video_line(); }, nullptr));
+    regs.push_back(reg(0x04000006, 2, kBoth, "VCOUNT", "display", [](Machine& m, int, u32) -> u32 { return m.video_line(); }, [](Machine& m, int c, u32, u32 v) { m.vcount_write(c, v & 0x1FF); }));
 
     // ---- boot and power flags
     regs.push_back(reg(0x04000300, 1, kBoth, "POSTFLG", "system", [](Machine& m, int c, u32) -> u32 { return m.postflg[c]; },

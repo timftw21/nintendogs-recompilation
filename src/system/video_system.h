@@ -35,7 +35,8 @@ struct VideoSystem {
 
     // The state of the frame in progress.
     std::vector<u8> shadow;        // VRAM as the visible lines began (the renderers read this, not the live memory)
-    std::vector<u32> dirty_pages;  // 4 KiB pages of the VRAM array that changed since the previous frame began (what the GPU mirror needs uploaded)
+    std::vector<u32> dirty_pages;  // 4 KiB pages of the VRAM array that changed since the last frame the GPU was given began (what the GPU mirror needs uploaded)
+    bool mirror_current = true;    // the GPU was given them
     u8 base_regs[2][video::kRegBytes] = {};   // both engines' registers at the previous VBlank
     u8 base_vramcnt[9] = {};                  // VRAMCNT_A-I and POWCNT1 at the previous VBlank
     u16 base_powcnt1 = 0x820F;

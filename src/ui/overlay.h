@@ -13,6 +13,7 @@
 // (capturing, deliver_capture); Escape cancels.
 
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -24,13 +25,13 @@ namespace ndogs {
 // What the main thread shows in the overlay, published a few times a second while it is open.
 struct OverlayStatus {
     std::string guest_time;                  // the RTC as the game reads it: "Thursday 2026-12-17 14:03:22"
+    std::string guest_time_next;             // the same after a restart, when the offset has been changed; empty otherwise
     std::string host_time;                   // the host's local time, same form
     float mic_level = 0;                     // the meter: the largest sample since the last status, after gain and gate (0..1)
     bool mic_open = false, mic_waiting_for_key = false, mic_recording = false;
     float mic_recorded_seconds = 0;
-    std::string mic_device_open;             // the recording device in use, or why none is
     std::vector<std::string> audio_devices, mic_devices, displays, gamepads, clip_files;   // clip_files: the WAVs in data/user/mic
-    std::string audio_device_open;
+    std::string mic_error, audio_error;      // why the recording or the sound device did not open, shown under its choice; empty when nothing failed
     std::string save_file, save_state;       // the .sav in use; "saved 12 s ago", a failure, ...
     std::string game_files;                  // the ROM's verification and the generated code, a few lines
     std::string diagnostics;                 // the Advanced view's live figures, a few lines
@@ -65,6 +66,9 @@ public:
     void set_open(bool open);
     // The settings as they are now (a hotkey changed one, or the overlay's changes were applied): the overlay's working copy follows unless it holds an edit not yet taken.
     void sync(const Settings& settings);
+    // The main thread changed a setting itself while the window is open (the second window was closed, a recorded clip got its key): every copy held here gets the change too, or the
+    // player's next edit, or one not taken yet, would put the old value back.
+    void amend(const std::function<void(Settings&)>& change);
     // The settings the game started with: those that differ in what needs a restart (restart_reason) show the Restart button.
     void set_running(const Settings& running);
     void publish(OverlayStatus status);
@@ -76,6 +80,8 @@ public:
     // Rebinding: while true, the main thread sends the next key ("key:<SDL key name>") or gamepad button ("pad:<SDL gamepad button name>") here; "" cancels.
     bool capturing() const { return capture_active_.load(std::memory_order_relaxed); }
     void deliver_capture(const std::string& source);
+    // True while the Microphone page is on screen: its meter needs the device.
+    bool showing_microphone() const { return is_open() && microphone_page_.load(std::memory_order_relaxed); }
     // Asks the overlay to close (Escape, B), on the next frame: it may still need the key (a popup closes first).
     void request_back() { back_requested_.store(true, std::memory_order_relaxed); }
     // For tests and screenshots: the page shown next (0..kPages-1).
@@ -109,10 +115,11 @@ private:
     void command(OverlayAction action, std::string text = {});
     void begin_capture(Capture::Kind kind, int index);
     void apply_capture(const std::string& source);
+    void update_pad_quiet();
     // A key or button binding: fixed width in the Controls table; `label` makes it a key-sized chip with the label after it, as the other rows of a page.
     bool binding_button(const char* id, const std::string& shown, Capture::Kind kind, int index, const char* label = nullptr);
 
-    std::atomic<bool> open_{false}, capture_active_{false}, back_requested_{false};
+    std::atomic<bool> open_{false}, capture_active_{false}, back_requested_{false}, microphone_page_{false};
     std::atomic<int> requested_page_{-1};
     std::mutex lock_;
     // under lock_
@@ -134,6 +141,9 @@ private:
     std::string shown_message_;
     bool shown_message_error_ = false;
     bool dirty_ = false, was_open_ = false;
+    bool was_busy_ = false;     // a popup was open or an item active when the last frame ended
+    int pad_quiet_ = 0;         // frames the gamepad still does not work this window (a rebinding)
+    bool pad_nav_off_ = false;  // and ImGui's gamepad navigation is off for it
     int clip_file_ = 0;
     int page_ = 0;
     Capture capture_;

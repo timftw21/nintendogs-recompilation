@@ -4,6 +4,7 @@
 #include <map>
 
 #include "common/file.h"
+#include "common/option_value.h"
 #include "system/hints.h"
 #include "video/ppu_reference.h"
 #include "video/rasterizer.h"
@@ -72,22 +73,23 @@ int engine_of(const FrameInput& in, const std::string& screen, u32 y) {
     if (screen == "bottom") return 1 - upper;
     if (screen == "a") return 0;
     if (screen == "b") return 1;
-    fail("frame: --pixel wants top, bottom, a or b first, not '{}'", screen);
+    fail_usage("frame: --pixel wants top, bottom, a or b first, not '{}'", screen);
 }
 
 bool trace_pixel(JsonWriter& j, FrameInput& in, const std::string& spec) {
     const size_t c1 = spec.find(','), c2 = c1 == std::string::npos ? c1 : spec.find(',', c1 + 1);
-    if (c2 == std::string::npos) fail("frame: --pixel wants screen,x,y (for example top,128,96)");
-    const u64 px = parse_number(spec.substr(c1 + 1, c2 - c1 - 1)), py = parse_number(spec.substr(c2 + 1));
-    if (px >= kWidth || py >= kHeight) fail("frame: the pixel {},{} is outside 256x192", px, py);
-    const int x = static_cast<int>(px), y = static_cast<int>(py);
+    if (c2 == std::string::npos) fail_usage("frame: --pixel wants screen,x,y (for example top,128,96)");
+    const int x = option_number<int>("--pixel's x", std::string_view(spec).substr(c1 + 1, c2 - c1 - 1), 0, static_cast<int>(kWidth) - 1);
+    const int y = option_number<int>("--pixel's y", std::string_view(spec).substr(c2 + 1), 0, static_cast<int>(kHeight) - 1);
     const int engine = engine_of(in, spec.substr(0, c1), y);
     Trace2D t2;
     t2.engine = engine, t2.x = x, t2.y = y;
+    // Engine A's pixel shows a column of the 3D image, or none, as BG0HOFS scrolls the layer.
+    const u32 column = column_3d(in, static_cast<u32>(x), static_cast<u32>(y));
     Trace3D t3;
-    t3.x = x, t3.y = y;
+    t3.x = static_cast<s32>(column), t3.y = y;
     FrameOutput out;
-    render_reference(in, out, &t2, engine == 0 ? &t3 : nullptr);
+    render_reference(in, out, &t2, engine == 0 && column < kWidth ? &t3 : nullptr);
     j.key("pixel").begin_object().field("screen", spec.substr(0, c1)).field("engine", engine == 0 ? "A" : "B").field("x", x).field("y", y);
     if (!out.problems.empty()) {
         j.key("problems").begin_array();
@@ -95,6 +97,7 @@ bool trace_pixel(JsonWriter& j, FrameInput& in, const std::string& spec) {
         j.end_array().end_object();
         return false;
     }
+    if (!(in.powcnt1[y] & 1)) j.field("lcds", "off (POWCNT1 bit 0 is clear): the pixel is black whatever the engine gives");
     if (!t2.recorded) {
         j.field("composed", false).field("why", "the engine does not compose graphics on this line (display mode 0, 2 or 3, or forced blank)");
         j.field("final_pixel", hex(out.screen[in.screen_for(engine, y)][y * kWidth + x]));
@@ -115,7 +118,7 @@ bool trace_pixel(JsonWriter& j, FrameInput& in, const std::string& spec) {
     j.end_array();
     j.field("top_layer", t2.layers[t2.top].name).field("second_layer", t2.layers[t2.second].name).field("decision", t2.decision).field("composed_6bit", rgb6(t2.composed)).field("final_pixel_rgba8", hex(t2.final_pixel));
     if (engine == 0 && t3.recorded) {
-        j.key("engine_3d").begin_object().field("pixel_after_all_passes", std::format("colour {} alpha {}", rgb6(t3.final_pixel & 0xFFFFFF), t3.final_pixel >> 24));
+        j.key("engine_3d").begin_object().field("column", column).field("pixel_after_all_passes", std::format("colour {} alpha {}", rgb6(t3.final_pixel & 0xFFFFFF), t3.final_pixel >> 24));
         j.key("polygons_reaching_the_pixel").begin_array();
         for (const Trace3DEvent& e : t3.events) {
             j.begin_object().field("polygon", e.polygon).field("what", e.what).field("polygon_attr", hex(e.attr)).field("depth", e.z).field("depth_buffer", e.dst_z);
@@ -138,7 +141,7 @@ int command_frame(const InstallPaths&, const FrameOptions& options, JsonWriter& 
     if (options.directory.empty()) fail("frame needs a capture directory (data/local/captures/frame_<n>_frame, from run --capture)");
     LoadedSnapshot snap = load_video_snapshot(utf8_path(options.directory));
     FrameInput& in = *snap.input;
-    result.field("capture", options.directory).field("frame", snap.frame).field("virtual_cycle", snap.cycle).field("register_writes_on_visible_lines", snap.log_writes);
+    result.field("capture", options.directory).field("frame", snap.frame).field("virtual_cycle", snap.cycle).field("register_writes_on_visible_lines", snap.visible_writes);
     if (!options.pixel.empty()) {
         return trace_pixel(result, in, options.pixel) ? 0 : 1;
     }

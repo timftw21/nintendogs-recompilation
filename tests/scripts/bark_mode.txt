@@ -1,0 +1,48 @@
+ndogs-input-script 1
+# Bark Mode with nobody in range, twice in one session, then saving and turning the console off (tests/bark-mode.cmd): Home, Go Out, Bark Mode, "Search for a friend?" Yes, "bring one of your supplies?" No, "turn the DS Wireless
+# function on?" Yes; the search; End Search leads home again. The lid is closed and opened during the first search, which goes on meanwhile. For a save with a named puppy (Go Out is not on the
+# Home menu before that) that is awake at the --rtc time. Coordinates: bottom screen (256x192).
+at 600
+tap 128 96 6           # the title
+at 950
+mark home
+at 1000
+tap 20 88 8            # Go Out
+at 1100
+tap 42 135 8           # Bark Mode
+at 1350
+tap 72 168 8           # Yes
+at 1900
+tap 184 168 8          # No
+at 2250
+tap 72 168 8           # Yes
+at 2500
+mark searching
+at 2600
+lid close
+at 3100
+lid open
+at 3400
+tap 128 168 8          # End Search
+at 4000
+tap 20 88 8
+at 4100
+tap 42 135 8
+at 4350
+tap 72 168 8
+at 4900
+tap 184 168 8
+at 5250
+tap 72 168 8
+at 5700
+mark searching_again
+tap 128 168 8
+at 6300
+mark home_again
+at 6400
+tap 14 16 12           # Save
+at 6600
+tap 72 168 8           # "Save your efforts up to this point?" Yes
+at 7300
+mark power_off
+tap 72 168 8           # "Your progress has been saved. Power off now?" Yes

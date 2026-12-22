@@ -105,7 +105,7 @@ bool write_code_census(const InstallPaths& paths, JsonWriter& summary) {
     std::string anomalies = "kind\tcpu\timage\taddress\tmode\tvalue\tnote\tdisassembly\n";
     u64 llvm_disagreements = 0;
     std::string swi = "cpu\timage\taddress\tmode\tswi\tfunction\n";
-    std::map<std::tuple<int, u32>, u64> swi_counts;  // (cpu, number)
+    std::map<std::tuple<int, u32>, u64> swi_counts;  // (cpu, what the SVC calls)
     struct Cp15 {
         u64 count = 0;
         std::vector<std::string> sites;
@@ -136,8 +136,9 @@ bool write_code_census(const InstallPaths& paths, JsonWriter& summary) {
             mnemonics[instruction_mnemonic(text, i.cond)][col]++;
             forms[instruction_form(text, i.cond)][col]++;
             if (i.flow == Flow::swi) {
-                swi += std::format("{}\t{}\t{}\t{}\t0x{:02x}\t{}\n", cpu_name(image.cpu), image.name, hex32(address), mode_name(i.mode), i.swi, swi_name(image.cpu, i.swi));
-                swi_counts[{static_cast<int>(image.cpu), static_cast<u8>(i.swi)}]++;
+                const u32 called = swi_called(i.swi, i.word & 0xFFFFFF);   // a semihosting call is not a BIOS function
+                swi += std::format("{}\t{}\t{}\t{}\t0x{:02x}\t{}\n", cpu_name(image.cpu), image.name, hex32(address), mode_name(i.mode), called, swi_name(image.cpu, called));
+                swi_counts[{static_cast<int>(image.cpu), called}]++;
             }
             if (i.coprocessor.valid) {
                 if (i.coprocessor.cp == 15 && i.coprocessor.transfer) {

@@ -1,9 +1,9 @@
 cpu	image	address	mode	swi	function
 arm9	static	0x020000cc	thumb	0x03	WaitByLoop
 arm9	static	0x02000136	thumb	0x0b	CpuSet
-arm9	static	0x02063748	arm	0x12	LZ77UnCompReadByCallbackWrite16bit
-arm9	static	0x0206375c	arm	0x12	LZ77UnCompReadByCallbackWrite16bit
-arm9	static	0x0206376c	arm	0x12	LZ77UnCompReadByCallbackWrite16bit
+arm9	static	0x02063748	arm	0x123456	semihosting
+arm9	static	0x0206375c	arm	0x123456	semihosting
+arm9	static	0x0206376c	arm	0x123456	semihosting
 arm7	wram	0x03803d98	thumb	0x03	WaitByLoop
 arm7	wram	0x03803db2	thumb	0x06	Halt
 arm7	wram	0x03803db6	thumb	0x07	Sleep

@@ -615,8 +615,8 @@ void FunctionEmitter::emit_ldm() {
     const bool base_in_list = (op.reglist >> op.rn) & 1;
     bool load_wb = wb, store_new_base_slot = false;
     if (op.load && base_in_list && wb) {
-        if (arm7_) load_wb = false;                                              // ARMv4: no writeback, the loaded value wins
-        else load_wb = (n == 1) || regs.back() != op.rn;                         // ARMv5: writeback if the base is the only or not the last register
+        if (arm7_ || op.mode == Mode::thumb) load_wb = false;                    // ARMv4, and Thumb on both cores: no writeback, the loaded value wins
+        else load_wb = (n == 1) || regs.back() != op.rn;                         // ARMv5 in ARM state: writeback if the base is the only or not the last register
     }
     if (!op.load && base_in_list && wb && arm7_) store_new_base_slot = regs.front() != op.rn;  // ARMv4: the new base unless the base is first
 
@@ -1224,8 +1224,9 @@ void FunctionEmitter::emit_swi() {
     const Op& op = cur_->op;
     if (!harvesting_) {
         ++stats_.swi_sites;
-        const std::string_view name = swi_name(arm7_ ? Cpu::arm7 : Cpu::arm9, op.swi_number);
-        ++stats_.swi_by_number[std::format("{} 0x{:02x} {}", arm7_ ? "arm7" : "arm9", op.swi_number, name)];
+        const u32 called = swi_called(op.swi_number, op.comment);
+        const std::string_view name = swi_name(arm7_ ? Cpu::arm7 : Cpu::arm9, called);
+        ++stats_.swi_by_number[std::format("{} 0x{:02x} {}", arm7_ ? "arm7" : "arm9", called, name)];
     }
     begin_sync();
     line(spill(true));

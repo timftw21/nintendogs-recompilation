@@ -7,7 +7,8 @@
 // reads the diagnostics. Nothing is written to disk but the JSON report: no audio.
 //
 // Policy. The device is open only while the game samples the microphone (the AUX conversions go on), and in push-to-talk mode only while the key is held as well. It closes `kCloseGraceSeconds`
-// after the game stops sampling (a key release closes it at once). A closed or failed device reads as silence.
+// after the game stops sampling (a key release closes it at once). The settings' Microphone page takes the game's place while it is shown, so that its meter moves; the game reads silence then
+// (set_game_muted). A closed or failed device reads as silence.
 
 #include <atomic>
 #include <cmath>
@@ -18,6 +19,7 @@
 
 #include "common/json.h"
 #include "system/mic.h"
+#include "ui/audio_device.h"
 
 namespace ndogs {
 
@@ -28,6 +30,7 @@ struct MicBackend {
     virtual bool open(u32 rate, const std::string& device, Deliver deliver, std::string& why) = 0;
     virtual void close() = 0;
     virtual std::string device_name() const { return {}; }
+    virtual u32 device_id() const { return 0; }   // the open device, as the host's "removed" event names it
 };
 
 class MicCapture final : public MicSource {
@@ -51,8 +54,12 @@ public:
     ~MicCapture() override;
 
     void configure(const Config& config);   // main thread; takes effect at once for the gain and the gate, at the next update for the rest
-    // Main thread, every loop iteration: `game_conversions` is Mic::conversions() (the game samples while it grows), `host_seconds` a monotonic clock.
-    void update(double host_seconds, u64 game_conversions, bool push_to_talk_held, bool paused = false);
+    // Main thread, every loop iteration: `game_conversions` is Mic::conversions() (the game samples while it grows), `host_seconds` a monotonic clock, `paused` that the game gets no input now
+    // (paused, the overlay open, the window in the background), `page_shown` that the settings' Microphone page is on the screen of a window in front.
+    void update(double host_seconds, u64 game_conversions, bool push_to_talk_held, bool paused = false, bool page_shown = false);
+    // Main thread: a recording device appeared or went away (ui/mic_sdl.h passes SDL's events on). The next update opens the device again, if it is wanted then.
+    void device_changed(const AudioDeviceChange& change);
+    u32 device_id() const { return open() ? backend_->device_id() : 0; }
     bool open() const { return open_.load(std::memory_order_acquire); }
     // For the window's indicator: 0 none, 1 recording, 2 waiting for the push-to-talk key.
     int indicator() const;
@@ -94,7 +101,7 @@ private:
     std::atomic<float> gain_{1.0f}, gate_{0.0f};
     std::atomic<bool> open_{false}, game_muted_{false};
     std::atomic<u32> generation_{0};
-    bool game_sampling_ = false;
+    bool game_sampling_ = false, page_shown_ = false;
     double last_update_ = 0;
     double last_sampling_seen_ = -1e9;
     u64 last_conversions_ = 0;
@@ -117,7 +124,7 @@ private:
     std::atomic<bool> recording_{false};
     std::vector<float> rec_ = std::vector<float>(static_cast<size_t>(kRecordSeconds) * kRate, 0.0f);
     std::atomic<u32> rec_count_{0};
-    bool reopen_ = false;
+    const char* reopen_ = nullptr;   // why the next update closes an open device
     static constexpr size_t kMaxSeconds = 4096;
     std::vector<Second> seconds_ = std::vector<Second>(kMaxSeconds);
     std::atomic<u32> seconds_written_{0};

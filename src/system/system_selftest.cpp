@@ -1,6 +1,7 @@
 // Self tests of the machine (DESIGN.txt section 8): memory views, the firmware's CRCs, the BIOS routines against known answers, the scheduler and
 // the guest threads on fibers, and the BIOS's interrupt entry, each on a machine built for the test.
 
+#include <array>
 #include <csetjmp>
 #include <cstdio>
 
@@ -15,13 +16,20 @@
 #include "system/boot.h"
 #include "recompiler/images.h"
 #include "system/firmware.h"
+#include "system/hardware_names.h"
 #include "system/machine.h"
+#include "system/run.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 // The generated code's bindings are global functions (system/threads.cpp).
 ndogs::u32 bind_a9_0207fb00(ndogs::Context& c, ndogs::GuestFn translated);
 ndogs::u32 bind_a9_0207fb4c(ndogs::Context& c, ndogs::GuestFn translated);
 ndogs::u32 bind_a9_020888e0(ndogs::Context& c, ndogs::GuestFn translated);
 ndogs::u32 bind_a9_0208022c(ndogs::Context& c, ndogs::GuestFn translated);
+ndogs::u32 bind_a9_0200236c(ndogs::Context& c, ndogs::GuestFn translated);
+ndogs::u32 bind_a9_0206da50(ndogs::Context& c, ndogs::GuestFn translated);
 
 namespace ndogs {
 
@@ -29,6 +37,39 @@ namespace {
 
 u32 rd32(Cpu cpu, u32 a) { u32 v; std::memcpy(&v, arena_ptr(cpu, a), 4); return v; }
 void wr32(Cpu cpu, u32 a, u32 v) { std::memcpy(arena_ptr(cpu, a), &v, 4); }
+
+// Stores to the ARM7's BIOS under a handler that does what the run's does with them, and asks HostMemory about faults that are not its business.
+#ifdef _WIN32
+Machine* g_store_machine = nullptr;
+int g_store_exceptions = 0;
+LONG CALLBACK store_handler(PEXCEPTION_POINTERS info) {
+    if (!g_store_machine || !g_store_machine->mem.step_over_ignored_store(info)) return EXCEPTION_CONTINUE_SEARCH;
+    ++g_store_exceptions;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+bool bios_store_ignored(Machine& m) {
+    g_store_machine = &m, g_store_exceptions = 0;
+    void* handler = AddVectoredExceptionHandler(1, store_handler);
+    *reinterpret_cast<volatile u32*>(arena_ptr(Cpu::arm7, 0)) = 1;
+    *reinterpret_cast<volatile u16*>(arena_ptr(Cpu::arm7, 2)) = 3;
+    const bool ignored = g_store_exceptions == 4 && rd32(Cpu::arm7, 0) == 0xFFFFFFFF && rd32(Cpu::arm7, 0x1000) == 0xFFFFFFFF;
+    RemoveVectoredExceptionHandler(handler);
+    g_store_machine = nullptr;
+    auto taken = [&](Cpu cpu, u32 address, bool write) {
+        EXCEPTION_RECORD record{};
+        CONTEXT context{};
+        record.ExceptionCode = static_cast<DWORD>(EXCEPTION_ACCESS_VIOLATION);
+        record.NumberParameters = 2;
+        record.ExceptionInformation[0] = write;
+        record.ExceptionInformation[1] = reinterpret_cast<ULONG_PTR>(arena_ptr(cpu, address));
+        EXCEPTION_POINTERS pointers{&record, &context};
+        return m.mem.step_over_ignored_store(&pointers);
+    };
+    return ignored && !taken(Cpu::arm9, 0, true) && !taken(Cpu::arm7, 0x4000, true) && !taken(Cpu::arm7, 0, false) && !taken(Cpu::arm7, 0x08000000, true);
+}
+#else
+bool bios_store_ignored(Machine&) { return true; }   // no fault handler there yet
+#endif
 
 // ---- fake guest code for the thread and interrupt tests -----------------------------------------------------------------------------
 int g_trace[16];
@@ -128,6 +169,131 @@ u32 irq_switch_thread_a(Context& c) {
     return 0;
 }
 
+// A thread that ends, as the SDK's OS_ExitThread ends one: the state word in its structure says so, and the scheduler then saves its context all the same and loads another.
+constexpr u32 kThreadA = 0x02003000, kThreadB = 0x02003800;   // the thread structures: main RAM, the state word at + 0x64
+constexpr u32 kStateOffset = 0x64, kStateReady = 1, kStateEnded = 2;
+u32 g_state_b_leaves = kStateEnded;   // what thread B's state word holds when it switches away
+
+u32 ending_thread_b(Context& c) {
+    note(2);
+    wr32(Cpu::arm9, kThreadB + kStateOffset, g_state_b_leaves);
+    c.r[0] = kThreadB;
+    c.r[14] = 0x02000130;
+    bind_a9_0207fb00(c, fake_save);
+    c.r[0] = kThreadA;
+    c.r[14] = 0x02000020;
+    bind_a9_0207fb4c(c, fake_load_a);
+    note(99);  // never reached: nothing loads this context again
+    return 0;
+}
+
+// Makes thread B in the same structure and runs it: true when B ran and thread A came back, false when the switch stopped the run.
+bool run_thread_b(Context& c) {
+    wr32(Cpu::arm9, kThreadB + kStateOffset, kStateReady);
+    c.r[0] = kThreadA;
+    c.r[14] = 0x02000010;
+    bind_a9_0207fb00(c, fake_save);
+    std::jmp_buf escape;
+    if (setjmp(escape) != 0) {
+        stop_set_escape(nullptr);
+        return false;
+    }
+    stop_set_escape(&escape);  // the stop this looks for is raised on this fiber, before the switch
+    c.r[0] = kThreadB;
+    c.r[14] = 0x02000020;
+    bind_a9_0207fb4c(c, fake_load_b);
+    stop_set_escape(nullptr);
+    return true;
+}
+
+u32 reusing_thread_a(Context& c) {
+    const CpuRun& s = machine()->cpu[0];
+    g_state_b_leaves = kStateEnded;
+    note(run_thread_b(c) && s.parked.empty() ? 3 : 98);
+    note(run_thread_b(c) && s.parked.empty() ? 4 : 97);
+    g_state_b_leaves = kStateReady;  // B switches away without ending: it stays parked, and a context that starts it afresh is a fault as before
+    note(run_thread_b(c) && s.parked.size() == 1 ? 5 : 96);
+    note(!run_thread_b(c) && stop_info().reason == StopReason::ThreadFault ? 6 : 95);
+    machine()->request_stop();
+    machine()->cpu_yield(0, Wait::halt);
+    return 0;
+}
+
+// The closed-lid loop's wait for the LCD (0x020d55e0): ask again at once until the power routine agrees. This one agrees when virtual time has moved, the real one eight VBlanks on.
+u32 fake_lcd_power(Context& c) {
+    c.r[0] = machine()->now != 0;
+    return c.r[14];
+}
+u32 lcd_loop(Context& c) {
+    int asks = 0;
+    do bind_a9_0200236c(c, fake_lcd_power);
+    while (!c.r[0] && ++asks < 100);
+    note(c.r[0] ? 50 : 93);
+    const u64 now = machine()->now, polls = machine()->cpu[0].polls;
+    bind_a9_0200236c(c, fake_lcd_power);
+    note(machine()->now == now && machine()->cpu[0].polls == polls ? 51 : 92);
+    machine()->request_stop();
+    machine()->cpu_yield(0, Wait::halt);
+    return 0;
+}
+
+// A clock read while another is under way (0x020071c0): ask again at once while the answer is "busy" (1). The other read ends when virtual time has moved. Any other answer, an error
+// or a success, takes no time.
+u32 g_clock_answer = 0;
+u32 fake_clock_read(Context& c) {
+    c.r[0] = machine()->now ? g_clock_answer : 1;
+    return c.r[14];
+}
+u32 clock_loop(Context& c) {
+    int asks = 0;
+    do bind_a9_0206da50(c, fake_clock_read);
+    while (c.r[0] == 1 && ++asks < 100);
+    note(c.r[0] == 0 ? 60 : 91);
+    const u64 now = machine()->now, polls = machine()->cpu[0].polls;
+    for (g_clock_answer = 0; g_clock_answer <= 3; g_clock_answer += 3) bind_a9_0206da50(c, fake_clock_read);
+    note(machine()->now == now && machine()->cpu[0].polls == polls ? 61 : 90);
+    machine()->request_stop();
+    machine()->cpu_yield(0, Wait::halt);
+    return 0;
+}
+
+// Two CPUs in polling loops that each write a register a turn, so that each keeps waking the other; CPU 0 ends the run after 2,000 turns.
+bool g_arm7_polls = false;
+void polling_cpu(void* argument) {
+    const int cpu = static_cast<int>(reinterpret_cast<intptr_t>(argument));
+    Machine& m = *machine();
+    for (int turn = 0;; ++turn) {
+        if (cpu == 1 && !g_arm7_polls) {
+            m.cpu_halt(1);
+            continue;
+        }
+        if (cpu == 0 && turn == 2000) m.request_stop();
+        m.note_change();
+        m.cpu_yield(cpu, Wait::poll);
+    }
+}
+
+// The ARM7's backup wait (0x03803424): WaitByLoop with r0 = 0 a turn. Then one wait of the length GBATEK gives for 1 ms.
+u64 g_short_waits = 0, g_long_wait = 0;
+void waiting_cpu(void* argument) {
+    const int cpu = static_cast<int>(reinterpret_cast<intptr_t>(argument));
+    Machine& m = *machine();
+    Context& c = *m.ctx[1];
+    auto wait = [&](u32 r0) {
+        c.r[0] = r0;
+        const u64 from = m.now;
+        bios_swi(m, c, 0x03, 0x03, 0x03803d98);
+        return m.now - from;
+    };
+    if (cpu == 1) {
+        g_short_waits = 0;
+        for (int i = 0; i < 1000; ++i) g_short_waits += wait(0);
+        g_long_wait = wait(0x20BA);
+        m.request_stop();
+    }
+    for (;;) m.cpu_halt(cpu);
+}
+
 struct FakeGame {
     DispatchEntry arm9[3];
     GuestTables tables{};
@@ -190,6 +356,15 @@ void system_selftests(const CheckFn& check) {
         bad.image[kUserSettingsOffset[1] + 3] ^= 1;  // the birthday month: the CRC no longer holds
         Firmware bad2 = fw;
         bad2.image[0x40] ^= 1;  // the RF chip type inside the calibration CRC
+        // The clock's record (68h, 8 bytes): what the game compares, as a number, with the one it stored.
+        auto moved = [](s64 seconds) {
+            OwnerProfile p;
+            p.rtc_offset_seconds = seconds;
+            const Firmware f = synthesise_firmware(p);
+            return check_firmware(f).empty() ? load<u64>(&f.ram_copy[0x68]) : 0;
+        };
+        check("the firmware records how far the clock was moved, forward or back and past 32 bits, counting from FFFFFFFF00000000h (never moved)",
+              moved(0) == 0xFFFFFFFF'00000000 && moved(86400) - moved(0) == 86400 && moved(0) - moved(-3600) == 3600 && moved(3'000'000'000) - moved(-3'000'000'000) == 6'000'000'000);
         check("a changed byte in the user settings or the calibration breaks the firmware check", !check_firmware(bad).empty() && !check_firmware(bad2).empty());
         const u8* s = &fw.image[kUserSettingsOffset[1]];
         check("the user settings hold the profile: version 5, colour, birthday, nickname and the language", s[0] == 5 && s[3] == 1 && s[4] == 1 && s[6] == 'P' && s[0x1A] == 6 && s[0x64] == 1);
@@ -210,7 +385,7 @@ void system_selftests(const CheckFn& check) {
             }
         check("the touch calibration maps 16 readings to each of the 256x192 pixels exactly", exact);
     }
-    // ---- BIOS routines: tables and the LZ77 decoder
+    // ---- BIOS routines: tables
     {
         // Each table is a rule; its output has the checksum of the table in DeSmuME's HLE BIOS (desmume/src/bios.cpp at commit 859d47e7ff99, read only to compare).
         auto sha = [](const std::string& bytes) { return hex(Sha256::of(std::span(reinterpret_cast<const u8*>(bytes.data()), bytes.size()))); };
@@ -218,19 +393,6 @@ void system_selftests(const CheckFn& check) {
         check("GetPitchTable (768 entries) matches the reference's table entry for entry (SHA-256 bd676680...03d1)", sha(bios_table_bytes(1)) == "bd67668046ba94660ddab52db7deb49a79e4090b1de23c6d5f804ddf86cd03d1");
         check("GetVolumeTable (724 entries) matches the reference's table entry for entry (SHA-256 23f9a473...4660)", sha(bios_table_bytes(2)) == "23f9a4739634a8efaf331affbd056dc0584e315fa26d31541a107529b3224660");
         check("the tables' ends are GBATEK's: sine 0..0x7FF5, pitch 0..0xFF8A, volume 0..0x7F", bios_sine_entry(0) == 0 && bios_sine_entry(63) == 0x7FF5 && bios_pitch_entry(0) == 0 && bios_pitch_entry(0x2FF) == 0xFF8A && bios_volume_entry(0) == 0 && bios_volume_entry(0x2D3) == 0x7F);
-        // header 0x00000C10 (type 1, 12 bytes), flags 0x10 (blocks: literal x3, then a copy), a b c, then length 3 + 6 = 9 at displacement 3.
-        const u8 data[] = {0x10, 'a', 'b', 'c', 0x60, 0x02};
-        size_t at = 0;
-        std::vector<u8> out;
-        const s32 n = bios_lz77(0x00000C10, [&]() -> u8 { return data[at++]; }, out, false);
-        check("LZ77 decodes literals and an overlapping copy (abcabcabcabc)", n == 12 && std::string(out.begin(), out.end()) == "abcabcabcabc");
-        at = 0;
-        const s32 bad_type = bios_lz77(0x00000C20, [&]() -> u8 { return data[at++]; }, out, false);
-        check("LZ77 rejects a header that is not type 1", bad_type == -1);
-        const u8 d0[] = {0x40, 'a', 0x00, 0x00};  // flags: literal a, then a copy at displacement field 0 of the byte just written
-        size_t at0 = 0;
-        const s32 odd = bios_lz77(0x00000410, [&]() -> u8 { return d0[at0++]; }, out, true);
-        check("the 16-bit LZ77 writer refuses a copy from the byte it has not stored yet (field 0 at an odd length)", odd == -2);
     }
     // ---- the memory views
     {
@@ -240,6 +402,8 @@ void system_selftests(const CheckFn& check) {
         check("main RAM is one 4 MiB memory mirrored through 0x02FFFFFF on both CPUs", rd32(Cpu::arm9, 0x02400100) == 0x11223344 && rd32(Cpu::arm9, 0x02C00100) == 0x11223344 && rd32(Cpu::arm7, 0x02800100) == 0x11223344);
         m.wramcnt = 3;
         check("WRAMCNT 3: the ARM7 owns the shared WRAM, mirrored every 32 KiB", m.remap_all().empty());
+        check("the ARM7's BIOS reads FFh for code outside it (GBATEK, DS Memory Control - BIOS)", rd32(Cpu::arm7, 0) == 0xFFFFFFFF && rd32(Cpu::arm7, 0x3FFC) == 0xFFFFFFFF);
+        check("a store to the ARM7's BIOS does nothing and the run goes on; a store through a null pointer by the ARM9, or by the ARM7 past its BIOS, is still a fault", bios_store_ignored(m));
         wr32(Cpu::arm7, 0x037F8010, 0xA5A5A5A5);
         check("the ARM7's WRAM mirror at 0x037F8000 is the shared 32 KiB and 0x03800000 is its own 64 KiB", rd32(Cpu::arm7, 0x03000010) == 0xA5A5A5A5 && rd32(Cpu::arm7, 0x03008010) == 0xA5A5A5A5);
         wr32(Cpu::arm7, 0x037FFFFC, 1);
@@ -321,6 +485,19 @@ void system_selftests(const CheckFn& check) {
         const u32 pitch = c7.r[0];
         swi(0x1C, 0x2D3, 0, 0);
         check("GetSineTable, GetPitchTable and GetVolumeTable return their table entries in r0", sine == 0x7FF5 && pitch == 0xFF8A && c7.r[0] == 0x7F);
+        // `svc 0x123456` (the C library's console and exit) is a semihosting call, not function 12h of the BIOS.
+        {
+            Context& c9 = *m.ctx[0];
+            c9.r[0] = 3, c9.r[1] = base, c9.r[3] = base;
+            std::jmp_buf escape;
+            stop_set_escape(&escape);
+            bool stopped = false;
+            if (setjmp(escape) == 0) bios_swi(m, c9, 0x12, kSemihosting, 0x02063748);
+            else stopped = true;
+            stop_set_escape(nullptr);
+            check("a semihosting call stops the run and names its operation", stopped && stop_info().reason == StopReason::UnboundSwi && stop_info().detail.value == kSemihosting && stop_info().text.find("0x03 SYS_WRITEC") != std::string::npos);
+            check("the reports name it as one: SVC 0x123456 is not SWI 12h, any other comment is the BIOS function", swi_name(Cpu::arm9, swi_called(0x12, 0x123456)) == "semihosting" && swi_called(0x12, 0x120000) == 0x12 && swi_called(0x0B, 0x0B) == 0x0B);
+        }
         // The overlay check: an image of 16 bytes at the overlay base; the RAM matches, then one byte differs.
         ImageSet set;
         Image im;
@@ -394,6 +571,72 @@ void system_selftests(const CheckFn& check) {
         check("thread switch: SaveContext, LoadContext starts a new thread on a fiber, its LoadContext of the first context returns the first thread to its call site", order);
         check("the scheduler returns when a run is requested to stop, with one thread parked", t.m.cpu[0].parked.size() == 1 && t.m.cpu[0].parked[0].key == 0xB000 && t.m.cpu[0].thread_switches == 2);
     }
+    // ---- a loop that asks for the LCD until the SDK agrees (the binding lcd_power)
+    {
+        TestMachine t(lcd_loop);
+        t.m.bindings.push_back({.cpu = 0, .address = 0x0200236c, .kind = "wrap", .name = "lcd_power", .data = {{"waits", "0x027ffc3c"}}});
+        t.m.run();
+        check("an LCD power request that is refused lets virtual time pass, so a loop that asks again ends; one that is granted takes no time", g_trace_n == 2 && g_trace[0] == 50 && g_trace[1] == 51 && t.m.bindings[0].matched > 0 && t.m.bindings[0].calls > t.m.bindings[0].matched);
+    }
+    // ---- a loop that reads the clock until no other read is under way (the binding clock_read)
+    {
+        g_clock_answer = 0;
+        TestMachine t(clock_loop);
+        t.m.bindings.push_back({.cpu = 0, .address = 0x0206da50, .kind = "wrap", .name = "clock_read", .data = {{"waits", "0x0214f570"}}});
+        t.m.run();
+        check("a clock read refused because another is under way lets virtual time pass, so a loop that asks again ends; any other answer takes no time", g_trace_n == 2 && g_trace[0] == 60 && g_trace[1] == 61 && t.m.bindings[0].matched > 0 && t.m.bindings[0].calls == t.m.bindings[0].matched + 3);
+    }
+    // ---- the watchdog's heartbeat: virtual time, not scheduler rounds
+    {
+        auto run = [](bool both) {
+            g_arm7_polls = both;
+            Machine m{MachineOptions{}};
+            machine_install(&m);
+            m.root = fiber_init();
+            for (int i = 0; i < 2; ++i) {
+                m.cpu[i].fiber = fiber_create(1u << 18, polling_cpu, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+                m.cpu[i].started = true;
+            }
+            m.run();
+            const std::array<u64, 3> result{m.scheduler_rounds, m.now, m.heartbeat.load()};
+            machine_install(nullptr);
+            return result;
+        };
+        const auto waits = run(false), livelock = run(true);
+        check("the heartbeat rises when a polling CPU makes virtual time pass", waits[0] >= 2000 && waits[1] > 0 && waits[2] >= 1000);
+        check("the heartbeat stands still when two polling loops only wake each other and no virtual time passes (a hang the watchdog must see)", livelock[0] >= 2000 && livelock[1] == 0 && livelock[2] == 0);
+    }
+    // ---- a WaitByLoop call costs its way through the BIOS too
+    {
+        Machine m{MachineOptions{}};
+        machine_install(&m);
+        m.root = fiber_init();
+        for (int i = 0; i < 2; ++i) {
+            m.cpu[i].fiber = fiber_create(1u << 18, waiting_cpu, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+            m.cpu[i].started = true;
+        }
+        m.run();
+        machine_install(nullptr);
+        check("a loop of the shortest ARM7 waits turns at most 12,000 times a frame (a save polls the backup chip this way)", g_short_waits >= 1000 * (kCyclesPerFrame / 12000));
+        check("the ARM7's WaitByLoop of 20BAh is 1 ms (GBATEK) to 0.2 %", g_long_wait > 33514 - 67 && g_long_wait < 33514 + 67);
+    }
+    // ---- the limits and options of a run
+    {
+        constexpr u64 kMiB = 1 << 20;
+        check("the memory limit leaves device-local video memory out", !Machine::over_memory_limit(1100 * kMiB, 100 * kMiB, 1024 * kMiB) && Machine::over_memory_limit(1100 * kMiB, 50 * kMiB, 1024 * kMiB) &&
+                                                                           !Machine::over_memory_limit(500 * kMiB, 600 * kMiB, 1024 * kMiB) && !Machine::over_memory_limit(1100 * kMiB, 2000 * kMiB, 1024 * kMiB));
+        const auto refused = [](const char* spec, u64 frames) {
+            try {
+                (void)parse_ram_dumps(spec, frames);
+                return false;
+            } catch (const Failure&) {
+                return true;
+            }
+        };
+        const auto dumps = parse_ram_dumps("199:a.bin,200:C:/b.bin", 201);
+        check("--ram-dump takes the frames that end inside the run", dumps.size() == 2 && dumps[0].first == 199 && dumps[1].first == 200 && dumps[1].second == "C:/b.bin" && parse_ram_dumps("200:a.bin", 0).size() == 1);
+        check("--ram-dump refuses the run's last frame, which it would never write, and frame 0", refused("200:a.bin", 200) && refused("201:a.bin", 200) && refused("0:a.bin", 200) && refused("200", 300));
+    }
     // ---- an interrupt whose handler switches threads (the SDK's IRQ epilogue): the interrupted thread parks inside the interrupt
     {
         TestMachine t(irq_switch_thread_a);
@@ -412,6 +655,17 @@ void system_selftests(const CheckFn& check) {
         t.m.run();
         check("an interrupt whose handler switches threads starts the new thread on a fiber; loading the interrupted thread's context ends the interrupt in the first thread",
               g_trace_n == 4 && g_trace[0] == 10 && g_trace[1] == 30 && g_trace[2] == 40 && t.m.cpu[0].thread_switches == 2 && t.m.cpu[0].fibers_created == 1);
+    }
+    // ---- a thread that ends, and new threads made in its structure
+    {
+        TestMachine t(reusing_thread_a);
+        t.game.arm9[1] = {0x02000100, ending_thread_b};
+        t.m.thread_pair[0].state_offset = kStateOffset;
+        t.m.thread_pair[0].state_ended = kStateEnded;
+        t.m.run();
+        check("a thread that ended leaves nothing parked, and a new thread made in its structure runs; one that did not end stays parked, and starting it afresh is a ThreadFault",
+              g_trace_n == 7 && g_trace[0] == 2 && g_trace[1] == 3 && g_trace[2] == 2 && g_trace[3] == 4 && g_trace[4] == 2 && g_trace[5] == 5 && g_trace[6] == 6);
+        check("the fibers of threads that ended are destroyed", t.m.cpu[0].graveyard.empty() && t.m.cpu[0].fibers_created == 3 && t.m.cpu[0].parked.size() == 1);
     }
     // ---- the BIOS's interrupt entry and exit
     {

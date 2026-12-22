@@ -69,7 +69,10 @@ u8 power_transfer(Machine& m, u8 in) {
     const u8 index = a.power_index & 3;  // 4..7Fh mirror 0..3 on the original DS
     if (a.power_read) return a.power_regs[index];
     switch (index) {
-        case 0: a.power_regs[0] = in & 0x7F; break;
+        case 0:
+            a.power_regs[0] = in & 0x7F;
+            if (in & 0x40) m.power_off();   // bit 6 shuts the DS down (GBATEK): the game's answer to "Power off now?" after a save
+            break;
         case 1: break;                      // battery status: read only; the battery is always good
         case 2: a.power_regs[2] = in & 1; break;
         case 3: a.power_regs[3] = in & 3; break;
@@ -217,13 +220,10 @@ u64 seconds_from_civil(u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s) {
 }
 
 // The current RTC time in seconds since 2000-01-01: the time at power on plus the virtual time, and what the game set.
-// In play the RTC is the host's local time (seconds since 2000-01-01, as a DS's clock is set where its owner is) plus the setting's offset, and stays host time while the virtual clock is paused; a headless run counts from its
+// In play the RTC is the host's local time (seconds since 2000-01-01, as a DS's clock is set where its owner is) plus the setting's offset, which is fixed while the game runs (the firmware's record of it, firmware.cpp, has to agree), and stays host time while the virtual clock is paused; a headless run counts from its
 // --rtc time by the virtual clock, so that runs repeat.
 u64 rtc_base(Machine& m) {
-    if (m.options.rtc_host_clock) {
-        const s64 offset = m.options.rtc_live_offset ? m.options.rtc_live_offset->load(std::memory_order_relaxed) : m.options.rtc_host_offset_seconds;
-        return static_cast<u64>(host_local_seconds_since_2000() + offset);
-    }
+    if (m.options.rtc_host_clock) return static_cast<u64>(host_local_seconds_since_2000() + m.options.owner_profile.rtc_offset_seconds);
     return m.options.rtc_start_seconds + m.now / kMasterClockHz;
 }
 u64 rtc_now(Machine& m) { return static_cast<u64>(static_cast<s64>(rtc_base(m)) + A(m).rtc_offset_seconds); }
@@ -402,6 +402,7 @@ void register_arm7_devices(std::vector<IoReg>& regs) {
     add(0x04000304, 2, 2, "POWCNT2", "system", [](Machine& m, int, u32) -> u32 { return m.powcnt2; }, [](Machine& m, int, u32, u32 v) {
         m.powcnt2 = static_cast<u16>(v & 3);
         sound_power_changed(m);
+        wifi_power_changed(m);
     });
     // EXMEMSTAT (the ARM7's view of EXMEMCNT): bits 0-6 are the ARM7's to write (the GBA slot timing, not modelled), bits 7-15 read as the ARM9 set them.
     add(0x04000204, 2, 2, "EXMEMSTAT", "system", [](Machine& m, int, u32) -> u32 { return (m.exmemcnt & 0xFF80) | m.arm7_slot_timing; }, [](Machine& m, int, u32, u32 v) { m.arm7_slot_timing = static_cast<u8>(v & 0x7F); }, false, true);

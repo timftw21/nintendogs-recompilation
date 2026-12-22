@@ -10,22 +10,6 @@ namespace ndogs {
 
 namespace {
 
-std::vector<std::string> split_names(const std::string& list) {
-    if (list == ",") return {list};   // SDL's name for the comma key
-    std::vector<std::string> out;
-    size_t at = 0;
-    while (at <= list.size()) {
-        size_t end = list.find(',', at);
-        if (end == std::string::npos) end = list.size();
-        std::string name = list.substr(at, end - at);
-        while (!name.empty() && name.front() == ' ') name.erase(name.begin());
-        while (!name.empty() && name.back() == ' ') name.pop_back();
-        if (!name.empty()) out.push_back(name);
-        at = end + 1;
-    }
-    return out;
-}
-
 u16 face_button_for(SDL_Gamepad* pad, SDL_GamepadButton physical, const std::string& layout) {
     if (layout != "labels") {
         // Positional: the DS's diamond on the pad's own: east is A, south B, north X, west Y.
@@ -60,7 +44,7 @@ void KeyMap::configure(const Settings& settings) {
     table_.clear();
     for (u8 i = 0; i < static_cast<u8>(DsButton::Count); ++i) {
         const DsButton button = static_cast<DsButton>(i);
-        for (const std::string& name : split_names(key_names_for(settings, button))) {
+        for (const std::string& name : binding_names(key_names_for(settings, button))) {
             SDL_Scancode code = SDL_GetScancodeFromName(name.c_str());
             if (code == SDL_SCANCODE_UNKNOWN) code = SDL_GetScancodeFromKey(SDL_GetKeyFromName(name.c_str()), nullptr);
             if (code == SDL_SCANCODE_UNKNOWN) fail("the key '{}' bound to the DS button {} is not a key name SDL knows (settings.json, buttons.keys; the names are the ones printed on the keys: Return, Backspace, Left, Space, A)", name, button_name(button));
@@ -106,7 +90,7 @@ void Gamepads::configure(const Settings& settings) {
     overrides_.clear();
     auto parse = [](const std::string& list, const char* what) {
         std::vector<SDL_GamepadButton> out;
-        for (const std::string& name : split_names(list)) {
+        for (const std::string& name : binding_names(list)) {
             const SDL_GamepadButton b = SDL_GetGamepadButtonFromString(name.c_str());
             if (b == SDL_GAMEPAD_BUTTON_INVALID) fail("the gamepad button '{}' ({}) is not a name SDL knows (settings.json, buttons: a, b, x, y for south, east, west, north; back, start, leftshoulder, rightshoulder, leftstick, rightstick, dpup, dpdown, dpleft, dpright, misc1, paddle1-4)", name, what);
             out.push_back(b);

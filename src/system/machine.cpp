@@ -11,6 +11,7 @@
 
 #include "cpu/arena.h"
 #include "cpu/stop.h"
+#include "graphics/vk_device.h"
 #include "system/devices.h"
 #include "system/input_script.h"
 #include "system/mic.h"
@@ -199,7 +200,13 @@ void Machine::fire(const Event& e) {
     ++events_by_kind[static_cast<u32>(e.kind) & 15];
     switch (e.kind) {
         case EventKind::Line: {
-            const u32 line = e.arg;
+            const u32 line = next_vcount < 0 ? e.arg : static_cast<u32>(next_vcount);
+            if (next_vcount >= 0) {
+                const s64 moved = (static_cast<s64>(e.arg) - next_vcount) * kCyclesPerLine;
+                frame_origin += static_cast<u64>(moved);
+                geometry_frame_moved(*this, moved);
+                next_vcount = -1;
+            }
             if (line == kVisibleLines) {
                 geometry_catch_up(*this);   // the observers below read the engine's state
                 ++frames;
@@ -248,7 +255,7 @@ void Machine::fire(const Event& e) {
             break;
         }
         case EventKind::Card: card_event(*this, e.arg, e.time); break;
-        case EventKind::Wifi: wifi_event(*this, e.arg, e.time); break;
+        case EventKind::Wifi: wifi_event(*this, e.arg, e.seq); break;
         case EventKind::Geometry: geometry_event(*this, e.time); break;
     }
     ++token;
@@ -265,6 +272,24 @@ void Machine::raise(int i, u32 bits) {
     ifl[i] |= bits;
     irq_recompute(i);
     ++token;
+}
+
+// The SDK's wireless library keeps linked consoles in step this way: a parent whose VBlank drifts against its microsecond counter repeats a line now and then (ARM7 0x027e5b40), a child follows
+// its parent (0x027e5df4). GBATEK (DS Video Stuff) allows it while the old and the new line are both in 202-212, all of them after the VBlank's start; the written line comes next (melonDS,
+// GPU::SetVCount), so the frame gets longer or shorter by whole lines. What a write outside that range does is not documented.
+void Machine::vcount_write(int i, u32 value) {
+    constexpr u32 kFirst = 202, kLast = 212;
+    const u32 line = video_line();
+    if (value < kFirst || value > kLast || line < kFirst || line > kLast) {
+        StopDetail d;
+        d.address = 0x04000006;
+        d.width = 2;
+        d.value = value;
+        d.extra = line;
+        d.text = "a write to VCOUNT with the old line (extra) or the new one outside 202-212 (GBATEK documents no other use)";
+        guest_stop(*ctx[i], StopReason::UnimplementedRegisterBit, d);
+    }
+    next_vcount = static_cast<s32>(value);
 }
 
 u16 Machine::dispstat_read(int i) const {
@@ -325,7 +350,7 @@ void Machine::advance_time() {
         d.text = "both CPUs are waiting (halted, in a timed wait or polling a loop that nothing can end) and no event is pending: the guest cannot make progress";
         guest_stop(c, StopReason::Hang, d);
     }
-    ++time_jumps;
+    heartbeat.store(++time_jumps, std::memory_order_relaxed);   // the events at one moment all fire below, so the next jump is to a later one
     if (pacer) {
         // An event at the same time as a VBlank is waited for strictly too: the VBlank must not fire a batch early because another event shared its time.
         auto vblank = [](const Event& x) { return x.kind == EventKind::Line && x.arg == kVisibleLines; };
@@ -354,14 +379,17 @@ Machine::Exit Machine::run() {
         if (stop_requested) break;
         ++scheduler_rounds;
         if ((scheduler_rounds & 0xFF) == 0) {
-            heartbeat.store(scheduler_rounds, std::memory_order_relaxed);
             host_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        }
-        if ((scheduler_rounds & 0xFF) == 0 && host_private_bytes() > options.host_memory_limit) {
-            StopDetail d;
-            d.value = static_cast<u32>(host_private_bytes() >> 20);
-            d.text = "private bytes (value, in MiB) passed the limit of the run";
-            guest_stop(*ctx[0], StopReason::MemoryLimit, d);
+            const u64 bytes = host_private_bytes();
+            if (bytes > options.host_memory_limit) {   // the allocator is asked only then
+                const u64 video_memory = vk_vram_use().allocated;
+                if (over_memory_limit(bytes, video_memory, options.host_memory_limit)) {
+                    StopDetail d;
+                    d.value = static_cast<u32>((bytes - video_memory) >> 20);
+                    d.text = "private bytes without video memory (value, in MiB) passed the limit of the run";
+                    guest_stop(*ctx[0], StopReason::MemoryLimit, d);
+                }
+            }
         }
         bool ran = false;
         for (int i = 0; i < 2; ++i) {

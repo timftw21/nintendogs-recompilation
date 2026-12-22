@@ -13,7 +13,7 @@ struct LoadedSnapshot {
     std::unique_ptr<FrameInput> input;
     u64 frame = 0, cycle = 0;
     std::string directory;
-    u32 log_writes = 0;
+    u32 log_writes = 0, visible_writes = 0;   // the register log's records, and those of 2D registers on the visible lines
 };
 
 // Throws Failure naming the file that is missing or wrong, or a version other than 2.

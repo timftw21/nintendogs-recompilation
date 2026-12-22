@@ -68,6 +68,12 @@ struct Affine {
 
 }  // namespace
 
+u32 visible_line_writes(const std::vector<RegWrite>& log) {
+    u32 count = 0;
+    for (const RegWrite& w : log) count += w.line < kHeight && w.offset < kLogPowcnt1;
+    return count;
+}
+
 void apply_log(u8 regs[2][kRegBytes], const std::vector<RegWrite>& log) {
     for (const RegWrite& w : log) apply_write(regs, w);
 }

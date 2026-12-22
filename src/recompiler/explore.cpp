@@ -730,7 +730,7 @@ private:
                             }
                             continue;
                         }
-                        seed(static_cast<int>(index), a, Mode::arm, Source::gap, -1, 0);
+                        seed(static_cast<int>(index), start_before(static_cast<int>(index), (gap_begin + 3) & ~3u, a, is_entry), Mode::arm, Source::gap, -1, 0);
                         skip_to = verdict.last;
                         any = progress = true;
                     }
@@ -744,6 +744,17 @@ private:
             }
         }
         return any;
+    }
+
+    // The judge refuses a function that branches into the middle of another and then accepts a word of it past those branches. Its start is the first word of the run
+    // from which control comes straight down to `found`.
+    u32 start_before(int image, u32 run_begin, u32 found, const IsEntry& is_entry) const {
+        const Image& img = set_.images[image];
+        u32 first = found;
+        while (first > run_begin && falls_through(decode(img.bytes, img.base, first - 4, Mode::arm, img.isa()))) first -= 4;
+        for (; first < found; first += 4)
+            if (judge_gap_code(set_, result_.marks, is_entry, image, first, true).ok) return first;
+        return found;
     }
 
     // A pointer in a table of proven function pointers (a vtable, a callback array) may name a leaf function that never saves LR.
@@ -832,7 +843,7 @@ private:
 
 }  // namespace
 
-GapVerdict judge_gap_code(const ImageSet& set, const std::vector<std::vector<u8>>& marks, const IsEntry& is_entry, int image_index, u32 start) {
+GapVerdict judge_gap_code(const ImageSet& set, const std::vector<std::vector<u8>>& marks, const IsEntry& is_entry, int image_index, u32 start, bool shares_tails) {
     GapVerdict v;
     auto reject = [&](std::string reason) {
         v.ok = false;
@@ -894,7 +905,7 @@ GapVerdict judge_gap_code(const ImageSet& set, const std::vector<std::vector<u8>
                     const size_t th = (i.target - img.base) / 2;
                     if (i.target_mode != Mode::arm) return reject("branch to Thumb state");
                     if (marks[image_index][th] == kMarkNone) stack.push_back(i.target);
-                    else if (!(is_entry(image_index, i.target) && marks[image_index][th] == kMarkArm)) return reject("branch into the middle of code");
+                    else if (!((shares_tails || is_entry(image_index, i.target)) && marks[image_index][th] == kMarkArm)) return reject("branch into the middle of code");
                 } else if (t < 0 || !is_entry(t, i.target)) {
                     bool overlay_region = false;
                     set.find(img.cpu, i.target, image_index, &overlay_region);

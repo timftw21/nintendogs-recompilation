@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "cpu/cpu_state.h"
+#include "cpu/runtime.h"
 #include "cpu/unicorn_api.h"
 
 namespace ndogs {
@@ -23,6 +24,8 @@ public:
 
     // Maps zeroed read/write/execute memory (page granular). An already mapped page is left alone.
     void map(u32 address, u32 size);
+    // Maps a range (page granular) whose loads and stores go to `io`, which must outlive the engine. It cannot be executed.
+    void map_io(u32 address, u32 size, IoHandler& io);
     void write(u32 address, const void* bytes, u32 size);
     void read(u32 address, void* bytes, u32 size);
     // Code written over must not run from a stale translation.
@@ -49,6 +52,8 @@ public:
 
 private:
     static void on_access(void* engine, int type, uint64_t address, int size, int64_t value, void* user);
+    static uint64_t on_io_read(void* engine, uint64_t offset, unsigned size, void* user);
+    static void on_io_write(void* engine, uint64_t offset, unsigned size, uint64_t value, void* user);
 
     const uc::Api& api_;
     void* engine_ = nullptr;
@@ -56,6 +61,8 @@ private:
     std::vector<Range>* sink_ = nullptr;
     bool* unaligned_ = nullptr;
     size_t hook_ = 0;
+    IoHandler* io_ = nullptr;
+    u32 io_base_ = 0;
 };
 
 }  // namespace ndogs

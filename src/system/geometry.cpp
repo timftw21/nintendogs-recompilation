@@ -1,6 +1,7 @@
 // The geometry engine's command side (DESIGN.txt sections 3 and 4): see GeometryState in devices.h for what is and is not modelled.
 
 #include <algorithm>
+#include <bit>
 #ifdef _WIN32
 #include <intrin.h>
 #else
@@ -51,10 +52,29 @@ const Command* find_command(u8 id) { return kCommandTable.by_id[id]; }
 
 u32 entries_of(const Command& c) { return c.params ? c.params : 1; }
 
-u64 next_vblank_at_or_after(u64 t) {
-    const u64 into_frame = t % kCyclesPerFrame;
+// A command's time also depends on the commands before it (GBATEK, DS 3D I/O Map): MTX_MULT and MTX_TRANS take 30 more cycles in matrix mode 2 (they run on both matrices), and NORMAL takes
+// 9 to 12 by the lights enabled at BEGIN_VTXS (melonDS GPU3D.cpp CalculateLighting: one more for each light after the first). The state starts as the engine's; next_visible carries it on
+// through commands the engine has not run yet.
+struct CommandTimes {
+    u32 mode, attr, begun;
+    explicit CommandTimes(const gx::GeometryEngine& e) : mode(e.matrix_mode()), attr(e.polygon_attr()), begun(e.begun_polygon_attr()) {}
+    // The time of `c`, whose first parameter is `param`, and then what it changes for the commands after it.
+    u32 next(const Command& c, u32 param) {
+        switch (c.id) {
+            case 0x10: mode = param & 3; break;
+            case 0x18: case 0x19: case 0x1A: case 0x1C: return c.cycles + (mode == 2 ? 30u : 0u);
+            case 0x21: return c.cycles + std::max(std::popcount(begun & 0xF), 1) - 1;
+            case 0x29: attr = param; break;
+            case 0x40: begun = attr; break;
+        }
+        return c.cycles;
+    }
+};
+
+u64 next_vblank_after(const Machine& m, u64 t) {
+    const u64 into_frame = (t - m.frame_origin) % kCyclesPerFrame;
     const u64 vblank = static_cast<u64>(kVisibleLines) * kCyclesPerLine;
-    return t - into_frame + (into_frame <= vblank ? vblank : kCyclesPerFrame + vblank);
+    return t - into_frame + (into_frame < vblank ? vblank : kCyclesPerFrame + vblank);
 }
 
 u32 fifo_count(const GeometryState& g) { return g.size > 4 ? g.size - 4 : 0; }  // the pipe holds the first four entries (GBATEK, DS 3D Geometry Commands)
@@ -85,7 +105,7 @@ void execute(Machine& m, GeometryState& g, const Command& c, u64 start) {
             if (g.swaps > 1 && depth_bit != g.last_swap_depth_bit && ++m.stats.swap_depth_mode_changes == 1)
                 m.stats.swap_depth_mode_first_change_swap = g.swaps, m.stats.swap_depth_mode_first_change_frame = m.frames + 1;
             g.last_swap_depth_bit = depth_bit;
-            g.engine_time = std::max(g.engine_time, next_vblank_at_or_after(start + c.cycles));  // the engine is held until the VBlank (GBATEK: the swap happens then)
+            g.engine_time = std::max(g.engine_time, next_vblank_after(m, start));  // the engine is held until the VBlank that swaps, however close it is (GBATEK); geometry_vblank frees it
             return;
         }
         case 0x70: case 0x71: case 0x72: g.test_queued -= n; g.test_busy_until = start + c.cycles; break;           // GXSTAT bit 0: a test command is running
@@ -103,13 +123,15 @@ u64 advance(Machine& m, u64 now) {
     GeometryState& g = G(m);
     for (;;) {
         if (g.size == 0 || g.engine.locked()) return 0;
+        if (g.engine.swap_requested()) return g.engine_time;   // what follows a SWAP_BUFFERS belongs to the next list: not even a start at the VBlank itself comes before the swap
         const Command* c = find_command(g.ring[g.head].cmd);
         const u32 need = entries_of(*c);
         if (g.size < need) return 0;  // the parameters are still to come
         const u64 start = std::max(g.engine_time, g.ring[(g.head + need - 1) % GeometryState::kRing].arrival);
         if (start > now) return start;
+        const u32 cycles = CommandTimes(g.engine).next(*c, g.ring[g.head].param);
         execute(m, g, *c, start);
-        g.engine_time = std::max(g.engine_time, start + c->cycles);
+        g.engine_time = std::max(g.engine_time, start + cycles);
         g.head = (g.head + need) % GeometryState::kRing;
         g.size -= need;
     }
@@ -137,6 +159,7 @@ u64 next_visible(Machine& m) {
     const bool eager = gx_dma_waits(m) || g.irq_mode == 1;
     u32 size = g.size, head = g.head;
     u64 engine = g.engine_time;
+    CommandTimes times(g.engine);
     while (size) {
         const Command* c = find_command(g.ring[head].cmd);
         const u32 need = entries_of(*c);
@@ -150,7 +173,7 @@ u64 next_visible(Machine& m) {
             consider(start);
             return best;
         }
-        engine = std::max(engine, start + c->cycles);
+        engine = std::max(engine, start + times.next(*c, g.ring[head].param));
         head = (head + need) % GeometryState::kRing;
     }
     consider(engine);
@@ -210,6 +233,11 @@ void geometry_irq_hold(Machine& m) {
 }
 
 void geometry_catch_up(Machine& m) { advance(m, m.now); }
+
+void geometry_frame_moved(Machine& m, s64 cycles) {
+    GeometryState& g = G(m);
+    if (g.engine.swap_requested()) g.engine_time += static_cast<u64>(cycles);   // a swap waits for the VBlank, wherever that is now
+}
 
 void geometry_event(Machine& m, u64 time) {
     GeometryState& g = G(m);
@@ -299,6 +327,8 @@ void geometry_vblank(Machine& m) {
         g.engine.do_swap(f);
         g.polygons = std::make_shared<const std::vector<gx::Polygon>>(std::move(f.polygons));
         g.swap_attributes = f.swap_attributes;
+        // The next list starts now. MODEL: no cost after the VBlank. GBATEK gives the command 392 cycles and does not say when they pass; melonDS spends 325 after the VBlank (GPU3D.cpp Run).
+        g.engine_time = m.now;
     }
 }
 
@@ -349,15 +379,9 @@ void register_geometry(std::vector<IoReg>& regs) {
             if (irq_condition(g)) m.raise(0, irq::GeometryFifo);
             if (const u64 at = next_visible(m)) arm_event(m, at);   // the IRQ mode decides which commands are seen
         });
-    // RDLINES_COUNT (GBATEK, DS 3D Status: bits 0-5, the number of lines of the 3D image rendered ahead of the display, at most 46). MODEL (GBATEK gives no timing; melonDS returns a constant 46):
-    // the renderer starts at scanline 214 and renders one line a scanline, stops after line 191, and the display takes a line a scanline: 0 from the end of the visible lines to scanline 214, then 1, 2, ...
-    // up to 46, and during the visible lines 46 until the last 46 lines have been rendered, then the lines still to be displayed.
-    add(0x04000320, 2, "RDLINES_COUNT", [](Machine& m, int, u32) -> u32 {
-        const u32 line = m.video_line();
-        if (line < kVisibleLines) return std::min<u32>(46, kVisibleLines - line);
-        if (line < 214) return 0;
-        return std::min<u32>(46, line - 214 + 1);
-    }, nullptr, true);
+    // RDLINES_COUNT (GBATEK, DS 3D Status: bits 0-5, the fewest lines the renderer was ahead of the display during the previous frame, minus 2; 46 when its 48-line buffer never drained).
+    // The renderer here never falls behind (melonDS returns 46 too), so it never reports a load the game should answer with fewer polygons.
+    add(0x04000320, 2, "RDLINES_COUNT", [](Machine&, int, u32) -> u32 { return 46; }, nullptr, true);
     // The results the game can read (GBATEK, DS 3D Status, DS 3D Test commands, DS 3D Matrix Stack): the polygon and vertex counts, the POS_TEST and VEC_TEST results, and the clip and
     // vector matrices as the engine holds them now.
     // Each read first runs the commands that have started by now (commands run lazily: advance).

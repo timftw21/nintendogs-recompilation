@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 
@@ -55,9 +56,24 @@ private:
     std::string problem_;
 };
 
-// nintendogs.exe --install [--rom FILE] [--to FOLDER]: the window (installer_window.cpp), or, given both, a headless install that prints its steps and
+// nintendogs.exe --install [ROM | --rom FILE] [--to FOLDER]: the window (installer_window.cpp), or, given both, a headless install that prints its steps and
 // exits 0 when the game is installed (for tests). `bundle` is the folder of the running nintendogs.exe.
 int install_main(const fs::path& bundle, int argc, char** argv, int first);
 int run_installer_window(const fs::path& bundle, const fs::path& rom);
+
+// The steps that touch only paths and folders (install_steps.cpp, which `selftest` runs).
+struct InstallArguments {
+    fs::path rom, destination;
+};
+InstallArguments parse_install_arguments(std::span<char* const> arguments);   // a UsageError for anything else
+// `path` as the player meant it in the folder `from`: complete, and without a backslash at its end.
+fs::path resolve_argument(const fs::path& from, const fs::path& path);
+// The name the ROM is installed under: its own, ending in .nds, the only files the game looks at (install/install.cpp).
+fs::path installed_rom_name(const fs::path& rom);
+// Renames `folder` to `destination`, which must not exist. Windows refuses while any program (a virus scanner, the search indexer) has a file of the folder open, so that refusal is tried again
+// for `patience_ms`. Returns 0, the Windows error, or ERROR_CANCELLED.
+u32 publish_folder(const fs::path& folder, const fs::path& destination, u32 patience_ms, const std::atomic<bool>& cancel);
+// What went wrong and with which files, in UTF-8.
+std::string file_error_text(const fs::filesystem_error& error);
 
 }  // namespace ndogs::setup

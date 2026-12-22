@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace ndogs {
 
@@ -146,6 +147,24 @@ void window_to_screen_clamped(const ScreenPlacement& p, float wx, float wy, floa
     solve(p, wx, wy, u, v);
     sx = std::clamp(u, 0.0f, 255.999f);
     sy = std::clamp(v, 0.0f, 191.999f);
+}
+
+float mouse_pixel(float units, float density) { return std::floor(units * density) + 0.5f; }
+
+float finger_pixel(float normalised, int pixels) { return normalised * static_cast<float>(std::max(0, pixels - 1)) + 0.5f; }
+
+WindowRect screen_window_rect(const ScreenPlacement& p, float density_x, float density_y) {
+    float x0, y0, x1, y1;
+    screen_to_window(p, 0, 0, x0, y0);
+    screen_to_window(p, 256, 192, x1, y1);
+    // The pixels whose centres are between the edges, then the units that name them.
+    auto interval = [](float a, float b, float density) {
+        const float first = std::ceil(std::min(a, b) - 0.5f), end = std::ceil(std::max(a, b) - 0.5f);
+        return std::pair{static_cast<int>(std::ceil(first / density)), static_cast<int>(std::ceil(end / density))};
+    };
+    const auto [x, right] = interval(x0, x1, density_x);
+    const auto [y, bottom] = interval(y0, y1, density_y);
+    return {x, y, std::max(1, right - x), std::max(1, bottom - y)};
 }
 
 LayoutKind next_layout(LayoutKind kind) {

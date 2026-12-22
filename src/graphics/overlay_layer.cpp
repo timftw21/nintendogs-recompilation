@@ -49,6 +49,7 @@ OverlayLayer::OverlayLayer(SDL_Window* window, std::function<void(float)> build,
 
 void OverlayLayer::process_event(const SDL_Event& e) {
     std::lock_guard guard(lock_);
+    if (!platform_ && (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED)) return;   // the backend lists the gamepads when it starts
     if (!platform_) init_platform();
     // SDL clipboard calls must also stay on the main thread. Only fetch text on a paste gesture.
     if (e.type == SDL_EVENT_KEY_DOWN && ((e.key.key == SDLK_V && (e.key.mod & SDL_KMOD_CTRL)) ||
@@ -58,6 +59,8 @@ void OverlayLayer::process_event(const SDL_Event& e) {
         paste_ = text ? text : "";
         SDL_free(text);
     }
+    // ImGui repeats a held key itself. The system's repeats of a key it was not given (the answer to a rebinding, one held while the overlay opened) would be a press to it.
+    if (e.type == SDL_EVENT_KEY_DOWN && e.key.repeat) return;
     ImGui_ImplSDL3_ProcessEvent(&e);
 }
 
@@ -79,6 +82,16 @@ void OverlayLayer::clear_input() {
     prepared_ = false;
 }
 
+// The look at the display's content scale, from ImGui's own defaults each time: scaling the sizes again would add up.
+void OverlayLayer::apply_scale(float scale) {
+    scale_ = std::max(scale, 1.0f);
+    ImGuiStyle& style = ImGui::GetStyle();
+    style = ImGuiStyle();
+    apply_overlay_style(scale_);
+    style.FontScaleDpi = scale_;
+    style.FontSizeBase = 17.0f;
+}
+
 void OverlayLayer::init_platform() {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -87,17 +100,14 @@ void OverlayLayer::init_platform() {
     io.LogFilename = nullptr;
     // NoMouseCursorChange: the cursor is the main thread's (on Windows a cursor change takes effect only on the window's own thread).
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NoMouseCursorChange;
-    const float scale = std::max(SDL_GetWindowDisplayScale(window_), 1.0f);
-    apply_overlay_style(scale);
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.FontScaleDpi = scale;
-    style.FontSizeBase = 17.0f;
+    apply_scale(SDL_GetWindowDisplayScale(window_));
     if (const std::filesystem::path font = system_font(); !font.empty()) io.Fonts->AddFontFromFileTTF(font.string().c_str(), 17.0f);
     else io.Fonts->AddFontDefault();
     if (!ImGui_ImplSDL3_InitForVulkan(window_)) {
         ImGui::DestroyContext();
         fail("Dear ImGui's SDL3 backend did not start");
     }
+    ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_AutoAll);   // any gamepad opens the overlay, so any of them works it
     ImGui::GetPlatformIO().Platform_SetImeDataFn = nullptr;   // play_app controls text input
     auto& platform = ImGui::GetPlatformIO();
     platform.Platform_ClipboardUserData = this;
@@ -138,6 +148,7 @@ void OverlayLayer::prepare() {
     flush_copy();
     if (!visible_() || prepared_) return;
     if (!platform_) init_platform();
+    if (const float scale = SDL_GetWindowDisplayScale(window_); scale > 0 && std::max(scale, 1.0f) != scale_) apply_scale(scale);   // the window moved to a display with another scale
     ImGui_ImplSDL3_NewFrame();
     prepared_ = true;
 }

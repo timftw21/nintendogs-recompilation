@@ -1806,6 +1806,31 @@
       "what": "Microphone scale: silence is 800h on the touch controller's AUX channel and the power-management amplifier's gain (register 3: 20, 40, 80, 160) scales the host's samples by gain / 160, full scale at 160, the converter clipping at 000h and FFFh. GBATEK gives the gain steps and the 12-bit range but no sensitivity; melonDS maps its host input straight to 12 bits (800h + sample >> 4), which equals the 160 setting here. The game sets the register to 3 (160) when it starts sampling.",
       "scenes": [],
       "where": "src/system/mic.cpp convert"
+    },
+    {
+      "what": "While POWCNT1 bit 0 is clear both LCDs are black, line by line, whatever the engines and the master brightness give, and captures are unaffected. GBATEK calls the bit the enable flag for both LCDs and does not say what they show; melonDS 1.1 ignores it. The game clears it only while it goes to sleep with the lid closed.",
+      "scenes": [],
+      "where": "src/video/ppu_reference.cpp Engine::line, src/graphics/shaders/ppu_common.glsl displayPixel and https://github.com/melonDS-emu/melonDS/blob/1.1/src/GPU.cpp#L824-L841"
+    },
+    {
+      "what": "Forced blank (DISPCNT bit 7) replaces the graphics screen by white (63, 63, 63) before display capture and master brightness, so master brightness down darkens it and a capture stores 0xFFFF; VRAM display is not blanked. Display mode zero, unlike it, stays white. GBATEK does not say; this follows melonDS 1.1. The game does not use the bit.",
+      "scenes": [],
+      "where": "src/video/ppu_reference.cpp Engine::line, src/graphics/shaders/compose.comp and https://github.com/melonDS-emu/melonDS/blob/1.1/src/GPU2D_Soft.cpp#L695-L701"
+    },
+    {
+      "what": "Mixed colours of 4x4 compressed textures (format 5, palette modes 1 and 3): both renderers cut them to 5 bits and widen every texel as (c << 1) + 1, as melonDS 1.1 does. An open melonDS pull request (2154) says the DS keeps 6 bits, mode 1 c0 + c1, mode 3 (5 c0 + 3 c1) >> 2 and (3 c0 + 5 c1) >> 2, and widens texels 0 and 1 of these modes as c << 1. It shows no capture, and GBATEK gives no precision. The difference is at most 1 of 63 per channel. The game's 3D is almost all format 5 (397 of 402 polygons at frame 5000) and 91 % of the texture blocks checked use mode 3.",
+      "scenes": [
+        "house-walk-1",
+        "house-walk-6",
+        "knock-door-2",
+        "knock-door-4"
+      ],
+      "where": "rasterizer_reference.cpp texture_lookup and render_pixel, src/graphics/shaders/r3d_common.glsl and https://github.com/melonDS-emu/melonDS/pull/2154"
+    },
+    {
+      "what": "LDM and STM with ^ (user bank) and writeback, the base in the list, on the ARM9: the base is written back by the rule for ordinary transfers (unless it is the last register). GBATEK says only that writeback should not be used with ^; melonDS 1.1 (A_LDM) does the same. The game's interrupt epilogue does it when it switches threads (ldmib r1!, {r0-r12, sp, lr}^ at 0x01ffde20): the thread's r1 becomes the context address + 0x3c. By reading the scheduler, only a thread that was itself preempted by an interrupt and is resumed there would notice; not measured.",
+      "scenes": [],
+      "where": "src/recompiler/emit_insn.cpp emit_ldm, src/cpu/cpu_exceptions.cpp and knowledge/hints/cpu_reference_exceptions.tsv ldm-user-bank-writeback"
     }
   ]
 }

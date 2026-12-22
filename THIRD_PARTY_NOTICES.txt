@@ -2,6 +2,7 @@ Third-party components
 
 The project's own code is licensed under the GNU General Public License, version 3 or (at
 your option) any later version (LICENSE). The components below keep their own licences.
+KennelSetup.exe and the installed game carry the licence texts of what they contain in licenses/.
 
 LLVM-C (from the Clang/LLVM installation the build requires; not redistributed)
   Licence:  Apache License 2.0 with LLVM Exceptions
@@ -29,12 +30,12 @@ Vulkan headers 1.4.357 (compiled in: the C headers only; the Vulkan loader is th
 
 volk 1.4.357 (compiled in)
   Pin:      third_party/volk/VERSION.txt
-  Licence:  MIT (notice at the end of volk.h)
+  Licence:  MIT: third_party/volk/LICENSE.txt (the notice at the end of volk.h)
   Used by:  src/graphics: loads the Vulkan loader and the entry points at run time (no link to vulkan-1)
 
 Vulkan Memory Allocator 3.4.0 (compiled in, header only)
   Pin:      third_party/vma/VERSION.txt
-  Licence:  MIT (notice at the top of vk_mem_alloc.h)
+  Licence:  MIT: third_party/vma/LICENSE.txt (the notice at the top of vk_mem_alloc.h)
   Used by:  src/graphics: every GPU buffer
 
 SPIR-V headers (SPIRV-Headers as in the Vulkan SDK 1.4.357.0: spirv.h, spirv.hpp11, GLSL.std.450.h; compiled in when a source includes them)
@@ -43,7 +44,7 @@ SPIR-V headers (SPIRV-Headers as in the Vulkan SDK 1.4.357.0: spirv.h, spirv.hpp
 
 stb_image 2.34 and stb_image_write 1.19 (compiled in)
   Pin:      third_party/stb/VERSION.txt (commit, sizes, SHA-256)
-  Licence:  MIT or public domain, at the user's choice; used under MIT
+  Licence:  MIT or public domain, at the user's choice; used under MIT: third_party/stb/LICENSE.txt (the notice at the end of both headers)
   Used by:  src/graphics/png.cpp: screenshots (PNG out) and the reference images of step 4 phase 3 (PNG in)
 
 glslc (the shaderc compiler of the Vulkan SDK; a build tool, not redistributed)
@@ -55,7 +56,10 @@ melonDS 1.1 (the sibling emulator: evidence, and the reference frame harness)
   Licence:  GPL-3.0
   Use 1:    read as evidence of the 3D engine's behaviour where GBATEK is silent (GPU3D.cpp and GPU3D_Soft.cpp: the clipper, the edge slopes, the interpolators, the fill rules, the
             lighting widths, the 2D engine's 3D layer blend, the bitmap sprite alpha and the colour effects' rounding in GPU2D_Soft.cpp); each place in src/video/ names the melonDS function it
-            follows. The code is written here; no melonDS code is in the repository, in nintendogs or in nintendogs-tool.
+            follows. That code is written here.
+  Use 1b:   src/system/wifi.cpp (the wireless hardware) is derived in part from melonDS 1.1's src/Wifi.cpp: the transceiver's power states, the beacon timing and the phases of a transmission,
+            rewritten for this machine's events. Copyright 2016-2025 melonDS team, GPL-3.0-or-later, the licence of this project; the file's header names the functions. It is in nintendogs and
+            nintendogs-tool. No other melonDS code is in the repository or in either program.
   Use 2:    tools/melonds-frames is a separate project that builds melonDS's core from that source and links it into its own executable, melonds-frames.exe, which writes reference frames
             (DESIGN.txt section 6). That executable is built locally, is not part of the main build, is never linked with nintendogs or nintendogs-tool and is not distributed; being
             GPL-3.0 it would be distributed with its source and licence. The harness's own files (tools/melonds-frames/*.cpp, CMakeLists.txt, Build.cmd) are part of this project.

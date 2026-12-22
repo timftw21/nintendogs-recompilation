@@ -74,14 +74,18 @@ void collect_results(VideoSystem& v, const GpuComposer::Result& result, std::str
 
 void begin_frame(Machine& m, VideoSystem& v) {
     const u8* live = m.mem.physical(phys::kVram);
-    v.dirty_pages.clear();
+    // The shadow takes a change at once, so pages the GPU was not given (their frame could not be rendered, a --survey run goes on) stay listed until it is.
+    if (v.mirror_current || !v.gpu) v.dirty_pages.clear();
+    v.mirror_current = false;
+    const auto kept = static_cast<std::ptrdiff_t>(v.dirty_pages.size());
     for (u32 p = 0; p < video::kVramBytes / kPageBytes; ++p) {
         if (v.owned(p)) continue;   // the GPU holds the newest bytes of a captured page; the guest's copy is stale (and protected)
         if (std::memcmp(live + p * kPageBytes, v.shadow.data() + p * kPageBytes, kPageBytes) == 0) continue;
         std::memcpy(v.shadow.data() + p * kPageBytes, live + p * kPageBytes, kPageBytes);
-        v.dirty_pages.push_back(p);
+        ++v.stats.dirty_pages;
+        const auto end = v.dirty_pages.begin() + kept;
+        if (std::find(v.dirty_pages.begin(), end, p) == end) v.dirty_pages.push_back(p);
     }
-    v.stats.dirty_pages += v.dirty_pages.size();
     video::FrameInput& in = *v.input;
     in.palette_versions.resize(1);
     in.oam_versions.resize(1);
@@ -339,11 +343,8 @@ void video_vblank(Machine& m) {
     for (size_t i = 0; i < versions.size(); ++i)
         if (const std::string overlap = video::build_vram_map(versions[i].data(), in.maps[i]); !overlap.empty()) in.problems.push_back(overlap);
     if (versions.size() > 1) ++v.stats.frames_with_vram_remaps;
-    for (const video::RegWrite& w : v.log)
-        if (w.line < video::kHeight && w.offset < video::kLogPowcnt1) {
-            ++v.stats.frames_with_visible_register_writes;
-            break;
-        }
+    const u32 visible_writes = video::visible_line_writes(v.log);
+    if (visible_writes) ++v.stats.frames_with_visible_register_writes;
     // VRAM written while the visible lines were drawn: the frame is composed from what it held when they began (the shadow). The line of such a write is not known, so a write that
     // the composition read is a difference the renderers cannot reproduce: with the CPU reference running (it knows which pages it read) that is a problem and stops the frame; without
     // it (the GPU alone does not report reads) it is counted as possibly read.
@@ -414,6 +415,7 @@ void video_vblank(Machine& m) {
         if (v.gpu && problems.empty()) {
             const bool readback = want_screenshot || v.check || v.hash_all;
             const GpuComposer::Result r = v.composer->render(in, frame, v.dirty_pages, readback ? &v.gpu_output : nullptr);
+            v.mirror_current = true;
             collect_results(v, r, stop_text);
             if (readback) {
                 shown = &v.gpu_output;
@@ -449,7 +451,7 @@ void video_vblank(Machine& m) {
         // One line for every VBlank: what the frame consisted of (the full state of chosen frames is in the captures next to this file).
         const u64 cmds = m.stats.geometry_commands;
         const video::ShadowCarry sc = in.polygons3d && !in.polygons3d->empty() ? video::shadow_stencil_carry(*in.polygons3d) : video::ShadowCarry{};
-        v.capture_summary_text += std::format("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", frame, m.now, cmds - v.last_gx_commands, in.polygons3d ? in.polygons3d->size() : 0, sc.polygons, v.log.size(),
+        v.capture_summary_text += std::format("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", frame, m.now, cmds - v.last_gx_commands, in.polygons3d ? in.polygons3d->size() : 0, sc.polygons, visible_writes,
                                               in.palette_versions.size(), in.oam_versions.size(), v.dirty_pages.size(), mid_changed.size(), in.capture ? 1 : 0, problems.size());
         v.last_gx_commands = cmds;
     }

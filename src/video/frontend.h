@@ -15,6 +15,9 @@ namespace ndogs::video {
 void build_line_regs(const u8 base[2][kRegBytes], const std::vector<RegWrite>& log, WindowLatch& latch, LineRegs out[2][kHeight], u32& dispcapcnt, u16 powcnt1, u8 vramcnt[9],
                      std::array<u16, kHeight>& line_power, std::vector<std::array<u8, 9>>& vramcnt_versions, u8 vramcnt_version[kHeight]);
 
+// How many 2D register writes of a log happened on the visible lines, where a write makes a per-line effect (most of a log is the VBlank before them).
+u32 visible_line_writes(const std::vector<RegWrite>& log);
+
 // The registers of the engine at the end of a frame after applying a whole log (the state the next frame's base is).
 void apply_log(u8 regs[2][kRegBytes], const std::vector<RegWrite>& log);
 

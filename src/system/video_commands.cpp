@@ -20,6 +20,7 @@
 #include "common/selftest.h"
 #include "graphics/png.h"
 #include "graphics/ppu_gpu.h"
+#include "graphics/scale_tests.h"
 #include "video/compare.h"
 #include "video/ppu_reference.h"
 #include "video/snapshot.h"
@@ -126,6 +127,40 @@ bool capture_sync_test(bool validation, JsonWriter& json) {
     json.field("lazy_and_eager_agree", results[0][0] == results[1][0] && results[0][1] == results[1][1]);
     json.end_object();
     return ok;
+}
+
+// A --survey run goes on past a frame the composers refuse. The VRAM pages that changed for that frame must still reach the GPU's mirror, with the next frame it is given.
+bool refused_frame_test(bool validation, JsonWriter& json) {
+    MachineOptions mo;
+    mo.video_gpu = mo.survey = true;
+    mo.vk_validation = validation;
+    Machine m(mo);
+    m.current_cpu = -1;
+    VideoSystem& v = *m.video;
+    u8* vram = m.mem.physical(phys::kVram);
+    auto end_frame = [&](u64 frame) {
+        m.now = frame * kCyclesPerFrame + 192 * kCyclesPerLine;
+        video_vblank(m);
+        video_end_vblank(m);
+    };
+    end_frame(0);
+    m.now = 200 * kCyclesPerLine;
+    m.io_write(*m.ctx[0], 0x04000000, 4, 0x00010007, 0);   // BG mode 7 is reserved
+    vram[0x1234] = vram[0x2000] = 0x5A;
+    m.now = kCyclesPerFrame;
+    video_scanline(m, 0);
+    end_frame(1);
+    const u64 refused = v.stats.frames_with_problems;
+    m.now = kCyclesPerFrame + 200 * kCyclesPerLine;
+    m.io_write(*m.ctx[0], 0x04000000, 4, 0x00010000, 0);
+    vram[0x2001] = vram[0x5678] = 0xA5;                    // one of the two pages again, and another
+    m.now = 2 * kCyclesPerFrame;
+    video_scanline(m, 0);
+    end_frame(2);
+    u32 where = 0;
+    const bool mirror = v.composer->mirror_equals(vram, where);
+    json.key("refused_frame").begin_object().field("frames_refused", refused).field("mirror_equals_guest_after_the_next_frame", mirror).end_object();
+    return refused == 1 && mirror;
 }
 
 // How the machine learns which pages of VRAM the CPUs wrote (knowledge/README.md, "Display capture and dirty pages"): the costs of the candidates on this host, measured.
@@ -286,6 +321,7 @@ int command_gx(const InstallPaths&, const GxOptions& options, const std::functio
     result.end_object();
 
     ok = capture_sync_test(options.vk_validation, result) && ok;
+    ok = refused_frame_test(options.vk_validation, result) && ok;
 
     {   // the 3D rasteriser: its known answers on the GPU, and the GPU against the reference on random scenes that use every feature
         u32 passed = 0, failed = 0;
@@ -308,6 +344,20 @@ int command_gx(const InstallPaths&, const GxOptions& options, const std::functio
         if (!d.first_difference.empty()) result.field("first_difference", d.first_difference);
         result.end_object().end_object();
         ok = ok && failed == 0 && d.differing_scenes == 0;
+    }
+
+    {   // the internal resolution enhancement: what the finer screens must show
+        u32 passed = 0, failed = 0;
+        std::vector<std::string> failures;
+        internal_resolution_tests(options.vk_validation, [&](std::string_view name, bool good) {
+            if (good) ++passed;
+            else ++failed, failures.emplace_back(name);
+        });
+        result.key("internal_resolution").begin_object().field("cases_passed", passed).field("cases_failed", failed);
+        result.key("failures").begin_array();
+        for (const std::string& f : failures) result.value(f);
+        result.end_array().end_object();
+        ok = ok && failed == 0;
     }
 
     result.key("snapshots").begin_array();

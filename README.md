@@ -61,13 +61,13 @@ Captured at 4× internal resolution.
 
 ### Known issues
 
-- Only the start of the game has been checked in detail. Walks, shopping, contests and Bark Mode have barely been played.
+- Only the start of the game has been checked in detail. Walks, shopping and contests have barely been played. Bark Mode has been checked with nobody in range only: there is no way yet to meet another player.
 - Voice commands depend on your microphone and its gain. The thresholds the game uses to recognise speech and blowing have not been identified yet.
 - Sound is close to the DS but not yet proven identical to it.
 
 ### What works
 
-- Startup, the logos, the kennel, choosing and buying your first puppy, and the first scenes at home. These match melonDS frame for frame at native resolution (43 of 43 reference scenes).
+- Startup, the logos, the kennel, choosing and buying your first puppy, and the first scenes at home. Of 43 reference scenes, 36 match melonDS exactly at native resolution. The other seven differ only in text about the puppy on the touch screen: which puppy the game offers depends on timing.
 - Both screens on Vulkan with vertical, horizontal, focus, single-screen and separate-window layouts, rotation and three filters.
 - The stylus by mouse, touch screen, pen or controller, and buttons by keyboard or controller, all rebindable.
 - Saving and loading. Saves are plain `.sav` files that flash carts and emulators also use, and an interrupted save never leaves a half-written file.
@@ -142,8 +142,8 @@ Press **F1**, or **Back** and **Start** together (or the **Guide** button) on a 
 - **Microphone:** the device, a live level meter, gain, noise gate, push-to-talk, the blow key and voice clips.
 - **Audio:** sound on or off, volume, the output device and latency.
 - **Controls:** keyboard and controller presets, and every DS button, the lid, blow and push-to-talk on both.
-- **Profile:** your DS owner name, birthday, favourite colour and language (applied after a restart), and the game's clock.
-- **Saves:** import or export a `.sav`. Importing keeps your current save as `nintendogs.sav.bak` and restarts the game.
+- **Profile:** your DS owner name, birthday, favourite colour and language, and the game's clock (all applied after a restart). As on a DS, moving the clock forward does not make your dogs hungry or dirty.
+- **Saves:** import or export a `.sav`. Importing keeps your current save as `nintendogs.sav.bak` (with the date in the name when there is one already) and restarts the game. To go back, import that file.
 - **Enhancements:** off by default, and all of them stay off while **Original** is on.
   - **Internal resolution:** 1× (256×192, the original), 2×, 3× or 4× (1024×768) for 3D scenes. Text, menus and other 2D graphics stay at the DS's resolution.
 - **Advanced:** live diagnostics, input recording, debug captures and restoring every default.
@@ -191,9 +191,9 @@ Teach and use a command at the same gain, because the game learns the sound as i
 
 ## Saves and bug reports
 
-The game's save is a plain 256 KiB `.sav` in `data\user\save\nintendogs.sav`, written as soon as the game finishes saving. Settings are in `data\user\settings.json`. **Back up the whole `data\user` folder.** The game's clock follows your PC's local time, as a DS shows the time where you are. **F1 → Profile** can shift it.
+The game's save is a plain 256 KiB `.sav` in `data\user\save\nintendogs.sav`, written as soon as the game finishes saving. Settings are in `data\user\settings.json`. **Back up the whole `data\user` folder.** Only one running game can use a save: a second start says that the first is still running. The game's clock follows your PC's local time, as a DS shows the time where you are. **F1 → Profile** can shift it.
 
-If the game stops or stops responding for 5 seconds, it says so and writes `data\local\reports\run.json`: attach that file to an issue. Started without a terminal (from Explorer or by double-clicking `Play.cmd`), it writes what it would print to `data\local\reports\nintendogs-stderr.txt`. Started from a terminal, it prints there as before.
+If the game cannot start or has to close, it says why. If it stops on something it cannot do yet, or stops responding for 5 seconds, it also writes `data\local\reports\run.json`: attach that file to an issue. Started without a terminal (from Explorer or by double-clicking `Play.cmd`), it writes what it would print to `data\local\reports\nintendogs-stderr.txt`. Started from a terminal, it prints there as before.
 
 F9 and F10 write into `data\local\debug`. To report a rendering bug, point the mouse at the wrong pixel and press F9: it writes a frame capture folder that `nintendogs-tool frame <folder>` reads. To report a slowdown, press F10 while it happens: it writes a `perf_*.json` report of frame times and hot spots, which you can attach to an issue. A frame capture holds pieces of the game's graphics, so never attach it; describe what you see instead.
 
@@ -216,14 +216,14 @@ The game's code is translated ahead of time into native C++23 and compiled with 
 | `selftest` | checks hashing, CRCs, decompression, the ARM/Thumb decoder, the settings and the overlay against known answers |
 | `verify`, `extract`, `census` | checks the ROM, unpacks it into `data\local` and records what the game contains in `knowledge/` |
 | `inspect arm9 <address>` | shows which image holds an address, its memory region or register, and its disassembly |
-| `recompile --stage all` | translates every reached instruction of both CPUs into C++; the next build compiles it |
+| `recompile --stage all` | translates every reached instruction of both CPUs into C++ and writes the CPU test functions; the next build compiles them (`--stage generate` writes the game alone) |
 | `cpu --smoke`, `--unicorn` | checks the translated CPU against the host and against Unicorn |
 | `run --frames n` | runs the game headless (`--script`, `--save file.sav`, `--screenshots`, `--check-video`, `--scale 1-4`, `--profile` and more) |
 | `gx --check` | checks the GPU renderer against the CPU reference renderer |
 | `compare`, `replay`, `frame` | compares screenshots, re-renders snapshots and takes captured frames apart |
 | `touch --sweep`, `sound --check`, `audio` | checks the touch calibration on every pixel, the sound mixer against melonDS's, and the microphone path |
 
-The tests in `tests\` play the game against melonDS 1.1 (`first-set.cmd`, `shared-save.cmd`) and check saving (`saves.cmd`), live input (`inject.cmd`) and sound (`sound-check.cmd`).
+The tests in `tests\` play the game against melonDS 1.1 (`first-set.cmd`, `shared-save.cmd`) and check saving (`saves.cmd`), live input (`inject.cmd`), sound (`sound-check.cmd`) and Bark Mode with nobody in range (`bark-mode.cmd <file.sav>`, which needs a save with a puppy that knows its name).
 
 ### Building Kennel Setup
 

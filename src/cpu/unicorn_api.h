@@ -47,6 +47,9 @@ inline constexpr int kRegCpsr = 3, kRegLr = 10, kRegPc = 11, kRegSp = 12, kRegSp
 
 // uc_cb_hookmem_t: called for a store before it happens.
 using MemHook = void (*)(void* engine, int type, uint64_t address, int size, int64_t value, void* user);
+// uc_cb_mmio_read_t and uc_cb_mmio_write_t: `offset` counts from the start of the mapping.
+using MmioRead = uint64_t (*)(void* engine, uint64_t offset, unsigned size, void* user);
+using MmioWrite = void (*)(void* engine, uint64_t offset, unsigned size, uint64_t value, void* user);
 
 // The exported functions the harness calls, resolved by name from the library (see unicorn_oracle.cpp). All of them are
 // plain C functions returning a uc_err (an int) except version.
@@ -62,6 +65,7 @@ struct Api {
     int (*reg_read_batch)(void* engine, const int* regs, void** values, int count);
     int (*mem_map)(void* engine, uint64_t address, uint64_t size, uint32_t perms);
     int (*mem_unmap)(void* engine, uint64_t address, uint64_t size);
+    int (*mmio_map)(void* engine, uint64_t address, uint64_t size, MmioRead read, void* read_user, MmioWrite write, void* write_user);
     int (*mem_read)(void* engine, uint64_t address, void* bytes, size_t size);
     int (*mem_write)(void* engine, uint64_t address, const void* bytes, uint64_t size);
     int (*emu_start)(void* engine, uint64_t begin, uint64_t until, uint64_t timeout, size_t count);

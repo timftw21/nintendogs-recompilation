@@ -106,9 +106,13 @@ arm7	wram	0x038063a4	0x038063e8	0x038063f0	spi	0x040001c0	SPICNT	ldrh r0, [r2]	a
 arm7	wram	0x038063a4	0x03806424	0x0380642c	spi	0x040001c0	SPICNT	ldrh r0, [r1]	ands r0, r0, #128 ; bne #-0x10	no
 arm7	wram	0x03807594	0x038075b4	0x038075c0	ipcsync	0x04000180	IPCSYNC	ldrh r0, [r1]	cmp r0, #1 ; bne #-0x14	no
 arm7	wram	0x03807594	0x038075d0	0x038075d8	ipcsync	0x04000180	IPCSYNC	ldrh r0, [r1]	cmp r0, #1 ; beq #-0x10	no
+arm7	main	0x027e85cc	0x027e85e4	0x027e8600	io	0x04808214	WIFI+0x8214	ldrh r0, [r1]	cmp r0, #0 ; bxeq lr	yes
 arm7	main	0x027e99ac	0x027e99f0	0x027e9a00,0x027e9a10	io	0x0480803c	WIFI+0x803c	ldrh r0, [r2]	cmp r0, #0 ; beq #0x4	no
+arm7	main	0x027ebc74	0x027ebc80	0x027ebc98	io	0x04808180	WIFI+0x8180	ldrh r0, [r1]	ands r0, r0, #1 ; bxeq lr	yes
+arm7	main	0x027ebca8	0x027ebcb4	0x027ebccc	io	0x0480815e	WIFI+0x815e	ldrh r0, [r1]	ands r0, r0, #1 ; bxeq lr	yes
 arm7	main	0x027ebcdc	0x027ebce4	0x027ebcec,0x027ebcf8,0x027ebd04	io	0x0480819c	WIFI+0x819c	ldrh r0, [r2]	cmp r0, #5 ; beq #-0x28	no
 arm7	main	0x027ebd14	0x027ebd64	0x027ebd6c	memory	computed address		ldr r0, [sp, #0x4]	cmp r0, #0 ; bne #-0x10	no
+arm7	main	0x027ebd88	0x027ebd94	0x027ebda8	io	0x0480819c	WIFI+0x819c	ldrh r0, [r1]	ands r0, r0, #128 ; bxne lr	yes
 arm7	main	0x027ee804	0x027eea18	0x027eea20	io	0x04808004	WIFI+0x8004	ldrh r0, [r1]	cmp r0, #0 ; bne #-0x10	no
 arm7	main	0x027f4984	0x027f4990	0x027f49a8,0x027f49b4	memory	computed address		ldr r0, [sp]	ands r0, r0, #1 ; bne #-0x2c	no
 arm7	main	0x027f4f7c	0x027f4f80	0x027f4f88	spi	0x040001c0	SPICNT	ldrh r0, [r1]	ands r0, r0, #128 ; bne #-0x10	no

@@ -52,7 +52,7 @@ int command_boot_plan(const InstallPaths& paths, JsonWriter& result) {
         std::string first_function;
         std::set<u8> widths;
     };
-    std::map<std::pair<int, u32>, SwiUse> swis;               // (cpu index, swi number)
+    std::map<std::pair<int, u32>, SwiUse> swis;               // (cpu index, what the SVC calls: hardware_names.h swi_called)
     std::map<std::pair<int, u32>, RegUse> registers;          // (cpu index, register address)
     u64 reached[2] = {0, 0}, dynamic[2] = {0, 0}, overlay_calls[2] = {0, 0};
     std::vector<std::string> order;
@@ -70,7 +70,7 @@ int command_boot_plan(const InstallPaths& paths, JsonWriter& result) {
         for (const u32 address : f->addresses) {
             const Insn& insn = analysis.x.code[f->image].at(address);
             if (insn.flow == Flow::swi) {
-                SwiUse& u = swis[{cpu, insn.swi}];
+                SwiUse& u = swis[{cpu, swi_called(insn.swi, insn.word & 0xFFFFFF)}];
                 if (u.sites++ == 0) u.first_function = where;
             }
         }
@@ -123,7 +123,7 @@ int command_boot_plan(const InstallPaths& paths, JsonWriter& result) {
         bool implemented = false;
         for (const IoReg& r : table)
             if ((r.cpus & (1u << cpu)) && address >= r.address && address < r.address + r.width && (!u.loads || r.read) && (!u.stores || r.write)) implemented = true;
-        if (cpu == 1 && address >= 0x04800000 && address < 0x04810000 && wifi_models(address)) implemented = true;
+        if (cpu == 1 && address >= 0x04800000 && address < 0x04810000 && (!u.loads || wifi_models(address, false)) && (!u.stores || wifi_models(address, true))) implemented = true;
         const std::string device = io_device_of(cpu, address);
         const std::string name = io_register_label(cpu == 0 ? Cpu::arm9 : Cpu::arm7, address);
         DeviceRow& d = devices[device];

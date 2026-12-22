@@ -191,7 +191,7 @@ int compare_pair(const CompareOptions& o, const fs::path& out, JsonWriter& resul
         char a1, a2, a3;
         if (!(values >> x >> a1 >> y >> a2 >> w >> a3 >> h) || values.peek() != EOF || a1 != ',' || a2 != ',' || a3 != ',' ||
             w <= 0 || h <= 0 || x < 0 || y < 0 || x > static_cast<int>(kW) - w || y > static_cast<int>(kH) - h)
-            fail("--rect wants x,y,w,h inside 256x192, not '{}'", o.rect);
+            fail_usage("--rect wants x,y,w,h inside 256x192, not '{}'", o.rect);
         const int W = static_cast<int>(kW), H = static_cast<int>(kH);
         masks.push_back({0, 0, 0, W, y, "outside --rect"});
         masks.push_back({0, 0, y + h, W, H - (y + h), "outside --rect"});

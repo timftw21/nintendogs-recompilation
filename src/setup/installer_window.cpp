@@ -91,7 +91,7 @@ struct Ui {
     SDL_Window* window = nullptr;
     fs::path rom, parent = default_install_parent();
     std::string notice;
-    bool close = false, play = false, cleared = false;
+    bool close = false, closing = false, play = false, cleared = false;   // closing: the window was closed while installing
     Pretend pretend = Pretend::none;
     // The file dialogs answer on another thread.
     std::mutex dialog_lock;
@@ -324,7 +324,7 @@ int run_installer_window(const fs::path& bundle, const fs::path& initial_rom) {
             SDL_Event e;
             while (SDL_PollEvent(&e)) {
                 if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-                    if (ui.installer.working()) ui.installer.cancel();   // the half-made folder is removed; the window closes once the installer has stopped
+                    if (ui.installer.working()) ui.installer.cancel(), ui.closing = true;   // the half-made folder is removed; the window closes once the installer has stopped
                     else ui.close = true;
                 } else if (e.type == SDL_EVENT_DROP_FILE && e.drop.data && !ui.installer.working()) {
                     ui.rom = utf8_path(e.drop.data);
@@ -332,6 +332,7 @@ int run_installer_window(const fs::path& bundle, const fs::path& initial_rom) {
                 }
                 layer.process_event(e);
             }
+            if (ui.closing && !ui.installer.working()) ui.close = true;
             ui.take_dialogs();
             layer.prepare();
             int pw = 0, ph = 0;

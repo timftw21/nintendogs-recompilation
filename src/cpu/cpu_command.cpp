@@ -84,6 +84,8 @@ bool check_exceptions_file(const InstallPaths& paths, JsonWriter& result) {
 
 }  // namespace
 
+bool same_emitter(const char* game, const char* tests) { return game && tests && *game && std::string_view(game) == tests; }
+
 int command_cpu(const InstallPaths& paths, const CpuOptions& options, JsonWriter& result) {
     if (!options.smoke && !options.unicorn && !options.unicorn_functions) fail("cpu needs --smoke, --unicorn or --unicorn-functions");
     CheckFilter filter;
@@ -103,8 +105,15 @@ int command_cpu(const InstallPaths& paths, const CpuOptions& options, JsonWriter
     };
     if (options.smoke) finish(run_smoke_checks(images, options.game, filter, result));
     if (options.unicorn || options.unicorn_functions) {
-        if (!options.tests) fail("the CPU tests are not built: run nintendogs-tool recompile --stage tests, then rebuild");
+        if (!options.tests) fail("the CPU tests are not built: run nintendogs-tool recompile --stage all, then rebuild");
         ok = check_exceptions_file(paths, result) && ok;
+        if (options.game) {  // a tool without the game can still check the emitter by itself
+            const bool same = same_emitter(options.game->emitted, options.tests->emitted);
+            result.key("emitter").begin_object().field("game", options.game->emitted).field("tests", options.tests->emitted).field("ok", same);
+            if (!same) result.field("error", "the CPU tests and the game were not written by the same emitter: run nintendogs-tool recompile --stage all, then rebuild");
+            result.end_object();
+            ok = ok && same;
+        }
         if (options.unicorn) finish(run_instruction_checks(images, library, *options.tests, filter, result));
         if (options.unicorn_functions) finish(run_function_checks(images, library, *options.tests, options.game, filter, result));
     }

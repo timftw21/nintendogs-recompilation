@@ -11,7 +11,7 @@ MicCapture::~MicCapture() { finish(last_update_); }
 
 void MicCapture::configure(const Config& config) {
     if (config.device != config_.device || config.enabled != config_.enabled) {
-        reopen_ = true;
+        reopen_ = "the device was changed in the settings";
         open_failed_ = false;
         next_retry_ = 0;
     }
@@ -22,7 +22,13 @@ void MicCapture::configure(const Config& config) {
 
 int MicCapture::indicator() const {
     if (open()) return 1;
-    return config_.enabled && config_.push_to_talk && game_sampling_ ? 2 : 0;
+    return config_.enabled && config_.push_to_talk && (game_sampling_ || page_shown_) ? 2 : 0;
+}
+
+void MicCapture::device_changed(const AudioDeviceChange& change) {
+    if (!audio_device_reopen(open(), config_.device, device_name_, change)) return;
+    next_retry_ = 0;   // a device that failed to open is tried at once
+    if (open()) reopen_ = change.added ? "the device chosen in the settings came back" : "the device was removed";
 }
 
 void MicCapture::open_device(double host_seconds) {
@@ -64,18 +70,22 @@ void MicCapture::close_device(double host_seconds, const char* why) {
     sec_sq_ = 0, sec_peak_ = 0, sec_n_ = 0, sec_gated_ = 0;
 }
 
-void MicCapture::update(double host_seconds, u64 game_conversions, bool ptt_held, bool paused) {
+void MicCapture::update(double host_seconds, u64 game_conversions, bool ptt_held, bool paused, bool page_shown) {
     last_update_ = host_seconds;
     if (game_conversions != last_conversions_) {
         last_conversions_ = game_conversions;
         last_sampling_seen_ = host_seconds;
     }
     game_sampling_ = !paused && host_seconds - last_sampling_seen_ <= kCloseGraceSeconds;
-    if (reopen_ && open()) close_device(host_seconds, "the device was changed in the settings");
-    reopen_ = false;
-    const bool want = config_.enabled && ((game_sampling_ && (!config_.push_to_talk || ptt_held)) || recording());
+    const bool page_left = page_shown_ && !page_shown;
+    page_shown_ = page_shown;
+    if (reopen_ && open()) close_device(host_seconds, reopen_);
+    reopen_ = nullptr;
+    const bool listened_to = game_sampling_ || page_shown_;
+    const bool want = config_.enabled && ((listened_to && (!config_.push_to_talk || ptt_held)) || recording());
     if (want && !open()) open_device(host_seconds);
-    else if (!want && open()) close_device(host_seconds, !config_.enabled ? "the microphone was turned off in the settings" : !game_sampling_ ? "the game stopped sampling" : "the push-to-talk key was released");
+    else if (!want && open())
+        close_device(host_seconds, !config_.enabled ? "the microphone was turned off in the settings" : listened_to ? "the push-to-talk key was released" : page_left ? "the settings page was left" : "the game stopped sampling");
 }
 
 void MicCapture::finish(double host_seconds) { close_device(host_seconds, "the run ended"); }

@@ -524,6 +524,36 @@ void raster_known_answer_tests(const std::string& renderer, const VideoRenderer&
         s.finish();
         run("toon shading replaces the vertex colour by the toon table's", s, [](const FrameOutput& o, Checks& c) { c.eq("toon green", pix3d(o, 128, 110), px3(0, 63, 0, 31)); });
     }
+    {
+        // A floor-like quad across the whole screen: W 1.0 along the left edge, 3.0 along the right. At pixel x the perspective factor is x * 1 / (x * 1 + (256 - x) * 3): 1/4 in the middle of the screen.
+        auto quad = [](Scene& s) {
+            s.g.cmd(0x10, {0});
+            s.g.cmd(0x16, {static_cast<u32>(kOne), 0, 0, 0, 0, static_cast<u32>(kOne), 0, 0, 0, 0, 0, static_cast<u32>(kOne), 0, 0, 0, 0});   // x, y, 0 and W = z
+            s.g.cmd(0x10, {1});
+            s.g.cmd(0x29, {(31u << 16) | 0xC0});
+            s.g.cmd(0x40, {1});
+            s.g.cmd(0x20, {0u}), s.g.vtx(-kOne, -kOne, kOne);
+            s.g.cmd(0x20, {k5Red}), s.g.vtx(3 * kOne, -3 * kOne, 3 * kOne), s.g.vtx(3 * kOne, 3 * kOne, 3 * kOne);
+            s.g.cmd(0x20, {0u}), s.g.vtx(-kOne, kOne, kOne);
+        };
+        Scene s;
+        quad(s);
+        s.finish();
+        run("vertex colours are interpolated in perspective", s, [](const FrameOutput& o, Checks& c) {
+            // 9-bit red from 0 to 511: (511 * 64) >> 8 = 127, >> 3 = 15 (a linear interpolation gives 31); at x = 192 the factor is 1/2: 255 >> 3 = 31
+            c.eq("the middle column", pix3d(o, 128, 96), px3(15, 0, 0, 31)), c.eq("three quarters across", pix3d(o, 192, 96), px3(31, 0, 0, 31));
+        });
+        Scene w;
+        w.g.swap(2);   // W-buffering for the next list
+        quad(w);
+        w.g.cmd(0x20, {k5Blue}), w.g.cmd(0x40, {1});
+        for (auto [x, y] : {std::pair{-2, -2}, {2, -2}, {2, 2}, {-2, 2}}) w.g.vtx(x * kOne, y * kOne, 2 * kOne);   // W 2.0 everywhere, over the whole screen
+        w.finish(2);
+        run("the W-buffer compares depths interpolated in perspective", w, [](const FrameOutput& o, Checks& c) {
+            // the slanted quad's W is 1 + 2 * factor: 1.71 at x = 160 (nearer; 2.25 if it were linear), 2.4 at x = 224 (farther)
+            c.eq("x = 160: the slanted quad", (pix3d(o, 160, 96) >> 16) & 0x3F, 0), c.eq("x = 224: the flat one", pix3d(o, 224, 96), px3(0, 0, 63, 31));
+        });
+    }
     if (renderer == "CPU reference") {
         // The shadow stencil's carry across scanlines is found from the polygon list alone (video/rasterizer.h ShadowCarry); the texture page reads are marked by the reference.
         const u32 mask_attr = (31u << 16) | 0xC0 | (3u << 4), shadow_attr = (31u << 16) | 0xC0 | (3u << 4) | (1u << 24), plain_attr = (31u << 16) | 0xC0;
@@ -635,6 +665,15 @@ DifferentialReport raster_differential(const VideoRenderer& a, const VideoRender
         const u32 npolys = 30 + rng.below(250);
         const bool wbuf = rng.chance(30);
         if (wbuf) g.swap(2);   // select W-buffering before building the list
+        // Most scenes are seen in perspective: with W = 1.0 at every vertex the interpolator only takes its linear path and every W-buffer depth is the same.
+        const bool perspective = rng.chance(85);
+        if (perspective) {
+            const s32 n = rng.range(0x200, 0x1200), f = n + rng.range(kOne, 40 * kOne), slope = rng.range(0x300, 0x1300);   // the near and far planes and the frustum's height over its depth
+            auto ratio = [](s64 a, s64 b) { return static_cast<u32>(static_cast<s32>(a * kOne / b)); };
+            g.cmd(0x10, {0});
+            g.cmd(0x16, {ratio(3 * kOne / 4, slope), 0, 0, 0, 0, ratio(kOne, slope), 0, 0, 0, 0, ratio(n + f, n - f), static_cast<u32>(-kOne), 0, 0, ratio(2 * static_cast<s64>(n) * f / kOne, n - f), 0});
+            g.cmd(0x10, {1});
+        }
         for (u32 i = 0; i < npolys; ++i) {
             u32 alpha = rng.chance(60) ? 31 : rng.below(32);
             const u32 mode = rng.below(4) ? 0 : rng.below(4);   // polygon mode in bits 4-5: 0 modulation, 1 decal, 2 toon/highlight, 3 shadow
@@ -644,6 +683,10 @@ DifferentialReport raster_differential(const VideoRenderer& a, const VideoRender
                 if (rng.chance(40)) { attr = (attr & ~0x3F000000u) | (1u << 4) | (1u << 5) | (alpha ? 0 : (1u << 16)); }
             }
             g.cmd(0x29, {attr});
+            if (perspective && (i == 0 || rng.chance(40))) {   // somewhere in front of the eye
+                g.cmd(0x15);
+                g.cmd(0x1C, {static_cast<u32>(rng.range(-kOne * 3 / 2, kOne * 3 / 2)), static_cast<u32>(rng.range(-kOne * 3 / 2, kOne * 3 / 2)), static_cast<u32>(-rng.range(kOne / 2, 8 * kOne))});
+            }
             if (tex && rng.chance(70)) {
                 const u32 fmt = 1 + rng.below(7);
                 const u32 sizes = rng.below(8) | (rng.below(8) << 3);

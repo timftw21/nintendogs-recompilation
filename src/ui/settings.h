@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "common/bytes.h"
 #include "ui/buttons.h"
@@ -92,7 +93,7 @@ inline int effective_render_scale(const Settings& s) { return s.original ? 1 : s
 const char* profile_colour_name(int colour);
 u32 profile_colour_rgb(int colour);
 const char* profile_language_name(int language);
-// The settings that differ between `a` and `b` in a way that needs the game restarted to take effect (the owner profile): empty when none.
+// The settings that differ between `a` and `b` in a way that needs the game restarted to take effect (the owner profile, and the clock, which a DS's owner sets while no game runs): empty when none.
 std::string restart_reason(const Settings& running, const Settings& wanted);
 // UTF-8 to the firmware's UTF-16 (at most `limit` characters; what cannot be shown becomes '?').
 std::u16string utf16_nickname(const std::string& utf8, size_t limit);
@@ -104,10 +105,13 @@ std::string pad_names_for(const Settings& settings, DsButton button);
 std::string default_key_names(const std::string& keyboard_layout, DsButton button);
 // The key names that drive `button` now (the override or the preset).
 std::string key_names_for(const Settings& settings, DsButton button);
+// The names in a binding (keys or gamepad buttons, comma separated). The two keys with a comma in their own name ("," and "Keypad ,") are bound alone.
+std::vector<std::string> binding_names(const std::string& list);
 
 std::string settings_to_json(const Settings& settings);
-Settings settings_from_json(std::string_view text);
-Settings settings_load(const std::filesystem::path& file);   // missing file: the defaults
+// `notice`: what was changed to make a value usable that was good when it was written (the clock offset, whose limits move with the clock), for the player; untouched when nothing was.
+Settings settings_from_json(std::string_view text, std::string* notice = nullptr);
+Settings settings_load(const std::filesystem::path& file, std::string* notice = nullptr);   // missing file: the defaults
 void settings_save(const std::filesystem::path& file, const Settings& settings);   // atomic (a temporary file moved over it)
 
 const char* cursor_name(CursorStyle style);

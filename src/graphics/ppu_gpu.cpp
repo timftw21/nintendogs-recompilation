@@ -67,6 +67,10 @@ constexpr u32 kRbFlags = 0, kRbOut = kFlagBytes, kRbVram = kRbOut + kOutBytes, k
 
 constexpr u64 kWaitMs = 10000;   // no GPU wait is longer
 
+// Where the game draws 3D on both screens it draws one screen's a frame and captures it, and the other engine shows the capture in the next frame. Captures are native (the game may read them), so
+// finer 3D would alternate with them on both screens 30 times a second. The 3D stays native from the first capture that holds it until this many frames after the last.
+constexpr u32 kCaptureHold = 8;
+
 // A polygon as the shaders read it (graphics/shaders/r3d_common.glsl): 112 words. At an internal resolution `scale` above 1 the vertices are placed on the finer grid from their
 // sub-pixel positions, and the top and bottom vertex and Y bounds are found again there with the geometry engine's rules (video/geometry.cpp submit_polygon).
 void pack_polygon(const gx::Polygon& p, u32* w, u32 scale) {
@@ -102,7 +106,7 @@ void pack_polygon(const gx::Polygon& p, u32* w, u32 scale) {
 struct PushConstants {
     u32 dispcapcnt, capture, has_mmem, first_line, scale;
 };
-constexpr u32 kBindings = 18;
+constexpr u32 kBindings = kComposerStorageBuffers;
 
 void full_barrier(VkCommandBuffer cmd) {
     VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
@@ -168,6 +172,8 @@ struct GpuComposer::Impl {
     Buffer r3d_color, r3d_depth, r3d_attr, r3d_out_hi, r3d_polys, r3d_regs, r3d_out, upscale_info, hi_screens;
     std::shared_ptr<const std::vector<gx::Polygon>> uploaded_polys;   // the list the device holds (identity: a new swap is a new list)
     u32 uploaded_scale = 0;                                            // the internal resolution it was packed for
+    u32 capture_hold = 0;                                              // frames for which 3D stays native after a capture of it (kCaptureHold)
+    u32 last_scale = 1;                                                // the internal resolution of the last frame (read_finer_screens)
     u64 polygon_uploads = 0, frames_3d = 0, frames_3d_submitted = 0, polygons_drawn = 0, polygons_max = 0;
     std::vector<float> gpu3d_ms;
     Slot slots[2];
@@ -197,6 +203,8 @@ struct GpuComposer::Impl {
     // Collects a finished slot's results (its fence has been waited for).
     void collect(Slot& s, Result& r);
     void submit(Slot& s);
+    // Waits for everything submitted and copies bytes of a device buffer into a host one (outside a frame).
+    void copy_out(const Buffer& from, VkDeviceSize offset, VkDeviceSize size, const Buffer& to, const char* what);
 };
 
 GpuComposer::Impl::~Impl() {
@@ -483,7 +491,12 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
     const bool uses3d = video::frame_uses_3d(in);
     s.had_3d = uses3d;
     // The internal resolution enhancement applies to frames that draw 3D (the presenter is told each frame's scale).
-    const u32 scale = !uses3d ? 1 : g.ring ? std::clamp<u32>(g.ring->render_scale(), 1, g.max_scale) : g.fixed_scale;
+    const bool captures3d = uses3d && in.capture && ((in.dispcapcnt >> 29) & 3) != 1;   // mode 1 takes source B alone
+    const bool native = captures3d || g.capture_hold != 0;
+    if (captures3d) g.capture_hold = kCaptureHold;
+    else if (g.capture_hold) --g.capture_hold;
+    const u32 scale = !uses3d || native ? 1 : g.ring ? std::clamp<u32>(g.ring->render_scale(), 1, g.max_scale) : g.fixed_scale;
+    g.last_scale = scale;
     bool upload_polys = false;
     u32 poly_count = 0;
     if (uses3d) {
@@ -696,19 +709,15 @@ GpuComposer::Result GpuComposer::render(const video::FrameInput& in, u64 frame, 
 
 void GpuComposer::set_present_ring(PresentRing* ring) { impl_->ring = ring; }
 
-void GpuComposer::read_vram(u32 offset, u32 size, u8* destination) {
-    Impl& g = *impl_;
-    if (static_cast<u64>(offset) + size > video::kVramBytes) fail("read_vram: 0x{:x}+0x{:x} is outside VRAM", offset, size);
-    if (!size) return;
-    if (!destination) fail("read_vram: missing destination");
-    VkCommandBuffer cmd = g.util_cmd;
+void GpuComposer::Impl::copy_out(const Buffer& from, VkDeviceSize offset, VkDeviceSize size, const Buffer& to, const char* what) {
+    VkCommandBuffer cmd = util_cmd;
     vk_check(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer");
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vk_check(vkBeginCommandBuffer(cmd, &bi), "vkBeginCommandBuffer");
     full_barrier(cmd);
     VkBufferCopy c{offset, 0, size};
-    vkCmdCopyBuffer(cmd, g.vram.buffer, g.util_readback.buffer, 1, &c);
+    vkCmdCopyBuffer(cmd, from.buffer, to.buffer, 1, &c);
     host_barrier(cmd);
     vk_check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -717,13 +726,39 @@ void GpuComposer::read_vram(u32 offset, u32 size, u8* destination) {
     VkResult submitted;
     {
         QueueGuard lock(QueueUser::composer);
-        submitted = vkQueueSubmit(vk().queue, 1, &si, g.util_fence);
+        submitted = vkQueueSubmit(vk().queue, 1, &si, util_fence);
     }
     vk_check(submitted, "vkQueueSubmit");
-    vk_wait_fence(g.util_fence, kWaitMs, "reading back VRAM");
-    vk_check(vkResetFences(vk().device, 1, &g.util_fence), "vkResetFences");
-    vk_check(vmaInvalidateAllocation(vk().vma, g.util_readback.allocation, 0, VK_WHOLE_SIZE), "vmaInvalidateAllocation");
+    vk_wait_fence(util_fence, kWaitMs, what);
+    vk_check(vkResetFences(vk().device, 1, &util_fence), "vkResetFences");
+    vk_check(vmaInvalidateAllocation(vk().vma, to.allocation, 0, VK_WHOLE_SIZE), "vmaInvalidateAllocation");
+}
+
+void GpuComposer::read_vram(u32 offset, u32 size, u8* destination) {
+    Impl& g = *impl_;
+    if (static_cast<u64>(offset) + size > video::kVramBytes) fail("read_vram: 0x{:x}+0x{:x} is outside VRAM", offset, size);
+    if (!size) return;
+    if (!destination) fail("read_vram: missing destination");
+    g.copy_out(g.vram, offset, size, g.util_readback, "reading back VRAM");
     std::memcpy(destination, g.util_readback.mapped, size);
+}
+
+u32 GpuComposer::read_finer_screens(std::vector<u32>& screens) {
+    Impl& g = *impl_;
+    screens.clear();
+    if (g.last_scale == 1) return 1;
+    const VkDeviceSize bytes = PresentRing::scaled_bytes(g.last_scale);
+    Buffer host = create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, BufferKind::readback, "finer screens readback");
+    try {
+        g.copy_out(g.hi_screens, 0, bytes, host, "reading back the finer screens");
+        const u32* words = static_cast<const u32*>(host.mapped);
+        screens.assign(words, words + bytes / 4);
+    } catch (...) {
+        destroy_buffer(host);
+        throw;
+    }
+    destroy_buffer(host);
+    return g.last_scale;
 }
 
 void GpuComposer::write_vram(u32 offset, u32 size, const u8* source) {

@@ -12,6 +12,7 @@
 namespace ndogs {
 
 struct PlayArgs {
+    fs::path started_in;                // the folder the player started the program in: relative file names among the arguments start from it (play.cpp makes them whole), and a restart goes back to it
     // Script mode (deterministic, for tests): the input script drives the machine as `nintendogs-tool run --script` does, the run is not paced, every frame is presented and recorded,
     // and the process ends when the frames are done.
     std::string script;                 // --script

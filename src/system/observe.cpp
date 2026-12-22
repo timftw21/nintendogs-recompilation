@@ -4,6 +4,7 @@
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <print>
 
 #include "common/file.h"
 #include "common/sha256.h"
@@ -260,7 +261,7 @@ void Machine::configure_observer() {
         else {
             bool valid;
             const u64 frame = parse_number(token, &valid);
-            if (!valid || !frame) fail("--snapshot: '{}' is neither a frame number (from 1) nor first-display nor first-swap", token);
+            if (!valid || !frame) fail_usage("--snapshot: '{}' is neither a frame number (from 1) nor first-display nor first-swap", token);
             o.snapshot_frames.push_back(frame);
         }
     }
@@ -388,18 +389,22 @@ void observe_vblank(Machine& m) {
             video_sync_captures(m);   // a display capture the game has not read back yet is in VRAM as the capture made it
             const std::filesystem::path saved = o.snapshot_dir;
             o.snapshot_dir = m.options.debug_dir;
-            snapshot_write(m, "f9");
-            o.snapshot_dir = saved;
-            if (m.options.debug_pixel) {
-                const s32 px = m.options.debug_pixel->load(std::memory_order_relaxed);
+            u32 written = static_cast<u32>(f & 0x7FFFFFFF);
+            try {
+                snapshot_write(m, "f9");
+                const s32 px = m.options.debug_pixel ? m.options.debug_pixel->load(std::memory_order_relaxed) : -1;
                 if (px >= 0) {
                     const std::string text = std::format("screen\tx\ty\n{}\t{}\t{}\n", (px >> 16) ? "bottom" : "top", px & 0xFF, (px >> 8) & 0xFF);
                     write_text(m.options.debug_dir / std::format("frame_{:06}_f9", f) / "pixel.tsv", text);
                 }
+            } catch (const std::exception& e) {   // a full disk: the player's game goes on
+                std::println(stderr, "frame capture: NOT written: {}", e.what());
+                written = 0;
             }
+            o.snapshot_dir = saved;
             o.debug_tracking = false;
             if (!o.snapshots_asked) o.snapshots = false;
-            request->store(0x80000000u | static_cast<u32>(f & 0x7FFFFFFF), std::memory_order_release);   // done: the frame it was written for
+            request->store(0x80000000u | written, std::memory_order_release);   // done: the frame it was written for, 0 when it could not be
         }
     }
 

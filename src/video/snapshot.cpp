@@ -97,6 +97,7 @@ LoadedSnapshot load_video_snapshot(const std::filesystem::path& dir) {
     std::memcpy(base[1], b.data(), kRegBytes);
     const auto log = display_writes(dir);
     out.log_writes = static_cast<u32>(log.size());
+    out.visible_writes = visible_line_writes(log);
     WindowLatch latch;
     latch.active[0] = state[44], latch.active[1] = state[45];
     u8 vramcnt[9];

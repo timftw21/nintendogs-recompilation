@@ -875,6 +875,21 @@ std::vector<Case> window_cases() {
     return v;
 }
 
+// A red bar over the columns [x0, x1) of every line of the 3D image, on a blue clear plane of the given alpha: the polygon as the geometry engine hands it over.
+void bar3d(Fixture& f, s32 x0, s32 x1, u32 clear_alpha) {
+    gx::Polygon p;
+    p.attr = 31u << 16, p.nverts = 4, p.vtop = 0, p.vbot = 2, p.ybot = 192, p.xtop = x0, p.xbot = x1, p.facing_view = true;
+    const s32 corner[4][2] = {{x0, 0}, {x0, 192}, {x1, 192}, {x1, 0}};
+    for (int i = 0; i < 4; ++i) p.v[i].x = corner[i][0], p.v[i].y = corner[i][1], p.v[i].hx = corner[i][0] * 16, p.v[i].hy = corner[i][1] * 16, p.v[i].r = 511, p.v[i].w = 0x1000;
+    f.in.polygons3d = std::make_shared<const std::vector<gx::Polygon>>(1, p);
+    f.in.regs3d.clear1 = kBlue | (clear_alpha << 16);
+}
+// BG0HOFS, the bar's first column in the 3D image and on the screen, and the screen's columns [first, last] that show the image.
+struct Scroll3D {
+    u32 hofs, bar, bar_at, first, last;
+};
+constexpr Scroll3D kScroll3D[] = {{64, 100, 36, 0, 191}, {320, 10, 202, 192, 255}, {511, 100, 101, 1, 255}};
+
 std::vector<Case> effect_cases() {
     std::vector<Case> v;
     // BLDCNT: bits 0-5 first targets (BG0-3, OBJ, backdrop), 6-7 effect (1 alpha, 2 brighter, 3 darker), 8-13 second targets; BLDALPHA: EVA 0-4, EVB 8-12; BLDY: EVY.
@@ -1003,6 +1018,47 @@ std::vector<Case> effect_cases() {
                      f.bgpal(0, 0, kRed);
                  },
                  [](const Fixture&, const FrameOutput& o, Checks& c) { EXPECT_PX(o, 0, 5, 5, 0xFFFFFFFFu); }});
+    // Unlike display mode 0 the blanked screen is a graphics screen, white (63) instead of its layers: the master brightness applies to it.
+    v.push_back({"forced blank hides every layer and is darkened by the master brightness",
+                 [](Fixture& f) {
+                     for (int e = 0; e < 2; ++e) {
+                         f.dispcnt(e, kGraphics | 0x80 | kBg0 | kObjOn | kObj1d);
+                         f.all(e, kLwBgcnt, 1 << 8);
+                         f.bgpal(e, 1, kRed);
+                         f.objpal(e, 2, kGreen);
+                         f.solid4(e == 0 ? kBgA : kBgB, 0, 0, 1);
+                         f.solid4(e == 0 ? kObjA : kObjB, 0, 1, 2);
+                         f.oam(e, 0, 10, 20, 1);
+                         f.lines(e, kLwMasterBright, 8, 16, (2u << 14) | 8);
+                         f.lines(e, kLwMasterBright, 16, kHeight, (2u << 14) | 16);
+                     }
+                 },
+                 [](const Fixture&, const FrameOutput& o, Checks& c) {
+                     for (int e = 0; e < 2; ++e) {
+                         EXPECT_PX(o, e, 22, 5, 0xFFFFFFFFu);
+                         EXPECT_PX(o, e, 22, 12, px6(31, 31, 31));   // 63 - (63 * 8 + 15 >> 4)
+                         EXPECT_PX(o, e, 22, 17, kPxBlack);
+                     }
+                 }});
+    v.push_back({"both LCDs are black on the lines where POWCNT1 bit 0 is clear",
+                 [](Fixture& f) {
+                     for (u32 y = 6; y < 9; ++y) f.in.powcnt1[y] = 0x820E;
+                     f.in.powcnt1[8] = 0x000E;                                // engine B off too, and the screens the other way round
+                     f.bgpal(0, 0, kBlue);
+                     f.bgpal(1, 0, kRed);
+                     f.lines(0, kLwDispcnt, 7, 8, 0);                         // display mode 0 is white, but not on a dark LCD
+                     f.all(0, kLwMasterBright, (1u << 14) | 16);
+                 },
+                 [](const Fixture&, const FrameOutput& o, Checks& c) {
+                     EXPECT_PX(o, 0, 5, 5, 0xFFFFFFFFu);
+                     EXPECT_PX(o, 1, 5, 5, kPxRed);
+                     for (u32 y = 6; y < 9; ++y) {
+                         EXPECT_PX(o, 0, 5, y, kPxBlack);
+                         EXPECT_PX(o, 1, 5, y, kPxBlack);
+                     }
+                     EXPECT_PX(o, 0, 5, 9, 0xFFFFFFFFu);
+                     EXPECT_PX(o, 1, 5, 9, kPxRed);
+                 }});
     for (u32 bank = 0; bank < 4; ++bank) {
         v.push_back({std::format("display mode 2 shows bank {} as a 256x192 direct-colour bitmap", "ABCD"[bank]),
                      [=](Fixture& f) {
@@ -1067,6 +1123,39 @@ std::vector<Case> effect_cases() {
                  [](const Fixture&, const FrameOutput& o, Checks& c) {
                      // 3D red (63,0,0) over 2D blue (0,0,62): eva = 16, evb = 16: red (63 * 16 + 16) >> 5 = 32, blue (62 * 16 + 16) >> 5 = 31
                      EXPECT_PX(o, 0, 100, 100, px6(32, 0, 31));
+                 }});
+    // BG0HOFS moves the 3D layer left through 512 columns: the image, then 256 transparent ones (GBATEK, DS 3D Final 2D Output).
+    for (const Scroll3D& s : kScroll3D)
+        v.push_back({std::format("the 3D layer scrolled by BG0HOFS {}", s.hofs),
+                     [=](Fixture& f) {
+                         f.dispcnt(0, kGraphics | kBg0 | 8);
+                         f.all(0, kLwBgOfs, s.hofs | (77u << 16));   // BG0VOFS does nothing to it
+                         f.bgpal(0, 0, kYellow);
+                         bar3d(f, static_cast<s32>(s.bar), static_cast<s32>(s.bar) + 10, 31);
+                     },
+                     [=](const Fixture&, const FrameOutput& o, Checks& c) {
+                         for (u32 x = 0; x < kWidth; ++x) EXPECT_PX(o, 0, x, 50, x < s.first || x > s.last ? kPxYellow : x >= s.bar_at && x < s.bar_at + 10 ? px6(63, 0, 0) : px6(0, 0, 63));
+                     }});
+    v.push_back({"the scrolled 3D layer blends by its own alpha and the window cuts it by screen columns",
+                 [](Fixture& f) {
+                     f.dispcnt(0, kGraphics | kBg0 | kBg1 | 8 | 0x2000);
+                     f.all(0, kLwBgcnt, 0);
+                     f.all(0, kLwBgcnt + 1, 1 | (1 << 2) | (2 << 8));
+                     f.all(0, kLwBgOfs, 64);
+                     f.bgpal(0, 2, kGreen);
+                     f.solid4(kBgA, 0x4000, 0, 2);
+                     f.all(0, kLwBld, 2u << 8);
+                     f.all(0, kLwWin01H, 100);                      // window 0: columns 0-99, on every line, without BG0
+                     f.all(0, kLwWinInOut, 0x3Eu | (0x3Fu << 16));
+                     f.all(0, kLwWinLatch, 1);
+                     bar3d(f, 200, 210, 15);
+                 },
+                 [](const Fixture&, const FrameOutput& o, Checks& c) {
+                     EXPECT_PX(o, 0, 99, 50, kPxGreen);
+                     EXPECT_PX(o, 0, 100, 50, px6(0, 31, 32));   // blue 63 and green 62 by 16/32 each, as in the case above
+                     EXPECT_PX(o, 0, 136, 50, px6(63, 0, 0));    // the opaque bar, from column 200 of the image
+                     EXPECT_PX(o, 0, 191, 50, px6(0, 31, 32));
+                     EXPECT_PX(o, 0, 192, 50, kPxGreen);
                  }});
     v.push_back({"engine B has two display modes and no 3D layer",
                  [](Fixture& f) {
@@ -1187,6 +1276,20 @@ std::vector<Case> capture_cases() {
                      if (o.vram_after_capture.empty()) return c.yes("the result is returned", false);
                      c.eq("captured word", word(o, 3, 0), 0x83E0);
                  }});
+    v.push_back({"capture of a forced blank screen stores white, on dark LCDs too",
+                 [](Fixture& f) {
+                     capture_setup(f, 16 | kD | (3u << 20));
+                     f.lines(0, kLwDispcnt, 10, 20, kGraphics | 0x80);
+                     f.all(0, kLwMasterBright, (2u << 14) | 16);
+                     for (u32 y = 15; y < 30; ++y) f.in.powcnt1[y] = 0x820E;
+                 },
+                 [](const Fixture&, const FrameOutput& o, Checks& c) {
+                     if (o.vram_after_capture.empty()) return c.yes("the result is returned", false);
+                     c.eq("line 9", word(o, 3, 9 * 512), 0x83E0);
+                     c.eq("line 10, blanked", word(o, 3, 10 * 512), 0xFFFF);
+                     c.eq("line 19, blanked, the LCDs off", word(o, 3, 19 * 512), 0xFFFF);
+                     c.eq("line 20, the LCDs off", word(o, 3, 20 * 512), 0x83E0);
+                 }});
     v.push_back({"capture into a bank that is not allocated to the LCDC is refused",
                  [](Fixture& f) {
                      capture_setup(f, kD | (3u << 20));
@@ -1212,6 +1315,18 @@ std::vector<Case> capture_cases() {
                      if (o.vram_after_capture.empty()) return c.yes("the result is returned", false);
                      c.eq("captured word", word(o, 3, 0), 0x7C00u);
                  }});
+    for (const Scroll3D& s : kScroll3D)
+        v.push_back({std::format("capture of the 3D screen scrolled by BG0HOFS {}", s.hofs),
+                     [=](Fixture& f) {
+                         capture_setup(f, 16 | kD | (3u << 20) | (1u << 24));
+                         f.all(0, kLwBgOfs, s.hofs);
+                         bar3d(f, static_cast<s32>(s.bar), static_cast<s32>(s.bar) + 10, 31);
+                     },
+                     [=](const Fixture&, const FrameOutput& o, Checks& c) {
+                         if (o.vram_after_capture.empty()) return c.yes("the result is returned", false);
+                         for (u32 x = 0; x < kWidth; ++x)
+                             c.eq(std::format("captured column {}", x), word(o, 3, (50 * 256 + x) * 2), x < s.first || x > s.last ? 0u : x >= s.bar_at && x < s.bar_at + 10 ? 0x801Fu : 0xFC00u);
+                     }});
     v.push_back({"capture 128x128 packs lines and ignores the VRAM read offset in VRAM display mode",
                  [](Fixture& f) {
                      capture_setup(f, kD | (1u << 29) | (1u << 26));
@@ -1386,6 +1501,17 @@ void video_frontend_tests(const CheckFn& check) {
         b.put(0, kMasterBright, 2, 0x4010);
         b.run();
         check(name("scroll registers keep 9 bits, BLDY 5 bits"), b.line(0, 0).w[kLwBgOfs] == (0x1FFu | (0x1FFu << 16)) && b.line(0, 0).w[kLwBldy] == 0x1F && b.line(0, 0).w[kLwMasterBright] == 0x4010);
+    }
+    {
+        const std::vector<RegWrite> log = {{192, kDispcnt, 4, 0, 0, 0}, {262, 0x1000 + kBldy, 1, 0, 0, 0}, {0, kWin0h, 2, 0, 0, 0}, {65, kLogPowcnt1, 2, 0, 0, 0x020F}, {191, 0x1000 + kWin0h, 2, 0, 0, 0}};
+        check(name("only the 2D register writes on lines 0-191 count as visible"), visible_line_writes(log) == 2);
+    }
+    {
+        FrameInput in;
+        in.line[0][7].w[kLwBgOfs] = 511u | (3u << 16);
+        in.line[0][8].w[kLwBgOfs] = 320;
+        check(name("BG0HOFS gives the column of the 3D image under a screen column, line by line"), column_3d(in, 200, 6) == 200 && column_3d(in, 0, 7) == 511 && column_3d(in, 1, 7) == 0 &&
+                                                                                                        column_3d(in, 191, 8) == 511 && column_3d(in, 192, 8) == 0);
     }
     // ---- the affine reference points (GBATEK, DS 2D Engine: internal registers reloaded at VBlank and by writes, advanced by PB and PD each visible line)
     {

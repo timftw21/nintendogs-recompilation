@@ -33,9 +33,11 @@ void write_user_settings(std::vector<u8>& f, u32 base, const OwnerProfile& p, u1
     f[base + 0x63] = kTouchCalibration.screen_y2;
     put16(f, base + 0x64, p.language & 7);  // language, with every flag clear
     f[base + 0x66] = 0;                     // year 2000 (the RTC supplies the date)
-    const u32 offset = p.rtc_offset_seconds;
-    std::memcpy(&f[base + 0x68], &offset, 4);
-    std::memset(&f[base + 0x6C], 0xFF, 4);  // unused
+    // The seconds by which the owner has moved the clock, all changes together (GBATEK). The game reads all 8 bytes (0x02080d64), keeps them with every time it stores and takes what they have grown
+    // by since then out of the time that has passed (0x020cd01c), so that a clock moved forward does not age the dogs. The upper four are FFh on a DS whose clock was never moved, and in every
+    // save so far: the number counts from there, and a clock moved back borrows from them.
+    const u64 moved = 0xFFFFFFFF'00000000 + static_cast<u64>(p.rtc_offset_seconds);
+    std::memcpy(&f[base + 0x68], &moved, 8);
     put16(f, base + 0x70, counter);
     put16(f, base + 0x72, crc(0xFFFF, f, base, 0x70));
     // The extended data: the supported-language mask and the extended language, CRC at 0xFE.

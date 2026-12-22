@@ -23,6 +23,16 @@ NDOGS_API u32 io_read(Context& c, u32 address, u32 width, u32 pc);
 NDOGS_API void io_write(Context& c, u32 address, u32 width, u32 value, u32 pc);
 [[noreturn]] NDOGS_API void io_unhandled(Context& c, u32 address, u32 width, bool write, u32 value, u32 pc);
 
+#ifndef NDOGS_MODULE
+// The CPU checks run translated code without a machine: while a handler is set, I/O goes to it instead of stopping the run.
+struct IoHandler {
+    virtual ~IoHandler() = default;
+    virtual u32 read(u32 address, u32 width) = 0;
+    virtual void write(u32 address, u32 width, u32 value) = 0;
+};
+void io_set_handler(IoHandler* handler);  // null: stop again
+#endif
+
 // A block can straddle the I/O boundary. Its slow path classifies each aligned word separately.
 NDOGS_API u32 block_read(Context& c, u32 address, u32 pc);
 NDOGS_API void block_write(Context& c, u32 address, u32 value, u32 pc);

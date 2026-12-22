@@ -1,12 +1,26 @@
 // Known-answer tests of the sound hardware (audio/spu.cpp) from GBATEK "DS Sound": the volume, panning and master arithmetic, the start delays, the one-shot end, PSG duty, the noise counter,
 // IMA-ADPCM, the capture units with their rounding rule, the output selections and the 10-bit clipping. Every expected value is worked out here from the documented formulas, never by running the
-// code under test twice.
+// code under test twice. After it, the way from the mixer to the host and from the host's microphone to the game, without a device: the sink's level, the output ring, the choice of a device and
+// the clips' WAV headers.
 
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
 #include <format>
+#include <memory>
 #include <vector>
 
+#include "common/file.h"
 #include "common/selftest.h"
 #include "audio/spu.h"
+#include "cpu/arena.h"
+#include "system/audio_wav.h"
+#include "system/devices.h"
+#include "system/machine.h"
+#include "system/sound_log.h"
+#include "ui/audio_device.h"
+#include "ui/audio_ring.h"
+#include "ui/mic_capture.h"
 
 namespace ndogs {
 
@@ -40,6 +54,245 @@ void setup(Spu& s, int channel, u32 cnt, u32 words, u16 reload = 0x10000 - 512, 
 
 constexpr u32 kPcm8 = 0u << 29, kAdpcm = 2u << 29, kPsg = 3u << 29, kOneShot = 2u << 27, kLoop = 1u << 27, kStart = 0x80000000u;
 constexpr u32 pan(u32 p) { return p << 16; }
+
+// ---- the level the sink gets while the SDK switches the sound off and on (the lid): SOUNDBIAS goes to 0, the speakers off, on again, SOUNDBIAS back to 200h
+void sink_level_selftests(const CheckFn& check) {
+    struct Heard final : AudioSink {
+        std::vector<u16> left;
+        void push(u16 l, u16) override { left.push_back(l); }
+        void idle(u64 steps, u16 l, u16) override { left.insert(left.end(), static_cast<size_t>(steps), l); }
+        bool needs_every_step() const override { return true; }
+    };
+    Machine m{MachineOptions{}};
+    m.current_cpu = -1;
+    auto w = [&](u32 address, u32 width, u32 value) { m.io_write(*m.ctx[1], address, width, value, 0); };
+    auto step = [&] {
+        m.now += 1024;
+        sound_event(m, m.now);
+    };
+    Heard heard;
+    std::vector<SoundLogRecord> log;
+    w(0x04000304, 2, 1);
+    sound_set_log(m, &log);
+    sound_set_sink(m, &heard);
+    for (int level = 0x200; level >= 0; level -= 32) w(0x04000504, 2, static_cast<u32>(level)), step();
+    w(0x04000304, 2, 0);
+    step();
+    w(0x04000304, 2, 1);
+    for (int level = 0; level <= 0x200; level += 32) step(), w(0x04000504, 2, static_cast<u32>(level));
+    step();
+    u32 lowest = 0x3FF;
+    for (const SoundLogRecord& r : log)
+        if (r.kind() == kLogOutput) lowest = std::min(lowest, r.a);
+    check("sound: the SOUNDBIAS ramps around the speakers' switch are silent at the sink (every sample 200h), while the DAC level itself goes to 0 in the log",
+          heard.left.size() >= 36 && std::ranges::all_of(heard.left, [](u16 v) { return v == 0x200; }) && lowest == 0);
+    // 4000h at volume 127, pan 64 and master 127 is 80h above the middle (worked out above), at any bias.
+    std::memset(arena_ptr(Cpu::arm7, 0x02000000), 0x40, 0x40);
+    w(0x04000504, 2, 0x180);
+    w(0x04000500, 2, 0x8000 | 127);
+    w(0x04000404, 4, 0x02000000);
+    w(0x04000408, 2, 0x10000 - 512);
+    w(0x0400040A, 2, 0);
+    w(0x0400040C, 4, 4);
+    w(0x04000400, 4, kStart | kLoop | kPcm8 | pan(64) | 127);
+    for (int i = 0; i < 3; ++i) step();
+    check(std::format("sound: with SOUNDBIAS at 180h the DAC gets 200h and the sink 280h, as at the usual bias ({:x}, {:x})", log.back().a, heard.left.back()), log.back().a == 0x200 && heard.left.back() == 0x280);
+    sound_set_sink(m, nullptr);
+    sound_set_log(m, nullptr);
+}
+
+// ---- the output ring: a producer at 32,728 frames a second, a device that takes 10 ms at a time, and a stall of either. Frames are numbered, so the difference of the newest and the last played
+// is the latency.
+struct RingRun {
+    AudioRing ring;
+    u32 written = 0, played = 0;
+    double owed = 0;
+    void produce(int ms) {
+        const u32 until = static_cast<u32>(ms * 32.728) + 1;
+        while (written < until) ring.write(++written);
+    }
+    void pull() {
+        ring.begin(false);
+        owed += 327.28 * ring.ratio();
+        std::vector<u32> out(static_cast<size_t>(owed));
+        owed -= static_cast<double>(out.size());
+        ring.read(out.data(), static_cast<u32>(out.size()));
+        ring.end();
+        if (out.back()) played = out.back();
+    }
+    double latency_ms() const { return (written - played) / 32.728; }
+};
+
+void ring_selftests(const CheckFn& check) {
+    {
+        RingRun r;
+        r.ring.set_target(1963);   // 60 ms
+        for (int ms = 0; ms < 10000; ++ms) {
+            if (ms % 17 == 0) r.produce(ms);   // a whole frame at once
+            const int beat = ms % 1000;
+            if (ms % 10 == 0 && (beat < 500 || beat >= 530)) r.pull();
+            if (beat == 530) r.pull(), r.pull(), r.pull();   // a callback 30 ms late, which then takes what it missed
+        }
+        check(std::format("sound output: bursts of a frame and callbacks up to 30 ms late lose nothing and stay near the 60 ms target ({:.0f} ms)", r.latency_ms()),
+              r.ring.stalls == 0 && r.ring.stall_frames == 0 && r.ring.dropped == 0 && r.ring.underrun_events == 0 && r.latency_ms() > 25 && r.latency_ms() < 75);
+    }
+    for (const bool device : {false, true}) {
+        RingRun r;
+        r.ring.set_target(1963);
+        const int stall = device ? 600 : 200;
+        double after = 0;
+        for (int ms = 0; ms < 4000; ++ms) {
+            const bool stalled = ms >= 2000 && ms < 2000 + stall;
+            if (device || !stalled) r.produce(ms);   // after its own stall the machine makes up for it at once
+            if (ms % 10 == 0 && !(device && stalled)) r.pull();
+            if (ms == 2000 + stall + 200) after = r.latency_ms();
+        }
+        check(std::format("sound output: {} stops for {} ms; 200 ms later the sound is at the target again ({:.0f} ms), and what was dropped is counted once", device ? "the device" : "the machine", stall, after),
+              after > 35 && after < 75 && r.ring.stalls == 1 && r.ring.stall_frames > 3000 && r.ring.underrun_events == (device ? 0u : 1u));
+    }
+    {
+        AudioRing ring;
+        ring.set_target(655);
+        u32 out[100] = {};
+        for (u32 i = 1; i <= 600; ++i) ring.write(i);
+        ring.begin(false), ring.read(out, 100), ring.end();
+        const bool waits = out[99] == 0;
+        for (u32 i = 601; i <= 700; ++i) ring.write(i);
+        ring.begin(true), ring.read(out, 100), ring.end();
+        const bool silent = out[99] == 0;
+        ring.begin(false), ring.read(out, 100), ring.end();
+        check("sound output: silence until the ring holds the target and while paused, then the oldest frame first", waits && silent && out[0] == 1 && out[99] == 100);
+    }
+}
+
+// ---- which device, and when to open it again, against a host whose devices come and go
+struct FakeMic final : MicBackend {
+    std::vector<std::string>& devices;   // the first is the default
+    bool is_open = false;
+    int attempts = 0;
+    std::string name;
+    Deliver sink;
+    explicit FakeMic(std::vector<std::string>& d) : devices(d) {}
+    bool open(u32, const std::string& wanted, Deliver deliver, std::string& why) override {
+        ++attempts;
+        int best = wanted.empty() && !devices.empty() ? 1 : 0;
+        if (best) name = devices.front();
+        else
+            for (const std::string& d : devices)
+                if (const int match = audio_device_match(d, wanted); match > best) best = match, name = d;
+        if (!best) {
+            why = "no device";
+            return false;
+        }
+        sink = std::move(deliver);
+        return is_open = true;
+    }
+    void close() override { is_open = false; }
+    std::string device_name() const override { return name; }
+};
+
+void device_choice_selftests(const CheckFn& check) {
+    check("sound device: the exact name is better than one that holds it; without a name nothing is better than the default",
+          audio_device_match("Headset (USB)", "Headset") == 1 && audio_device_match("Headset", "Headset") == 2 && audio_device_match("Speakers", "Headset") == 0 && audio_device_match("Speakers", "") == 0);
+    auto reopen = [](bool open, const char* wanted, const char* current, bool added, bool in_use, const char* name) { return audio_device_reopen(open, wanted, current, {added, in_use, name}); };
+    check("sound output: it is opened again when its device goes away, not when another one does", reopen(true, "Headset", "Headset", false, true, "") && !reopen(true, "Headset", "Headset", false, false, ""));
+    check("sound output: it moves back when the chosen device returns, and stays when it plays there already or none was chosen",
+          reopen(true, "Headset", "Speakers", true, false, "Headset") && !reopen(true, "Headset", "Speakers", true, false, "Monitor") && !reopen(true, "Headset", "Headset", true, false, "Headset") && !reopen(true, "", "Speakers", true, false, "Headset"));
+    check("sound output: started without any device, it opens when one appears", reopen(false, "", "", true, false, "Speakers") && reopen(false, "Headset", "", true, false, "Speakers") && !reopen(false, "", "", false, false, ""));
+
+    std::vector<std::string> devices = {"Webcam", "Headset"};
+    auto backend = std::make_unique<FakeMic>(devices);
+    FakeMic* fake = backend.get();
+    MicCapture mic(std::move(backend));
+    MicCapture::Config config;
+    config.device = "Headset";
+    mic.configure(config);
+    u64 conversions = 0;
+    double t = 0;
+    auto run = [&](bool sampling, int ticks = 1) {
+        for (int i = 0; i < ticks; ++i) mic.update(t += 0.016, sampling ? conversions += 133 : conversions, false);
+    };
+    run(true);
+    const bool chosen = fake->is_open && fake->name == "Headset";
+    mic.device_changed({false, false, ""});   // the webcam
+    run(true);
+    const bool kept = fake->is_open && fake->attempts == 1;
+    devices.pop_back();
+    mic.device_changed({false, true, ""});
+    run(true, 5);
+    const bool gone = !fake->is_open && !mic.open() && fake->attempts == 2;
+    devices.push_back("Headset");
+    mic.device_changed({true, false, "Headset"});
+    run(true);
+    check("microphone device: when the chosen one is pulled out the capture closes, and it is open again in the first update after it returns", chosen && kept && gone && fake->is_open && fake->attempts == 3);
+    run(false, 60);   // the game stops sampling
+    const int before = fake->attempts;
+    mic.device_changed({true, false, "Headset"});
+    run(false, 5);
+    check("microphone device: a device that appears while nobody listens is not opened", !fake->is_open && fake->attempts == before);
+}
+
+// ---- the settings' Microphone page: the meter moves by the rules of play, and the game hears nothing
+void mic_page_selftests(const CheckFn& check) {
+    std::vector<std::string> devices = {"Webcam"};
+    const std::vector<float> voice(3200, 0.5f);
+    for (const bool push_to_talk : {false, true}) {
+        auto backend = std::make_unique<FakeMic>(devices);
+        FakeMic* fake = backend.get();
+        MicCapture mic(std::move(backend));
+        MicCapture::Config config;
+        config.push_to_talk = push_to_talk;
+        mic.configure(config);
+        u64 conversions = 0;
+        double t = 0;
+        auto tick = [&](bool held, bool page) { mic.update(t += 0.016, conversions += 133, held, true, page); };   // the overlay is open: the game gets no input
+        mic.set_game_muted(true);
+        tick(true, false);
+        const bool other_page = !fake->is_open;
+        tick(false, true);
+        const bool shown = fake->is_open == !push_to_talk && mic.indicator() == (push_to_talk ? 2 : 1);
+        tick(true, true);
+        const bool held = fake->is_open && mic.indicator() == 1;
+        if (held) fake->sink(voice.data(), voice.size());
+        const bool heard = mic.meter() == 0.5f && mic.read(1000) == 0.0f && mic.read(2000000) == 0.0f;
+        tick(false, true);
+        const bool released = fake->is_open == !push_to_talk;
+        tick(false, false);
+        check(std::format("microphone page: with push-to-talk {} the device is open {}, the meter moves, the game reads silence, and leaving the page closes it", push_to_talk ? "on" : "off", push_to_talk ? "only while the key is held" : "while the page is shown"),
+              other_page && shown && held && heard && released && !fake->is_open);
+    }
+}
+
+// ---- 16-bit PCM under both of its WAV headers
+void wav_header_selftests(const CheckFn& check) {
+    auto file = [](u16 tag, u8 sub_format) {
+        std::vector<u8> b;
+        auto put = [&](auto v) { b.insert(b.end(), reinterpret_cast<const u8*>(&v), reinterpret_cast<const u8*>(&v) + sizeof v); };
+        auto text = [&](std::string_view s) { b.insert(b.end(), s.begin(), s.end()); };
+        const bool extensible = tag == 0xFFFE;
+        const s16 pcm[4] = {1000, 3000, -8000, -8000};   // two stereo frames
+        text("RIFF"), put(static_cast<u32>(4 + 8 + (extensible ? 40 : 16) + 8 + sizeof pcm)), text("WAVEfmt "), put(static_cast<u32>(extensible ? 40 : 16));
+        put(tag), put(u16{2}), put(u32{96000}), put(u32{384000}), put(u16{4}), put(u16{16});
+        if (extensible) {
+            put(u16{22}), put(u16{16}), put(u32{3}), b.push_back(sub_format);
+            for (const u8 v : {0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71}) b.push_back(v);
+        }
+        text("data"), put(static_cast<u32>(sizeof pcm));
+        for (const s16 v : pcm) put(v);
+        return b;
+    };
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "ndogs_selftest_header.wav";
+    auto reads = [&](u16 tag, u8 sub_format) {
+        write_file(path, file(tag, sub_format));
+        std::vector<float> samples;
+        u32 rate = 0;
+        return read_wav_mono(path, samples, rate) && rate == 96000 && samples == std::vector<float>{2000 / 32768.0f, -8000 / 32768.0f};
+    };
+    const bool plain = reads(1, 0), extensible = reads(0xFFFE, 1), floats = reads(0xFFFE, 3);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    check("WAV: 16-bit PCM is read under the plain and the extensible header, and an extensible header of another format is refused", plain && extensible && !floats);
+}
 
 }  // namespace
 
@@ -287,6 +540,11 @@ void spu_selftests(const CheckFn& check) {
         check("sound: SOUNDxCNT keeps bits 0-6, 8-9, 15, 16-22 and 24-31 (FF7F837Fh), SOUNDBIAS 10 bits, SNDCAPxLEN 0 is 1 word, source and timer read 0",
               s.read(0x04000400, 4) == (0x7FFFFFFFu & 0xFF7F837Fu) && s.read(0x04000504, 2) == 0x3FF && s.capture(0).length_bytes() == 4 && s.read(0x04000404, 4) == 0 && s.read(0x04000408, 2) == 0);
     }
+    sink_level_selftests(check);
+    ring_selftests(check);
+    device_choice_selftests(check);
+    mic_page_selftests(check);
+    wav_header_selftests(check);
 }
 
 }  // namespace ndogs

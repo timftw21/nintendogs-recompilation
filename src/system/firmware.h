@@ -19,7 +19,7 @@ struct OwnerProfile {
     u8 colour = 0;                           // favourite colour 0..15
     u8 birth_month = 1, birth_day = 1;       // 1..12, 1..31
     u8 language = 1;                         // 0 Japanese, 1 English, 2 French, 3 German, 4 Italian, 5 Spanish
-    u32 rtc_offset_seconds = 0;
+    s64 rtc_offset_seconds = 0;              // how far the owner has moved the clock (write_user_settings)
 };
 
 // The touch screen calibration the synthesised firmware carries: two points, each an ADC reading and the screen pixel it stands for. The ADC

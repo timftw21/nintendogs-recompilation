@@ -38,14 +38,18 @@ void sound_set_sink(Machine& m, AudioSink* sink);   // attaches (or detaches) th
 void sound_log_access(Machine& m, u32 address, u32 width, u32 value);   // the ARM7's store as the program made it (the sequencer comparison)
 void sound_flush(Machine& m);   // accounts the idle steps up to `now` to the sink
 void card_event(Machine& m, u32 arg, u64 time);
-void wifi_event(Machine& m, u32 arg, u64 time);
+// A wireless event (system/wifi.cpp): `seq` identifies it, as a timer's.
+void wifi_event(Machine& m, u32 arg, u64 seq);
+void wifi_power_changed(Machine& m);   // POWCNT2 was written
 // The geometry engine (system/geometry.cpp): advances to `time`, then raises the FIFO interrupt and the DMA request its state calls for.
 void geometry_event(Machine& m, u64 time);
+// The frame, and with it the next VBlank, moved by `cycles` (Machine::vcount_write).
+void geometry_frame_moved(Machine& m, s64 cycles);
 // IF bit 21 stays set while the FIFO condition of GXSTAT bits 30-31 holds (an acknowledge does not clear it).
 void geometry_irq_hold(Machine& m);
 // The wireless window 0x04800000-0x0480FFFF: true when handled (value in/out), false when the address is not wireless.
 bool wifi_access(Machine& m, int cpu, bool write, u32 address, u32 width, u32& value);
-bool wifi_models(u32 address);
+bool wifi_models(u32 address, bool write);   // whether the model implements reads (or writes) of it; every other access stops the run
 bool wifi_touched(Machine& m, u32 address);
 // The touch controller's 12-bit readings for a stylus at a screen position (pixels, fractional: 0 <= x < 256, 0 <= y < 192): 16 readings a pixel, the synthesised calibration's own scale (firmware.h).
 void touch_adc_from_position(float x, float y, u16& adc_x, u16& adc_y);
@@ -166,6 +170,7 @@ struct CardState {
     u8 kind = 0;                // the command's class (see card.cpp)
     u32 address = 0;
     const std::vector<u8>* rom = nullptr;
+    u32 rom_bytes = 0;          // the chip's size: a ROM file cut after its used part (install.cpp accepts one) lacks FFh padding, and a read past its end gives that padding
     u32 chip_id = 0;
     // The backup flash on the card's SPI bus (AUXSPICNT bit 13): ST M45PE20-style, 256 KiB, pages of 256 bytes, sectors of 64 KiB.
     std::vector<u8> save;

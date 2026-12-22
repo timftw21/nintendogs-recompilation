@@ -20,6 +20,10 @@
 
 namespace ndogs {
 
+// What the composer's shaders need of a device beyond Vulkan 1.3's guarantees: the storage buffers of its one descriptor set (graphics/ppu_gpu.cpp) and the invocations of its largest workgroup, all
+// in one dimension (graphics/shaders/r3d_lines.comp).
+inline constexpr u32 kComposerStorageBuffers = 18, kComposerWorkgroup = 256;
+
 struct VkOptions {
     bool validation = false;   // --vk-validation: the Khronos validation layer with its messages counted by id
     // Presentation (nintendogs, not nintendogs-tool): the instance extensions the window system needs, and a function that makes the window's surface once the instance exists. The device
@@ -86,8 +90,10 @@ std::string vk_last_dispatches();
 // Checkpoint ids for the NVIDIA diagnostic: set before a pass (when the device has them), read after a loss.
 void vk_set_checkpoint(VkCommandBuffer cmd, u32 id);
 
-// Waits for a fence for at most `milliseconds` (never forever): a timeout or a lost device stops the run naming `what` and the last dispatches.
+// Waits for a fence for at most `milliseconds` (never forever): a timeout or a lost device stops the run naming `what` and the last dispatches. A longer wait calls
+// the hook its thread set every half second, so that the hang watchdog, whose limit is shorter in play, leaves a slow GPU to this limit and its better report.
 void vk_wait_fence(VkFence fence, u64 milliseconds, const char* what);
+void vk_set_wait_hook(void (*hook)());
 
 // ---- device memory
 struct VkVramUse {

@@ -310,7 +310,7 @@ void write_asset_census(const InstallPaths& paths, JsonWriter& summary) {
     summary.field("archive", sdat_path);
     for (const auto& [k, n] : sound_counts) summary.field(k, n);
     summary.end_object();
-    summary.field("files", "asset_extensions.tsv, asset_directories.tsv, asset_magics.tsv, texture_formats.tsv, sound_archive.tsv, messages.tsv");
+    summary.field("tables", "asset_extensions.tsv, asset_directories.tsv, asset_magics.tsv, texture_formats.tsv, sound_archive.tsv, messages.tsv");
     summary.end_object();
 }
 

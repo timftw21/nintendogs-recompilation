@@ -4,6 +4,7 @@
 #include <csetjmp>
 #include <cstdio>
 #include <filesystem>
+#include <format>
 
 #include "common/selftest.h"
 #include "cpu/arena.h"
@@ -41,6 +42,25 @@ struct Rig {
         return v;
     }
     void wr(Cpu cpu, u32 a, u32 v) { std::memcpy(mem(cpu, a), &v, 4); }
+    // Virtual time passes, with its events, up to the first scanline at or after `cycle` (no CPU runs).
+    void until(u64 cycle) {
+        m.options.max_cycles = cycle;
+        m.stop_requested = false;
+        m.run();
+    }
+    // Whether an access stops the run.
+    template <class F>
+    bool stops(F access) {
+        std::jmp_buf escape;
+        stop_set_escape(&escape);
+        bool stopped = true;
+        if (setjmp(escape) == 0) {
+            access();
+            stopped = false;
+        }
+        stop_set_escape(nullptr);
+        return stopped;
+    }
 };
 
 }  // namespace
@@ -373,6 +393,7 @@ void device_selftests(const CheckFn& check) {
         std::vector<u8> rom(0x20000);
         for (size_t i = 0; i < rom.size(); ++i) rom[i] = static_cast<u8>((i * 7 + (i >> 8)) & 0xFF);
         t.m.card->rom = &rom;
+        t.m.card->rom_bytes = 0x40000;
         t.m.card->chip_id = 0x1FC2;
         t.m.card->save.assign(256 * 1024, 0xFF);
         t.m.exmemcnt = 0;  // the ARM9 owns the slot
@@ -421,6 +442,20 @@ void device_selftests(const CheckFn& check) {
             card_event(t.m, 1, t.m.now);
             t.r(0, 0x04100010, 4);
         }
+        // A ROM file cut after its used part, inside a 4 KiB page: the game's last file lies there (TrainingBook/Sub/training_txt_bg.NSCR).
+        rom.resize(0x1FC80);
+        command(0xB7, 0x1FC00, 0xA1000000 | 0x00400000u);
+        std::memcpy(&expect, &rom[0x1FC00], 4);
+        bool cut = word() == expect;
+        for (u32 i = 1; i < 128; ++i) {
+            card_event(t.m, 1, t.m.now);
+            const u32 got = t.r(0, 0x04100010, 4);
+            if (i < 0x20) std::memcpy(&expect, &rom[0x1FC00 + 4 * i], 4);
+            else expect = 0xFFFFFFFF;
+            cut = cut && got == expect;
+        }
+        check("card reads in the last page of a trimmed ROM file: its bytes to the end of the file, then FFh, as the full dump's padding", cut);
+        check("card reads past the cartridge's own size stop the run", t.stops([&] { command(0xB7, 0x40000, 0xA1000000 | 0x00400000u); }));
         command(0x90, 0, 0xA7000000);  // block size 7: 4 bytes
         check("card chip ID command 90h returns the 4-byte ID", word() == 0x1FC2);
         // the backup flash
@@ -523,7 +558,9 @@ void device_selftests(const CheckFn& check) {
         u.m.now = 1000;
         status = u.r(0, 0x04000600, 4);
         check("after SWAP_BUFFERS the engine waits for the VBlank: ten MTX_MODE entries queue (six beyond the 4-entry pipe), busy, less than half full", ((status >> 16) & 0x1FF) == 6 && (status & (1u << 25)) && (status & (1u << 27)) && !(status & (1u << 26)));
-        u.m.now = static_cast<u64>(kVisibleLines) * kCyclesPerLine + 1000;
+        u.m.now = static_cast<u64>(kVisibleLines) * kCyclesPerLine;
+        geometry_vblank(u.m);   // the VBlank's part in it (machine.cpp, the Line event)
+        u.m.now += 1000;
         status = u.r(0, 0x04000600, 4);
         check("after the VBlank the queue drains: FIFO empty", (status & (1u << 26)) != 0 && ((status >> 16) & 0x1FF) == 0);
     }
@@ -551,6 +588,99 @@ void device_selftests(const CheckFn& check) {
         status = d.r(0, 0x04000600, 4);
         check("DMA in geometry-FIFO mode (timing 7) sends its words when the FIFO is less than half full", ((status >> 8) & 0x1F) == 1);
     }
+    {
+        // The swap and the VBlank (GBATEK, DS 3D Display Control: SWAP_BUFFERS executes at the next VBlank and the engine is halted until then), and what the lazily run commands leave to read
+        constexpr u64 kVblank = static_cast<u64>(kVisibleLines) * kCyclesPerLine;
+        auto vblank = [](Rig& g, u64 at) {   // the steps of the VBlank's Line event that concern the engine, in its order
+            g.m.now = at;
+            geometry_catch_up(g.m), geometry_vblank(g.m), geometry_event(g.m, at);
+        };
+        auto shown = [](const Rig& g) { return g.m.gx->polygons ? g.m.gx->polygons->size() : size_t{0}; };
+        auto begin = [](Rig& g, u32 primitive) {
+            g.w(0, 0x040004A4, 4, 0x001F00C0);   // POLYGON_ATTR: opaque, both faces
+            g.w(0, 0x04000500, 4, primitive);
+        };
+        auto triangle = [&](Rig& g) {
+            begin(g, 0);
+            for (u32 xy : {0xF800F800u, 0xF8000800u, 0x08000000u}) g.w(0, 0x04000494, 4, xy);   // VTX_XY
+        };
+        for (u64 before : {u64{1}, u64{391}, u64{392}}) {
+            Rig g;
+            triangle(g);
+            g.m.now = kVblank - before;
+            g.w(0, 0x04000540, 4, 0);
+            const bool held = g.r(0, 0x04000600, 4) & (1u << 27);
+            vblank(g, kVblank);
+            const bool swapped = shown(g) == 1;
+            g.m.now = kVblank + 1;
+            check(std::format("a SWAP_BUFFERS written {} cycles before the VBlank swaps at it and frees the engine there, not a frame later", before), held && swapped && !(g.r(0, 0x04000600, 4) & (1u << 27)));
+        }
+        {
+            Rig g;
+            triangle(g);
+            g.w(0, 0x04000540, 4, 0), g.w(0, 0x04000540, 4, 0);
+            vblank(g, kVblank);
+            const size_t first = shown(g);
+            vblank(g, kVblank + kCyclesPerFrame);
+            check("two SWAP_BUFFERS in a row take two VBlanks: the list, then the empty one", first == 1 && shown(g) == 0 && g.m.gx->swaps == 2);
+        }
+        {
+            Rig g;
+            begin(g, 2);   // a triangle strip that goes on behind the swap
+            for (u32 xy : {0xF800F800u, 0xF8000800u, 0x08000000u}) g.w(0, 0x04000494, 4, xy);
+            g.w(0, 0x04000540, 4, 0);
+            g.w(0, 0x04000494, 4, 0x08000C00);
+            vblank(g, kVblank);
+            check("a vertex queued behind SWAP_BUFFERS lands in the next list", shown(g) == 1 && (g.r(0, 0x04000604, 4) & 0xFFF) == 1);
+        }
+        for (bool blind : {false, true}) {
+            Rig g;
+            for (int i = 0; i < 2049; ++i) triangle(g), g.m.now += 60;   // one more than the polygon RAM holds; nothing reads the engine's state meanwhile
+            if (!blind) check("the 2049th triangle shows in DISP3DCNT bit 13 without a GXSTAT read before it", g.r(0, 0x04000060, 2) & 0x2000);
+            g.w(0, 0x04000060, 2, 0x2000);
+            g.r(0, 0x04000600, 4);
+            check(std::format("writing 1 to DISP3DCNT bit 13 {} clears it, and the commands that ran before the write do not raise it again", blind ? "without reading it first" : "after reading it"), !(g.r(0, 0x04000060, 2) & 0x2000));
+        }
+        {
+            Rig g;
+            bool full = true;
+            for (u64 line : {u64{0}, u64{191}, u64{200}, u64{214}, u64{262}}) g.m.now = line * kCyclesPerLine, full = full && g.r(0, 0x04000320, 2) == 46;
+            check("RDLINES_COUNT reports the previous frame's fewest buffered lines (46: the renderer never falls behind), the same on every scanline", full);
+        }
+        {
+            // The command times that depend on earlier commands (GBATEK, DS 3D I/O Map).
+            Rig g;
+            auto cycles = [&](u32 port, u32 words) {
+                g.m.now += 1000;
+                for (u32 i = 0; i < words; ++i) g.w(0, port, 4, 0);
+                return g.m.gx->engine_time - g.m.now;
+            };
+            bool plain = true, both = true, lights = true;
+            for (u32 mode : {0u, 1u, 3u}) g.w(0, 0x04000440, 4, mode), plain = plain && cycles(0x04000460, 16) == 35 && cycles(0x04000464, 12) == 31 && cycles(0x04000468, 9) == 28 && cycles(0x04000470, 3) == 22;
+            g.m.now += 1000;
+            g.w(0, 0x04000440, 4, 2);
+            both = cycles(0x04000460, 16) == 65 && cycles(0x04000464, 12) == 61 && cycles(0x04000468, 9) == 58 && cycles(0x04000470, 3) == 52 && cycles(0x0400046C, 3) == 22;
+            check("MTX_MULT_4x4, 4x3, 3x3 and MTX_TRANS take 35, 31, 28 and 22 cycles, and 30 more in matrix mode 2; MTX_SCALE does not (it leaves the vector matrix alone)", plain && both);
+            for (auto [mask, time] : {std::pair{0x0u, 9u}, {0x4u, 9u}, {0x5u, 10u}, {0xEu, 11u}, {0xFu, 12u}}) {
+                g.m.now += 1000;
+                g.w(0, 0x040004A4, 4, 0x001F00C0 | mask), g.w(0, 0x04000500, 4, 0);
+                g.w(0, 0x040004A4, 4, 0x001F00C0 | (mask ^ 0xF));   // not in effect before the next BEGIN_VTXS
+                lights = lights && cycles(0x04000484, 1) == time;
+            }
+            check("NORMAL takes 9 cycles with no light or one, 10, 11 and 12 with two, three and four, as enabled at BEGIN_VTXS", lights);
+        }
+        {
+            Rig g;
+            for (int i = 0; i < 2; ++i)
+                for (int k = 0; k < 16; ++k) g.w(0, 0x04000458, 4, 0);   // two MTX_LOAD_4x4, from cycle 0 and 34
+            g.w(0, 0x04000440, 4, 2);                                    // MTX_MODE 2 at 68
+            for (int k = 0; k < 16; ++k) g.w(0, 0x04000460, 4, 0);       // MTX_MULT_4x4 from 69 to 134
+            for (int k = 0; k < 5; ++k) g.w(0, 0x04000480, 4, 0);        // COLOR: the first, at 134, leaves four entries in the pipe and the FIFO empty
+            g.m.now = 34;
+            geometry_event(g.m, 34);
+            check("the event for the emptied FIFO allows for a matrix mode still in the queue", g.m.gx->event_time == 134);
+        }
+    }
     // ---- the wireless hardware with no radio (GBATEK, DS Wifi I/O Map, Baseband Chip, RF Chip)
     {
         Rig t;
@@ -564,22 +694,176 @@ void device_selftests(const CheckFn& check) {
         put(0x15A, 0x5A);
         put(0x158, 0x5020);  // write BB register 20h
         check("the baseband is busy right after a transfer starts", reg(0x15E) == 1);
-        wifi_event(t.m, 0, t.m.now);
+        wifi_event(t.m, 0, 0);
         put(0x158, 0x6020);  // read BB register 20h
-        wifi_event(t.m, 0, t.m.now);
+        wifi_event(t.m, 0, 0);
         check("baseband register 20h reads back what was written, the transfer is done", reg(0x15C) == 0x5A && reg(0x15E) == 0);
         put(0x158, 0x6000);
-        wifi_event(t.m, 0, t.m.now);
+        wifi_event(t.m, 0, 0);
         check("baseband register 00h is the chip ID 6Dh", reg(0x15C) == 0x6D);
         put(0x17E, 0x1234);
         put(0x17C, (3 << 2) | 1);  // RF register 3 = (1 << 16) | 1234h
-        wifi_event(t.m, 1, t.m.now);
+        wifi_event(t.m, 1, 0);
         put(0x17E, 0);
         put(0x17C, (3 << 2) | 0x80);
-        wifi_event(t.m, 1, t.m.now);
+        wifi_event(t.m, 1, 0);
         check("RF register 3 reads back the 18-bit value written (Type 2 chip, 24-bit transfers)", reg(0x17E) == 0x1234 && (reg(0x17C) & 3) == 1);
         t.w(1, 0x04804010, 2, 0xBEEF);
         check("wifi RAM stores halfwords and mirrors every 8 KiB (4804010h = 4806010h)", t.r(1, 0x04806010, 2) == 0xBEEF);
+    }
+    // ---- the wireless hardware sends and sleeps with nobody in range (GBATEK, DS Wifi Interrupts, Power-Down Registers, Timers, Transmit Control, Hardware Headers, Multiplay Master)
+    {
+        // An access stops exactly when wifi_models, which the coverage report goes by, says it is not modelled.
+        std::string wrong;
+        for (u32 a = 0x04808000; a < 0x04809000; a += 2)
+            for (bool write : {false, true}) {
+                Rig t;
+                t.m.powcnt2 = 3;
+                const bool stopped = t.stops([&] { write ? t.w(1, a, 2, a == 0x04808158 ? 0x5020 : 0) : static_cast<void>(t.r(1, a, 2)); });
+                if (stopped == wifi_models(a, write) && wrong.empty()) wrong = std::format(" ({} of {:08x})", write ? "write" : "read", a);
+            }
+        check("wireless: an access stops the run exactly when the coverage report does not count it as modelled, for all 2,048 registers" + wrong, wrong.empty());
+    }
+    {
+        struct Radio : Rig {
+            Radio() { m.powcnt2 = 3, put(0x036, 0), put(0x004, 1), put(0x012, 0xFFFF); }   // power, clock and W_MODE_RST on, every interrupt enabled
+            u32 reg(u32 offset) { return r(1, 0x04808000 + offset, 2); }
+            void put(u32 offset, u32 v) { w(1, 0x04808000 + offset, 2, v); }
+            u32 ram(u32 a) { return r(1, 0x04804000 + a, 2); }
+            void ram(u32 a, u32 v) { w(1, 0x04804000 + a, 2, v); }
+            void after_us(u64 us) { until(m.now + us * kMasterClockHz / 1000000); }
+            bool take(int irq) {   // whether the interrupt is flagged, and acknowledges it
+                const bool set = (reg(0x010) >> irq) & 1;
+                put(0x010, 1u << irq);
+                return set;
+            }
+            // A frame of `length` bytes to `station` with its hardware header at `a` in wifi RAM.
+            void frame(u32 a, u32 length, u32 station, u32 rate = 0x14) {
+                for (u32 i = 0; i < 48; i += 2) ram(a + i, 0);
+                ram(a, 0xFFFF), ram(a + 8, rate), ram(a + 10, length);
+                for (u32 i = 0; i < 6; i += 2) ram(a + 16 + i, station);
+            }
+            void awake() { put(0x006, 3), put(0x03C, 2), after_us(2200), put(0x010, 0xFFFF), put(0x030, 0x8000); }
+        };
+        {
+            Radio t;
+            t.m.ifl[1] = 0;
+            t.put(0x040, 0x8001);
+            const bool asleep = (t.reg(0x03C) & 0x300) == 0x200 && t.reg(0x214) == 9;
+            t.put(0x040, 0);
+            t.put(0x006, 3);
+            t.put(0x03C, 2);
+            const bool waking = (t.reg(0x03C) & 0x300) == 0x300 && t.take(11) && (t.m.ifl[1] & irq::Wifi);
+            t.after_us(1900);
+            const bool still = (t.reg(0x03C) & 0x300) == 0x300;
+            t.after_us(300);
+            check("wireless: W_POWERFORCE 8001h puts the transceiver to sleep at once; a wake request in W_POWERSTATE raises interrupt 11, and about 2 ms later it listens (W_RF_STATUS 1, the receiver pin high)",
+                  asleep && waking && still && t.reg(0x03C) == 0 && t.reg(0x214) == 1 && (t.reg(0x19C) & 0x80));
+            t.put(0x004, 0);
+            check("wireless: clearing W_MODE_RST bit 0 turns the transceiver off", (t.reg(0x03C) & 0x200) && t.reg(0x214) == 9 && !(t.reg(0x19C) & 0x80));
+        }
+        {
+            Radio t;
+            t.put(0x010, 0xFFFF), t.m.ifl[1] = 0;
+            t.put(0x03C, 0), t.awake();
+            t.put(0x0A8, 0), t.put(0x0AE, 0xF);
+            check("wireless: a transmit request for slots that are not armed sends nothing (W_TXREQ_SET is a mask: bit 1 is the command slot)", t.reg(0x0B0) == 0xF && t.reg(0x0B6) == 0);
+            t.frame(0x200, 100, 0xFFFF);
+            t.put(0x0A8, 0x8100);   // LOC3, armed, at 200h
+            const bool waits = t.reg(0x0B6) == 8 && !t.take(7);
+            t.after_us(250);
+            const bool sending = t.take(7) && t.reg(0x214) == 3 && !t.take(1) && t.reg(0x268) >= 0x100 && t.reg(0x268) < 0x100 + 50;
+            t.after_us(500);
+            check("wireless: a broadcast in slot LOC3 takes its preamble and 4 us a byte at 2 Mbit/s; then its header says sent, W_TXSTAT is 2001h, the slot is free and the receiver listens",
+                  waits && sending && t.take(1) && t.ram(0x200) == 1 && t.reg(0x0B8) == 0x2001 && !(t.reg(0x0A8) & 0x8000) && t.reg(0x0B6) == 0 && t.reg(0x214) == 1 && t.reg(0x210) == 1);
+            t.frame(0x300, 100, 0x1600);
+            check("wireless: a frame to one station stops the run: nobody can acknowledge it", t.stops([&] { t.put(0x0A0, 0x8180); }));
+        }
+        {
+            Radio t;
+            t.awake();
+            t.put(0x008, 0xE000), t.put(0x0EE, 1), t.put(0x0AE, 2);
+            t.frame(0x000, 34, 0x0903);
+            t.put(0x090, 0x8000);
+            const bool unarmed = !(t.reg(0x090) & 0x8000);
+            t.put(0x118, 118);   // 1,180 us
+            t.put(0x090, 0x8000);
+            t.after_us(340);   // 192 us of preamble and 34 bytes; 112 us of pause; 32 bytes
+            const bool asked = t.take(1) && t.take(7) && t.reg(0x0B8) == 0x0800 && t.reg(0x214) == 5;
+            t.after_us(300);
+            check("wireless: a multiplay command to nobody runs its phases: sent, the pause for replies, the acknowledgement, interrupt 12, header 1 and no failed clients; it can be armed only while W_CMD_COUNT has time",
+                  unarmed && asked && t.take(7) && t.take(1) && t.take(12) && t.reg(0x0B8) == 0x0B01 && t.ram(0) == 1 && t.ram(2) == 0 && !(t.reg(0x090) & 0x8000) && t.reg(0x118) < 60 && t.reg(0x118) > 0);
+            t.frame(0x000, 34, 0x0903);
+            t.put(0x118, 40), t.put(0x090, 0x8000);
+            t.after_us(420);
+            check("wireless: a command that does not fit into W_CMD_COUNT is not sent: interrupt 12 alone, header 5", t.take(12) && !t.take(7) && !t.take(1) && t.ram(0) == 5);
+            t.frame(0x000, 34, 0x0903);
+            t.ram(12 + 24 + 2, 2);
+            t.put(0x118, 118);
+            check("wireless: a command that asks a client for a reply stops the run", t.stops([&] { t.put(0x090, 0x8000); }));
+        }
+        {
+            // A beacon every 10 of the counter's milliseconds (1,024 us), the pre-beacon time 2,048 us before it, the post-beacon time 3 ms after it.
+            Radio t;
+            t.awake();
+            t.frame(0x400, 192, 0xFFFF);
+            t.put(0x008, 0x8000), t.put(0x080, 0x8200);
+            t.put(0x08C, 10), t.put(0x11C, 10), t.put(0x110, 2048), t.put(0x0EA, 1);
+            t.put(0x0E8, 1);
+            const u64 start = t.m.now;
+            auto at_us = [&](u64 us) { t.until(start + us * kMasterClockHz / 1000000); };
+            at_us(8 * 1024 - 100);
+            const bool early = !t.take(15) && t.reg(0x11C) == 3;
+            at_us(8 * 1024 + 100);
+            const bool before = t.take(15) && !t.take(14);
+            at_us(10 * 1024 + 100);
+            const bool beacon = t.take(14) && t.reg(0x11C) == 10 && t.reg(0x134) == 0xFFFF && t.reg(0x0B6) == 0x10;
+            t.put(0x134, 3);
+            at_us(12 * 1024 + 500);
+            const bool sent = t.take(1) && t.reg(0x0B8) == 0x0301 && (t.reg(0x080) & 0x8000) && !t.take(13);
+            at_us(13 * 1024 + 100);
+            check("wireless: the beacon counter raises interrupt 15 W_PRE_BEACON before the beacon, 14 at it (reloaded from W_BEACONINT), sends the beacon and keeps it armed, and raises 13 when W_POST_BEACON runs out",
+                  early && before && beacon && sent && t.take(13));
+            check("wireless: W_US_COUNT counts microseconds", t.reg(0x0F8) - static_cast<u32>(13 * 1024 + 100) < 70);
+            t.w(1, 0x04000304, 2, 1);
+            const u64 fired = t.m.events_by_kind[static_cast<u32>(EventKind::Wifi)];
+            t.after_us(3000);
+            check("wireless: without power (POWCNT2 bit 1) nothing runs", t.m.events_by_kind[static_cast<u32>(EventKind::Wifi)] <= fired + 1);
+        }
+    }
+    // ---- VCOUNT is writable, for the consoles of a wireless game to keep in step (GBATEK, DS Video Stuff): between lines 202 and 212, for the next line
+    {
+        constexpr u64 kLine = kCyclesPerLine;
+        {
+            Rig t;
+            t.until(209 * kLine);
+            t.w(1, 0x04000006, 2, 209);
+            const bool now = t.r(0, 0x04000006, 2) == 209;
+            t.until(210 * kLine);
+            const bool again = t.r(0, 0x04000006, 2) == 209;
+            t.until(211 * kLine);
+            const bool on = t.r(0, 0x04000006, 2) == 210;
+            t.m.options.max_cycles = 0, t.m.options.max_frames = 2, t.m.stop_requested = false;
+            t.m.run();
+            check("VCOUNT: the line written comes next, so line 209 written on line 209 comes twice and the next VBlank one line later", now && again && on && t.m.now == (192 + 263 + 1) * kLine && t.r(0, 0x04000006, 2) == 192);
+        }
+        Rig u;
+        u.until(209 * kLine);
+        const bool high = u.stops([&] { u.w(1, 0x04000006, 2, 213); });
+        u.until(213 * kLine);
+        check("VCOUNT: a write from or to a line outside 202-212 stops the run", high && u.stops([&] { u.w(1, 0x04000006, 2, 209); }));
+    }
+    // ---- the power management chip's register 0, bit 6: the game turns the console off (GBATEK, DS Power Management Device)
+    {
+        Rig t;
+        auto power = [&](u32 value) {
+            t.w(1, 0x040001C0, 2, 0x8800), t.w(1, 0x040001C2, 2, 0), spi_event(t.m, 0);
+            t.w(1, 0x040001C0, 2, 0x8000), t.w(1, 0x040001C2, 2, value), spi_event(t.m, 0);
+        };
+        power(0x0D);
+        const bool on = !t.m.powered_off && !t.m.stop_requested;
+        power(0x4C);
+        check("power management register 0 bit 6 turns the console off: the run ends", on && t.m.powered_off && t.m.stop_requested);
     }
     // ---- the BIOS logo window: cpu_copy32 from 0xFFFF0020 is served from the header's logo, nothing else of the BIOS range is
     {

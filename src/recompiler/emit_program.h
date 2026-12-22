@@ -13,6 +13,7 @@
 // A file is written only when its content changed, so Ninja rebuilds only the shards that differ.
 
 #include "common/json.h"
+#include "common/sha256.h"
 #include "install/install.h"
 #include "recompiler/emit.h"
 
@@ -20,6 +21,17 @@ namespace ndogs {
 
 // Both generators share ownership checks and preserve timestamps on unchanged outputs.
 bool put_generated(const fs::path& path, const std::string& text);
+
+// A fingerprint of the emitter: the SHA-256 of the C++ it writes for every function, in the program's order. The tables of the game and of the CPU tests both
+// carry it (GuestTables::emitted, GuestTestTables::emitted), so that the checks see when one of them was written by another emitter.
+class EmittedHash {
+public:
+    void add(const emit::FunctionOut& function) { hash_.update(std::span(reinterpret_cast<const u8*>(function.text.data()), function.text.size())); }
+    std::string text() const { return hex(hash_.finish()); }
+
+private:
+    Sha256 hash_;
+};
 
 struct GenerateOptions {
     fs::path out_dir;

@@ -1,6 +1,7 @@
 // The sound device on the machine (DESIGN.txt sections 3 and 5): the registers on the ARM7's bus, the mixer stepped on the virtual clock, the sample memory the SPU reads and the capture units
 // write, and the audio sink. The hardware itself is audio/spu.cpp.
 
+#include <algorithm>
 #include <bit>
 #ifdef _WIN32
 #include <intrin.h>
@@ -51,14 +52,15 @@ void spu_write(Machine& m, u32 address, int width, u32 value) {
     s.spu.write(address, width, value);
 }
 
+// What the sink hears: the signal around the middle, without the level SOUNDBIAS puts it on. The SDK takes that level slowly down to 0 before it switches the speakers off, and up again after it
+// switches them on, with the mixer off, so that nothing is heard. As a sample, though, level 0 is full scale and switching off is a jump from there.
+constexpr u16 kMiddle = 0x200;
+u16 without_bias(const Spu& spu, u16 out) { return spu.power() ? static_cast<u16>(std::clamp(out - spu.bias() + kMiddle, 0, 0x3FF)) : kMiddle; }
+
 void kick(Machine& m) {
     SoundState& s = S(m);
     if (s.mixer_scheduled) return;
-    if (s.spu.idle() && !s.log && !(s.sink && s.sink->needs_every_step())) {
-        // A bias or power write can change even an idle sink's output starting with the next step.
-        const SpuOutput quiet = s.spu.idle_output();
-        if (!s.sink || (quiet.left == s.last_left && quiet.right == s.last_right)) return;
-    }
+    if (s.spu.idle() && !s.log && !(s.sink && s.sink->needs_every_step())) return;
     s.mixer_scheduled = true;
     s.mixer_time = (m.now / kMixerCycles + 1) * kMixerCycles;
     m.schedule(s.mixer_time, EventKind::Sound, 0);
@@ -85,8 +87,8 @@ void sound_event(Machine& m, u64 time) {
     ++s.steps;
     ++m.stats.sound_steps;
     const u64 index = time / kMixerCycles;
-    // The steps since the last one were idle: the same level each.
-    if (s.sink && index > s.next_index) s.sink->idle(index - s.next_index, s.last_left, s.last_right);
+    // The steps since the last one were idle.
+    if (s.sink && index > s.next_index) s.sink->idle(index - s.next_index, kMiddle, kMiddle);
     MachineMemory memory(m);
     s.step_index = static_cast<u32>(index);
     const bool power = (m.powcnt2 & 1) != 0;
@@ -99,7 +101,7 @@ void sound_event(Machine& m, u64 time) {
     if (!(s.spu.control() & 0x8000)) ++m.stats.sound_steps_master_off;
     s.last_left = out.left, s.last_right = out.right;
     if (s.log) s.log->push_back({kLogOutput, s.step_index, out.left, out.right});
-    if (s.sink) s.sink->push(out.left, out.right);
+    if (s.sink) s.sink->push(without_bias(s.spu, out.left), without_bias(s.spu, out.right));
     s.next_index = index + 1;
     if (s.spu.idle()) {
         const SpuOutput quiet = s.spu.idle_output();
@@ -131,7 +133,7 @@ void sound_flush(Machine& m) {
     u64 end = m.now / kMixerCycles + 1;
     if (s.mixer_scheduled) end = std::min(end, s.mixer_time / kMixerCycles);
     if (end > s.next_index) {
-        s.sink->idle(end - s.next_index, s.last_left, s.last_right);
+        s.sink->idle(end - s.next_index, kMiddle, kMiddle);
         s.next_index = end;
     }
 }

@@ -411,9 +411,9 @@ u32 Engine::blend5(u32 a, u32 b, u32 alpha) {
     return out;
 }
 
-// Forced blank and a powered-down engine B show white, bypassing master brightness.
+// A powered-down engine B shows white like display mode 0, bypassing master brightness.
 u32 display_mode_for(const FrameInput& in, int engine, u32 y, u32 dispcnt) {
-    if ((dispcnt & 0x80) || (engine == 1 && !(in.powcnt1[y] & 0x200))) return 0;
+    if (engine == 1 && !(in.powcnt1[y] & 0x200)) return 0;
     return (dispcnt >> 16) & (engine == 0 ? 3 : 1);
 }
 
@@ -428,7 +428,10 @@ void Engine::line(u32 y, u32* pre, u32* px) {
     const bool want_graphics = display_mode == 1 || (e_ == 0 && in_.capture);
     u32 composed[kWidth] = {};
     if (want_graphics) {
-        if (bgmode == 7 || (e_ == 1 && bgmode == 6)) {
+        if (dispcnt & 0x80) {
+            // Forced blank composes no layer: the graphics screen is white, and capture and master brightness take it like any other (melonDS GPU2D_Soft.cpp DrawScanline_BGOBJ).
+            std::fill(std::begin(composed), std::end(composed), rgb6(63, 63, 63));
+        } else if (bgmode == 7 || (e_ == 1 && bgmode == 6)) {
             // reserved: frame_problems() has stopped the frame before it gets here
         } else {
             u32 bg[4][kWidth] = {};
@@ -442,7 +445,7 @@ void Engine::line(u32 y, u32* pre, u32* px) {
                     // The 3D layer is BG0 of engine A (GBATEK, DS 3D Final Output; melonDS GPU2D_Soft.cpp DrawBG_3D): a pixel with alpha 0 is transparent, the others carry their alpha.
                     is3d = true;
                     for (u32 x = 0; x < kWidth; ++x) {
-                        const u32 c = out_.render3d[y * kWidth + x];
+                        const u32 column = column_3d(in_, x, y), c = column < kWidth ? out_.render3d[y * kWidth + column] : 0;
                         if (c >> 24) bg[n][x] = kOpaque | (c & 0xFFFFFF), alpha3d[x] = c >> 24;
                     }
                     continue;
@@ -532,7 +535,8 @@ void Engine::line(u32 y, u32* pre, u32* px) {
             }
         }
     }
-    // The display mode (DISPCNT bits 16-17) and the master brightness.
+    // The display mode (DISPCNT bits 16-17), the master brightness, and the LCDs, which are dark while POWCNT1 bit 0 is clear (the game switches them off to sleep).
+    const bool lcds_on = in_.powcnt1[y] & 1;
     for (u32 x = 0; x < kWidth; ++x) {
         u32 c = 0;
         switch (display_mode) {
@@ -552,7 +556,7 @@ void Engine::line(u32 y, u32* pre, u32* px) {
         const u32 mb = r.w[kLwMasterBright];
         const u32 mb_mode = (mb >> 14) & 3;
         if (display_mode != 0 && (mb_mode == 1 || mb_mode == 2)) c = brightness(c, mb_mode, mb & 0x1F, true);
-        px[x] = 0xFF000000u | widen6(chan(c, 0)) | (widen6(chan(c, 1)) << 8) | (widen6(chan(c, 2)) << 16);
+        px[x] = lcds_on ? 0xFF000000u | widen6(chan(c, 0)) | (widen6(chan(c, 1)) << 8) | (widen6(chan(c, 2)) << 16) : 0xFF000000u;
         if (trace_ && trace_->recorded && trace_->y == static_cast<s32>(y) && trace_->x == static_cast<s32>(x)) trace_->final_pixel = px[x];
     }
 }
@@ -588,7 +592,8 @@ void capture_line(const FrameInput& in, FrameOutput& out, u32 y) {
     for (u32 x = 0; x < width; ++x) {
         // Source A is the composed graphics screen (alpha always 1) or the 3D engine's image, whose pixels with alpha 0 are captured with alpha 0 (melonDS GPU2D_Soft.cpp
         // DoCapture: "TODO: check what happens when alpha=0").
-        const u32 a6 = mode == 1 ? 0 : source_a ? out.render3d[y * 256 + x] : out.pre_brightness[y * 256 + x];
+        const u32 column = column_3d(in, x, y);
+        const u32 a6 = mode == 1 ? 0 : source_a ? (column < 256 ? out.render3d[y * 256 + column] : 0) : out.pre_brightness[y * 256 + x];
         const u32 aa = source_a ? ((a6 >> 24) != 0 ? 1 : 0) : 1;
         const u32 ar = chan(a6, 0) >> 1, ag = chan(a6, 1) >> 1, ab = chan(a6, 2) >> 1;
         const u32 b = line_b[x], br = b & 31, bg = (b >> 5) & 31, bb = (b >> 10) & 31, balpha = b >> 15;
@@ -609,11 +614,13 @@ void capture_line(const FrameInput& in, FrameOutput& out, u32 y) {
 
 }  // namespace
 
+u32 column_3d(const FrameInput& in, u32 x, u32 y) { return (x + in.line[0][y].w[kLwBgOfs]) & 511; }
+
 bool frame_uses_3d(const FrameInput& in) {
     for (u32 y = 0; y < kHeight; ++y) {
         const u32 dispcnt = in.line[0][y].w[kLwDispcnt];
         const u32 mode = display_mode_for(in, 0, y, dispcnt);
-        if (!(mode == 1 || in.capture)) continue;
+        if (!(mode == 1 || in.capture) || (dispcnt & 0x80)) continue;
         const u32 bgmode = dispcnt & 7;
         if (((dispcnt >> 8) & 1) && Engine::bg_type(0, bgmode, 0) != 0 && (Engine::bg_type(0, bgmode, 0) == 5 || (dispcnt & 8))) return true;
     }
@@ -650,7 +657,7 @@ std::vector<std::string> frame_problems(const FrameInput& in) {
         for (u32 y = 0; y < kHeight; ++y) {
             const u32 dispcnt = in.line[e][y].w[kLwDispcnt];
             const u32 mode = display_mode_for(in, e, y, dispcnt);
-            const bool graphics = mode == 1 || (e == 0 && in.capture);
+            const bool graphics = (mode == 1 || (e == 0 && in.capture)) && !(dispcnt & 0x80);
             const u32 bgmode = dispcnt & 7;
             if (graphics) {
                 if (bgmode == 7 || (e == 1 && bgmode == 6)) add(std::format("engine {}: BG mode {} is reserved", name, bgmode));

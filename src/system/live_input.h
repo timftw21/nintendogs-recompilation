@@ -36,6 +36,19 @@ private:
     std::atomic<u64> dropped_{0};
 };
 
+// What the window's thread has handed over of the stylus, and what it hands over next.
+struct StylusHandover {
+    bool down = false;
+    float x = -1, y = -1;
+    enum class Next : u8 { nothing, now, later };   // later: ask again on the next turn of the window's loop
+    // For the stylus as it is now. In a pause only a lift is handed over: the emulation thread takes the events when the game runs again, and every touch made meanwhile would then be played, one
+    // after the other. A stylus that is still down by then touches the screen at that moment.
+    Next next(bool now_down, float now_x, float now_y, bool paused) const {
+        if (now_down == down && (!now_down || (now_x == x && now_y == y))) return Next::nothing;
+        return now_down && paused ? Next::later : Next::now;
+    }
+};
+
 // Called by the machine at the start of every scanline: applies the buttons that arrived, puts the stylus events on the virtual clock and refreshes the pen line of EXTKEYIN.
 void live_input_line(Machine& m, u32 line);
 

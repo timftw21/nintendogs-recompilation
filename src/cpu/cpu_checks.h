@@ -46,6 +46,19 @@ bool run_instruction_checks(const ImageSet& images, const fs::path& library, con
 bool run_function_checks(const ImageSet& images, const fs::path& library, const GuestTestTables& tests, const GuestTables* game, const CheckFilter& filter, JsonWriter& result);
 bool run_smoke_checks(const ImageSet& images, const GuestTables* game, const CheckFilter& filter, JsonWriter& result);
 
+// The rules that decide whether a run of the checks counts, apart from the runs so that `selftest` covers them.
+//
+// Whether the tests come from the emitter that wrote the game: both tables carry a fingerprint of its output, and tables without one are too old to tell.
+bool same_emitter(const char* game, const char* tests);
+// Whether a jump table index outside the recovered table is one the game's compare let through because LSL #2 drops its top two bits: the branch wraps back
+// into the code before the table. Any other index the original code returns from belongs to a table recovered too short.
+bool jump_index_wraps(u32 index);
+struct FunctionTotals {
+    u64 mismatches = 0, functions_run = 0, never_compared = 0, cases = 0;
+    bool full = false;  // every function, with the default number of cases
+};
+bool function_checks_pass(const FunctionTotals& totals);
+
 // What the checks are doing now, for the report written when a host fault or a hang ends the run.
 void check_progress_set(std::string text);
 const std::string& check_progress();

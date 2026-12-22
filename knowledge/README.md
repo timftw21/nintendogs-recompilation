@@ -23,7 +23,7 @@ ignored on purpose).
 | `io_registers.tsv` | I/O registers reached through constant addresses: loads, stores, widths, first site |
 | `cp15_operations.tsv` | the ARM9's CP15 operations and their meaning |
 | `jump_tables.tsv` | jump tables, bounded by a compare or by the shape of the table (see phase 2) |
-| `code_gaps.tsv` | every run of bytes no function reaches and what it is (data, string, pointer table, zero, or code-like and unproven; none of the last remain) |
+| `code_gaps.tsv` | every run of bytes no function reaches and what it is (data, string, pointer table, zero, or code-like and unproven) |
 | `overlay_references.tsv` | references into the shared overlay region from outside it, and which overlays they can mean |
 | `unresolved_transfers.tsv` | indirect calls and branches with no proven target: step 2's queue |
 | `recompile_summary.json` | what `recompile` emitted: functions per image, instructions per CPU and state, call, branch, indirect, jump-table and overlay-dispatch sites, I/O sites by class, SWI and CP15 sites, the overlay targets no overlay serves, and the `unsupported` list (empty) |
@@ -61,7 +61,9 @@ accepted gap code), ends every path in a return or a branch, and is not
 conditional before it has set the flags it tests (a data word that happens to
 decode as a conditional instruction fails here). Accepted words become
 `gap`-sourced entries; a call from one gap function into another that is code
-on its own enters the callee first. A pointer-table leaf with no `PUSH {LR}` is
+on its own enters the callee first. When the rule accepts only a later word of a function, because its
+first part branches into the middle of another, the start is taken back to the first word from which
+control comes straight down to that word. A pointer-table leaf with no `PUSH {LR}` is
 accepted the same way when its pointer sits in a run of at least three pointer
 words with two proven functions among them. Jump tables are bounded by the
 compare before them, or, for `ADDPL`/`ADDGE` after `SUBS idx, src, #C` or `CMP idx, #0`, by the earlier
@@ -116,10 +118,11 @@ straight-line instructions after it (the unrolled loops of the ARM9 and ARM7 div
 - **Coverage:** reachable code covers 82% of the ARM9 static part, 95% of ITCM,
   90% of both ARM7 blocks and 94% of the overlays' bytes. The rest is data
   (tables, strings) and code reached only through unresolved pointers.
-- **BIOS calls reached:** ARM9: WaitByLoop, CpuSet and
-  LZ77UnCompReadByCallbackWrite16bit (3 sites). ARM7: WaitByLoop, Halt, Sleep,
+- **BIOS calls reached:** ARM9: WaitByLoop and CpuSet. ARM7: WaitByLoop, Halt, Sleep,
   SoundBias, CpuSet, GetCRC16, GetPitchTable and GetVolumeTable, all in one block
   of Thumb veneers at 0x03803D98. The sine table SWI is not reached.
+  The ARM9 also has three ARM semihosting calls (`svc 0x123456` at 0x02063748, 0x0206375c and 0x0206376c: SYS_WRITEC,
+  SYS_READC and SYS_EXIT), the C library's console and exit stubs, which only a debugger answers; no run has reached one.
 - **I/O:** 113 ARM9 and 173 ARM7 register addresses are reached through
   constants. The ARM9 drives both 2D engines, the geometry engine (matrix,
   vertex, texture and polygon commands, `SWAP_BUFFERS`), display capture
@@ -179,7 +182,10 @@ straight-line instructions after it (the unrolled loops of the ARM9 and ARM7 div
   (ARM9 static 201,348 to 167,216, ARM7 main 5,684 to 1,748, ARM7 WRAM 2,768 to 1,260, overlay 3 4,032 to 156, ITCM 370 to
   18). What remains is 122 runs, 179,082 bytes (`code_gaps.tsv`): 173,692 bytes of data in 86 runs (163,508 of them one
   block at 0x02124D2C: text, a pointer table and rodata, with no return or push-LR word), 2,924 of strings, 1,164 of
-  pointer tables, 876 of small words and 426 of zeros. None is code-like and unproven; an earlier version of the gap rule
+  pointer tables, 876 of small words and 426 of zeros. Since 2026-12-21, 80 runs (177,974 bytes) remain. 16 of them (292 bytes) are
+  code-like and unproven: pieces of the C library's float and division routines and of the exception handler. They branch or run into the middle
+  of known functions, which the gap rule refuses because data can do that too. Nothing calls them; one literal points to the exception handler,
+  0x0208072C. An earlier version of the gap rule
   accepted a pool of data words in overlay 4 as a function (a conditional ALU instruction was taken to set its own flags);
   the rule now requires the first flag setter before any conditional instruction.
 - **Jump tables:** 822 (were 789). All 20 `add pc` tables that were unbounded are bounded: 34 by the shape `ADDPL/ADDGE`
@@ -220,7 +226,7 @@ straight-line instructions after it (the unrolled loops of the ARM9 and ARM7 div
 - **The tests.** `recompile --stage tests` writes `data/local/generated_tests/` (own `sources.cmake`; the tool builds without
   it): one test function per chosen reached instruction, emitted by the game's own emitter in a mode where every way out
   of the instruction is a returned address (3,044 functions in total). Each of the 993 operand forms of
-  reached code, per CPU and state (ARM7 arm 327, ARM7 thumb 4, ARM9 arm 653, ARM9 thumb 9), has up to 8 real encodings (12 for a conditional form) that differ in
+  reached code, per CPU and state (ARM7 arm 327, ARM7 thumb 4, ARM9 arm 653, ARM9 thumb 9), has one test for every combination of these that reached code has (3,407 since 2026-12-21; at most 12 a form before):
   condition, shift, immediate rotation, addressing mode, register aliasing and register list, and 301 probe encodings of
   semantics the game may not reach (multiply flags, halfword multiplies and Q, saturating arithmetic, LDRD and STRD, blocks with
   the base or PC in the list, user-bank transfers, stores of PC, PC as an operand, PSR transfers).
@@ -425,7 +431,7 @@ The release build and the US AD5E cartridge verification passed on Windows x64. 
 | Audio files and error paths | A 25% signal peaked at 8,192. Opposite-phase stereo retained its peak and both clipped samples. Invalid lengths, zero sample rate, impossible dates and an unknown scene all failed. |
 | Sound hardware | The 3,600-frame game log replayed exactly for 1,969,270 mixer steps against the recorded run and the melonDS 1.1 mixer with identical writes. Twelve synthetic runs of 150,000 steps passed. Of the six runs using GBATEK rules, 2,050 steps differed from melonDS in total. Switching to its documented rule choices accounted for all of them. |
 
-**Independent sound playback still differs.** With the two emulators running the game independently over the 3,600-frame comparison window, the log comparison counted 535 channel starts here and 590 in melonDS. Only 147 matched in order on the same channel. Identical mixer output given the same commands does not establish equal note timing.
+**Independent sound playback.** With the two emulators running the game independently over the 3,600-frame comparison window, the log comparison counted 535 channel starts here and 590 in melonDS. Up to the first scripted input the sequencers are equal (see the phase 2 notes): the game picks its first two sounds from the clock, and two sequences start at offsets that depend on the loading times. The rest of the window was not compared note by note: the inputs fall at another point of the music in each emulator.
 
 **The cold-start reference comparison regressed from 43 to 36 matches out of 43.** The same comparator passed the archived run. All 31 scenes marked deterministic still matched. The seven differences below are on the touch screen. The inputs, masks and reference images for this comparison were unchanged.
 
@@ -467,7 +473,8 @@ With the saved dog, melonDS reproduced both differing home messages from the nat
   IPC operation. A polling CPU is not resumed until something it could be waiting for changed; when both are stuck the clock jumps to the next event, and with no
   event the run stops as a hang. The polling analysis now also accepts a loop that calls a function that only reads memory (the SDK's wait for the other CPU's PXI
   callback is one: `a9_02080cfc`); seven loops joined `polling_loops.tsv`. A watchdog thread dumps both CPUs, the parked threads and the guest functions on the host stack of
-  the spinning thread when no progress is made for `--watchdog-ms`.
+  the spinning thread when virtual time has not moved for `--watchdog-ms` and the emulation thread is in no host wait that says so (the pacer's, the pause included, and the GPU's
+  fences, which have their own 10 s limit).
 - **Frontier.** `run --survey` records every register and SWI nothing implements and goes on with a zero (a diagnostic run, never a result); a run that goes on
   meets reads of zero it cannot survive, so its list is a lower bound (this one ended at the BIOS read below after 12 entries in 2 devices). `boot --plan` follows
   every direct call from the entry points (226 ARM9 and 268 ARM7 functions, 13 and 7 run-time dispatches left) and ranks the registers
@@ -478,8 +485,9 @@ With the saved dog, melonDS reproduced both differing home messages from the nat
   BIOS ROM (`cpu_copy32` 0x0206cc0c, destination 0x0214cc04), after reading the GBA slot's header: the Nintendo logo the BIOS keeps (GBATEK, DS Cartridge Header
   and BIOS: the same 156 bytes as the header's logo at 0xC0, which the extraction verifies by CRC-16). Phase 1 stopped there as an unmapped access; phase 2 serves
   the window from the header's logo (below). The BIOS is never dumped.
-- **BIOS.** Implemented from GBATEK: WaitByLoop (a timed wait: 4 cycles an iteration on the ARM7, 2 master cycles on the ARM9), Halt, Sleep (a halt: GBATEK gives no details),
-  SoundBias (steps SOUNDBIAS), CpuSet, GetCRC16, LZ77UnCompReadByCallbackWrite16bit (the callbacks are the game's translated functions), GetSineTable, GetPitchTable.
+- **BIOS.** Implemented from GBATEK: WaitByLoop (a timed wait: 4 cycles an iteration on the ARM7, 2 master cycles on the ARM9), Halt, Sleep (a halt that ends when IE & IF is nonzero; on the console most of the hardware, sound and
+  video included, is paused meanwhile (GBATEK, DS Power Control), while here virtual time, VBlanks and timers go on, so `OS_GetTick` moves by the length of the sleep; nothing found in the game uses the difference),
+  SoundBias (steps SOUNDBIAS), CpuSet, GetCRC16, GetSineTable, GetPitchTable.
   The three tables are rules whose output matches an independent reimplementation's tables entry for entry (phase 2, `bios_tables.tsv`). IntrWait and VBlankIntrWait are not implemented (the game does not call them).
 
 ## Findings from step 3, phase 2: the devices (2026-12-15)
@@ -525,7 +533,7 @@ mismatches; regeneration byte-identical in a clean tree and in place).
   Clock): the bit-banged protocol, status registers, the date and time and time commands, set and read in BCD with 12- and 24-hour modes. Sound (`sound.cpp`, DS Sound): 16 channels' registers and
   state, the mixer step every 1,024 master cycles (32,728.5 Hz), one-shot channels ending at their length, loops, two capture units writing the muted mix (zeros), POWCNT2 gating; no output.
   Wireless (`wifi.cpp`, DS Wifi I/O Map, Control, Baseband Chip, RF Chip): an empty radio environment, the register file the WM driver configures, the baseband (chip ID 6Dh) and RF serial
-  interfaces, the microsecond counter, 8 KiB of RAM; transmit requests and the other unmodelled triggers stop. Card (`card.cpp`, DS Cartridge I/O Ports, Protocol, Backup, Firmware Serial Flash
+  interfaces, the microsecond counter, 8 KiB of RAM; transmissions run with their timing and nobody hears them; a frame to one station, a command to clients and unmodelled registers stop. Card (`card.cpp`, DS Cartridge I/O Ports, Protocol, Backup, Firmware Serial Flash
   Memory): the ROM bus with commands 00h, 90h, 9Fh, B7h and B8h (KEY2 is transparent to software, so the plain image is served; 4 KiB wrap and the 0-7FFFh redirect from GBATEK; transfer time from the
   card clock and gap 1) and the 256 KiB backup flash with READ, RDSR, WREN, WRDI, PW, PP, PE, SE, DP, RDP and busy times from GBATEK's typical figures. Display (`video.cpp`): the 2D engines'
   registers stored for step 4, POWCNT1, the gaps between registers dropped, DISPCAPCNT stops when started. Geometry (`geometry.cpp`, DS 3D Geometry Commands, Status, Matrix Stack): the packed GXFIFO
@@ -534,7 +542,7 @@ mismatches; regeneration byte-identical in a clean tree and in place).
 - **A phase 1 bug found.** IF is write-one-to-clear: a halfword or byte write merged with the register's value cleared every pending bit outside the written bytes. IoReg has a `w1c` flag now.
 - **Decisions that are not GBATEK's.** The power management device's register 0 starts at 0Dh and the touch temperature channels read constants (6ACh, 6D0h): the hand-off state and calibration values
   the SDK does not depend on on this path. Busy times of the baseband (64 cycles) and RF (96 cycles) transfers are invented (GBATEK gives none). The backup image is written when the run ends (DESIGN
-  asks for an atomic write after each write or erase sequence: step 5). A read of the card ROM beyond a trimmed dump stops.
+  asks for an atomic write after each write or erase sequence: step 5). A read of the card ROM beyond a trimmed dump gives FFh, what the full dump holds there.
 - **What is not computed.** Vertices, matrices and polygons are not processed: the geometry result registers (CLIPMTX_RESULT, VECMTX_RESULT, POS_RESULT, VEC_RESULT, RAM_COUNT, RDLINES_COUNT) have no
   read handler (a read stops), and BOX_TEST, POS_TEST and VEC_TEST stop when executed. The census has no read of any of them. The CPU geometry engine of DESIGN section 4 will do the math.
 
@@ -693,7 +701,7 @@ layer's blend with the layer below is melonDS's ColorBlend5 with its rounding (`
 both). The depth and sorting choices now apply to the following list (see the video audit below). A polygon's registers are latched at the VBlank that swaps (melonDS VBlank()); the list drawn in frame F is
 the one swapped at the previous VBlank. The GPU draws each scanline from scratch (edges set up at that scanline, no state carried between scanlines): equal to the reference's stepping (which follows melonDS); the
 shadow stencil row is cleared at the start of each scanline in both (melonDS carries it, and the "previous polygon was a mask" flag, across scanlines: a case where the last polygon on a scanline is a mask differs).
-RDLINES_COUNT (0x04000320) is a model of the renderer running ahead of the display (0 until scanline 214, then up to 46, then the lines still to display; GBATEK gives no timing); the polygon-pipeline timing details are not modelled (the nominal per-command cycles of step 3 stay).
+RDLINES_COUNT (0x04000320) returns 46, the fewest lines the renderer was ahead during the previous frame when it never falls behind (GBATEK, DS 3D Status; the game never reads it); the polygon-pipeline timing details are not modelled (the nominal per-command cycles of step 3 stay).
 
 **Measurements** (this host, the intro scene: 4,566 geometry commands and up to 449 polygons a frame). Geometry engine arithmetic 0.137 ms of host time per frame (rdtsc around each command, calibrated;
 includes the timer's own cost); CPU reference 2D + 3D 4.2 ms a frame; GPU composition median 3.35 ms (p99 5.6 ms), of which the three 3D passes median 3.18 ms (p99 5.5 ms, max 6.4 ms): one invocation per scanline
@@ -999,8 +1007,10 @@ late) differs in 32,131 to 61,146 of 120,000 steps, so the comparison can fail.
 
 **The sequencer across emulators** (`sound --check --their-writes`, `run`'s log against `melonds-frames --spu-writes`; the stretch is the first 1,000 frames). The same game code writes the registers; melonDS runs its load phases about 3.1 s later than we do (a constant offset after
 the second note; 102,753 mixer steps), and melonDS spreads the register writes of one sequencer tick over up to 6 mixer steps (p99 2) where the translated code, which counts no cycles, writes them all at one instant. Of 100 channel starts in our first
-1,000 frames 61 have a counterpart (same SOUNDxCNT but for the channel, timer, loop start and length) within 4 steps of that offset in melonDS (57 at exactly the offset); 47 are on the same channel. The first two notes differ (pitch and
-length), and which channel the SDK gives a note depends on which notes are still sounding, so simultaneous notes swap channels. Not a defect found, but not proven equal either: the differences are from timing, not from the mixer.
+1,000 frames 61 have a counterpart (same SOUNDxCNT but for the channel, timer, loop start and length) within 4 steps of that offset in melonDS (57 at exactly the offset); 47 are on the same channel. The first two notes differ in sample, pitch and
+length because the game picks them from the real-time clock: with `--rtc 2000-01-01T00:00:01` our run plays exactly the two melonDS plays at 00:00:00 (melonDS presumably reads the clock a second later, after its slower loads). With that clock all 78 channel starts of
+our first 486,000 steps have one in melonDS with the same SOUNDxCNT, source address, timer, loop start and length, and all 70 of melonDS's before its first scripted input have one of ours. Apart from the first two they lie at two constant offsets (96,614 and 102,753
+steps, within 2), one for each of two sequences, so the single median offset of `--their-writes` misses one of them. The SDK gives a note whatever channel is free, so simultaneous notes swap channels.
 
 **Output.** `src/ui/audio_output.*`: an SDL3 stream on its own thread pulling from a lock-free ring the emulation thread fills (no lock, allocation, SDL call or log on the emulation thread; a full ring drops and counts), the stream's ratio steered by +-0.5 %
 to hold about 60 ms in the ring. Measured over a 2,600-frame live run: 0 underruns, ring 61.9 ms mean and 72 ms at most, 34 rate adjustments (ratio 0.995 to 1.0016), device buffer 10 ms. A 10-minute run was started and stopped (not finished). F2 mutes with the pause and
@@ -1143,14 +1153,15 @@ without the 3D layer, the layer beneath it and the blend registers (`upscaleInfo
 pixel except those, where the finer 3D pixel goes through the composer's rules (the 3D alpha blend with the layer beneath, the blend and brightness effects, the master brightness). The present
 ring carries the finer screens after the native ones and each frame's scale; the presenter samples them (F12 and `--screens` stay native). Off in every accuracy run: the tool renders natively
 unless `run --scale n` asks (a benchmark: the screens read back stay native), and the game's script mode is native unless `--scale n`. The 3D passes on the home scene: 0.60 ms at 1x, 1.19 ms
-at 2x, 1.71 ms at 3x, 3.14 ms at 4x (median); the first set at 4x 2.56 ms (p99 7.8 ms). Known limits: a captured image (display capture) shows the native 3D; edge marking is one finer pixel wide.
+at 2x, 1.71 ms at 3x, 3.14 ms at 4x (median); the first set at 4x 2.56 ms (p99 7.8 ms). The perspective factor of the interpolator has 12 bits above 1x (9 and 8 at 1x, the hardware's), or wide polygons would be sampled in blocks of up to four finer pixels.
+While the game captures the 3D layer for its other screen (the intro and the kennel door), and for 8 frames after, 3D is native: captures are, and a finer live image alternated with them at 30 Hz. Known limits: a screen that goes on showing a captured picture afterwards shows it native; edge marking is one finer pixel wide.
 
 
 ## Kennel Setup: the game module built on the player's PC (2026-12-18)
 
 Modelled on the fes-recompilation's New Moon Setup. The setup build (`windows-setup` preset, `NDOGS_PACKAGE`) of `nintendogs.exe` holds no translated code: it exports
 the runtime the translated code calls (`NDOGS_API`, `src/cpu/context.h`: the helpers of `runtime.h`, `guest_stop`, `dispatch_call`, `dispatch_jump`, `overlay_select`,
-`dispatch_lookup`, the data `g_resident_overlay` and the ten `bind_*` functions of `threads.cpp`), links the whole core so that every export is present, and writes
+`dispatch_lookup`, the data `g_resident_overlay` and the twelve `bind_*` functions of `threads.cpp`), links the whole core so that every export is present, and writes
 `nintendogs.lib`. The headers the translated code includes now use the C headers and fence off their host-only parts, so the translation compiles with Clang's
 freestanding headers alone: `/X --no-default-config /clang:-ffreestanding /Zl /GS- /Zc:threadSafeInit- /DNDOGS_MODULE=1`, linked `/dll /noentry /nodefaultlib`
 against `nintendogs.lib`. Guest memory sits at constant addresses (`layout.h`), so nothing but calls and one variable cross the boundary; no unresolved symbol remained.
@@ -1160,13 +1171,70 @@ so the setup build never loads it; the installer checks the generated SHA-256 ag
 (75.8 MB, MSZIP) took 68 s on the reference machine and leaves a 96 MB folder: the ROM, `data/local`, `knowledge/`, the game, its module, SDL3.dll and the licenses.
 The C++ runtime is linked in and the Universal C runtime is the system's, so the player needs only Windows' DLLs and SDL3.dll.
 
+## Second correctness audit: every source file (2026-12-21, Windows x64)
+
+Thirteen auditors read every file under `src` once more, each area against the ROM, GBATEK and the vendors' documentation, melonDS 1.1's source and small programs of their own, without trusting the earlier audits above. They reported
+90 distinct problems (4 critical, all of them Bark Mode; 25 major; the rest minor or not reached by the game). Each report gives its evidence and says whether that was an experiment or a reading of the code; the fixes were reviewed, and have a self-test where one is practical. The code that had
+never been audited (`src/install`, `src/setup`, `src/play.cpp`, `src/tool.cpp`) and the paths the scripts do not play held most of them; the translated code, the geometry engine, the rasteriser and the 2D engines held almost none.
+
+**What independent comparisons say about the parts that were right.**
+
+- A separate ARM interpreter that shares no code with the project ran against all 9,685 translated functions: 4.2 million cases with I/O, SWI, CP15 and safe points, no real difference, 68 % of the reached instructions executed.
+- melonDS's own `GPU3D.cpp` and `GPU3D_Soft.cpp` against our geometry engine and CPU rasteriser: 4,500 random scenes, 221,184,000 pixels, 0 different.
+- melonDS's own 2D renderer against ours: 4,184 random frames; 3 differ, all from an undefined bitmap size the game never uses.
+- The CPU reference, scaled, against the GPU at 2x to 4x: equal.
+
+**What was wrong and changed play.**
+
+- **Bark Mode stopped the game**, in layers. The ARM7's wireless thread goes through a null pointer into its BIOS, which reads FFh and ignores stores for code outside it (now a view of its own in `memory_map.cpp`; any other null access still stops).
+  Polling loops that leave through a conditional `bx lr` were not recognised, so every baseband and RF transfer timed out (`emit_function.cpp`; four loops in `polling_loops.tsv`). `wifi.cpp` lacked the transceiver's power states, the beacon times
+  and the transmitter; it now has them as events, with nobody in range (partly derived from melonDS). VCOUNT can be written on lines 202 to 212, which moves the frame's origin. `tests\bark-mode.cmd` plays two searches, the lid closed
+  during one, and "Power off now?".
+- **Waits that let no time pass.** PM_SetLCDPower's callers in the closed-lid loop hung the ARM9 when the lid opened within eight VBlanks of the LCD going off (binding `lcd_power`); the clock-read retry loop had the same shape (`clock_read`). `recompile`
+  now looks for such loops (`src/recompiler/spins.*`, `waits_for_a_clock` in `recompile_summary.json`) and fails on one nothing serves.
+- **Saving was slow.** The backup library's wait loop turned 139,732 times a frame, because an ARM7 WaitByLoop with r0 = 0 cost 4 cycles, and play fell 60 to 67 ms behind at every save. The call now also costs the 46 cycles of the BIOS's
+  SWI entry and exit (counted in `bios.cpp`).
+- **Saves could be lost:** a second import overwrote the only backup; two running games overwrote each other (now `<save>.lock`); a file held open at exit cost the last save (now 3 s of retries, then `<name>.unsaved.sav`).
+- **The player:** no message when the game could not start or had to close; Alt+F4 on the touch window closed the lid; touches made in a pause were all played after it; Escape in a list closed the overlay; the microphone's
+  meter never moved; clicks landed a DS pixel off in rotated or fractional layouts; a device chosen by name stayed silent after it was unplugged; the lid played pops (the sink now hears the signal without the SOUNDBIAS level); sound
+  stayed late for up to 90 s after a stall. `Play.cmd` did not start from a folder with `&`.
+- **The console:** "Power off now?" did not turn the console off (power register 0 bit 6); a trimmed ROM stopped the game at the training book (reads past its end give FFh); the LCDs are black while POWCNT1 bit 0 is clear.
+- **Internal resolution:** 3D captured for the other screen alternated with finer 3D at 30 Hz, and wide polygons were sampled in blocks of up to four pixels.
+- **Kennel Setup:** a ROM without the `.nds` ending installed a game that could never start; relative paths installed into the temporary folder; one file lock in the last step threw the installation away.
+- **The checks themselves:** the CPU checks never entered a safe point or an I/O access, skipped a jump table recovered too short and could test an older emitter than the game's. All three now fail as they should.
+
+**Three changes move events** and with them the frames: the 46 cycles above, GBATEK's extra cycles for matrix mode 2 and lights (`CommandTimes`), and the wireless busy waits. With every other fix, the 9,200 frames, the audio of
+`first_set.txt` and the 2,600 frames of `home_from_save.txt` were identical to the build before the audit. With the three, the start-up ends one frame later; the top screen (the dog, whose movements are timing-seeded) differs in 6,689 frames, and the touch
+screen in 2,522, the last of them 4,878. The melonDS comparison is the same before and after: 36 of 43 scenes, the same seven differing (see the system audit above).
+
+**On the final build:** `selftest`, `gx --check`, `gx --geometry`, `touch --sweep`, `cpu --smoke --unicorn --unicorn-functions` (0 mismatches) and `run --check-video` over 9,200 frames pass, and so do `saves.cmd`, `sound-check.cmd`,
+`shared-save.cmd` (4 of 4), `bark-mode.cmd` and `inject.cmd` (34 of 34 screens unmasked, the save equal byte for byte; no sound underrun; the worst VBlanks of the longer live run are 14.7 ms late, at frame 168, and 13.1 ms at frame 4,906, just after the save). `inject.cmd` now uses the default settings:
+it had taken the player's, and a finer internal resolution changes every 3D pixel. `saves.cmd` expected exit code 0 of a game whose last save was not written; that has been 3 since 2026-12-18. KennelSetup.exe installed from a ROM named `renamed.bin`, by relative paths,
+into a folder named `Kennel & Test (1)` in 67 s, and the installed game's 9,200 frame hashes equal the developer build's.
+
+**Left as it is, on purpose.** The mixed colours of 4x4 compressed textures follow melonDS 1.1, though an unmerged melonDS change says the DS keeps a sixth bit (`references.json`). Virtual time goes on while the console sleeps.
+**Not checked:** real DS hardware, a second monitor, a USB sound device, controllers plugged in during play,
+Kennel Setup's window, and Linux, where a store to the ARM7's BIOS still ends the process.
+
+## The clock offset, as on a DS (2026-12-22)
+
+A DS keeps the seconds by which its owner has moved the clock in the firmware's user settings (68h; GBATEK, DS Firmware User Settings), all changes together. The game reads 8 bytes there (0x02080d64, from the copy at 0x027FFCE8) and keeps them, the
+MAC address and the date with every time it stores. Its elapsed-time function (0x020cd01c) takes the difference of the dates, subtracts what the number has grown by since (a negative change counts as none) and never goes below zero. So a clock moved
+forward does not age the dogs, and one moved back stops their time until it has caught up. The offset of the settings used to move the RTC alone, and the dogs aged by all of it.
+
+`OwnerProfile::rtc_offset_seconds` now goes into both copies of the user settings (`firmware.cpp`): FFFFFFFF00000000h plus the signed offset. The upper half was FFh before too, so with no offset not a byte differs and existing saves
+compare equal. A save made with an offset by an earlier build holds no record of it: the first start afterwards takes the offset out once. The offset applies at the next start only (the overlay offers it, like the owner profile). On a DS the clock
+cannot change under a running game either, and here the two halves could not change together: the game reads the date into a copy once a frame, and seven other functions store the number and that date in one record (0x020cd624, 0x020cedd4, 0x020cfa30,
+0x020cfb98, 0x020d1bd4, 0x020d1db0, 0x020d8514), which would keep a mixed pair and age the dogs after all.
+
 ## Open items
 
-- Step 5 phase 2, not done (stopped early at the coordinator's request): the 10-minute paced run (`nintendogs --inject tests/scripts/first_set.txt --frames 36000 --exit --no-save-settings --save-file data/local/playtest/run10.sav --mic-diagnostic data/local/playtest/mic-diagnostic10.json --pacing-trace data/local/playtest/pacing10.tsv`, then read `data/local/reports/nintendogs.json` `audio`, `microphone` and `worst_vblanks`), the game's speech-start threshold (voice module around 0x02096ee0), and the name-teaching scenario as a test and in the melonDS comparison (dropped from phase 2). The sequencer's first two notes differ between emulators in pitch and length for an unknown reason.
-- Step 5 phase 2 review (resolved in phase 3, see its findings): `tests\inject.cmd` fails. Both live runs (edges and marks) miss one tap on the first kennel dialog, the frame-1,890 screenshot is one dialog behind the scripted run, and everything after it differs. The scripted runs, the frame hashes (9,200 frames, window against headless), `tests\saves.cmd` and first-set 43/43 pass. The kennel is where the game starts sampling the microphone (frame 1,137), and AUX conversions now go through `Mic::convert`. A PS4 controller was connected to the host during the run. The cause is not found.
+- Step 5 phase 2, not done (stopped early at the coordinator's request): the 10-minute paced run (`nintendogs --inject tests/scripts/first_set.txt --frames 36000 --exit --no-save-settings --save-file data/local/playtest/run10.sav --mic-diagnostic data/local/playtest/mic-diagnostic10.json --pacing-trace data/local/playtest/pacing10.tsv`, then read `data/local/reports/nintendogs.json` `audio`, `microphone` and `worst_vblanks`), the game's speech-start threshold (voice module around 0x02096ee0), and the name-teaching scenario as a test and in the melonDS comparison (dropped from phase 2).
 - Display capture runs (427 captures in the first 9,150 frames);  `run --no-render` keeps the old stop at the first one.
 - Step 5 phase 1 left: the controller pointer, touch screen and pen are untested on real devices here; the first-tap failures of the earliest live runs have no proven cause (see the findings above). The review items (save failures shown and retried; the queue lock measured) are closed in phase 2.
 - Step 5's audio comparison against hardware captures can also overturn the GetVolumeTable fitted step (`bios_tables.tsv`).
 - The run-time dispatches have no proven target set; `run` lists the ones taken (`dispatch_targets_taken`).
 - The first resume of a new thread is not checked against the thread's entry.
+- Wireless with a partner in range: a frame to one station, a multiplay command that names clients and everything received still stop the run (`wifi.cpp`). The 2,048 us wake-up, the serial transfer times and the other assumed timings are in `platform-bindings.tsv`.
+- The CPU function checks leave out functions with a SWI, CP15, an indirect call or an overlay stub, and their callers (3,262 of 9,683).
 - Unicorn is QEMU: it cannot say what the real cores do where its model differs (the exception file lists those cases and GBATEK decides), and it has no ARM7TDMI.

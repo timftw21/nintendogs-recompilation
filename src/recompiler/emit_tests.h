@@ -3,10 +3,10 @@
 //
 // One test function per chosen reached instruction, per CPU and state, emitted by the same emitter as the game code
 // (emit_instruction_test), so the tests prove the emitter. Each operand form of reached code (the forms of
-// knowledge/instruction_forms.tsv) gets up to eight real encodings that differ in what the semantics depend on (condition,
-// shift kind and amount, immediate rotation, addressing mode, register aliasing, register lists), twelve for a conditional
-// form. A form no test can compare with a reference (SWI, CP15, BKPT: the instruction calls the runtime) is listed with the
-// reason. The table of functions fit for whole-function runs (no I/O, SWI, CP15 or indirect transfer in the call closure)
+// knowledge/instruction_forms.tsv) gets one real encoding for every combination of what the semantics depend on (condition,
+// shift kind and amount, immediate rotation, addressing mode, register aliasing, register lists) that reached code has.
+// A form no test can compare with a reference (SWI, CP15, BKPT: the instruction calls the runtime) is listed with the
+// reason. The table of functions fit for whole-function runs (no SWI, CP15 or indirect transfer in the call closure)
 // goes with them.
 
 #include "common/json.h"

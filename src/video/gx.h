@@ -81,6 +81,11 @@ public:
     void do_swap(Frame3D& out);
     void set_zero_dot_w_limit(u32 v) { zero_dot_w_limit_ = v; }
 
+    // What the times of the commands depend on (system/geometry.cpp): the matrix mode, and POLYGON_ATTR as last written and as BEGIN_VTXS took it.
+    u32 matrix_mode() const { return matrix_mode_; }
+    u32 polygon_attr() const { return polygon_attr_; }
+    u32 begun_polygon_attr() const { return cur_polygon_attr_; }
+
     // Test hooks.
     const s32* position_matrix() const { return pos_; }
     const s32* projection_matrix() const { return proj_; }

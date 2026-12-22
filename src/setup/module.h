@@ -25,6 +25,10 @@ inline constexpr const char* kModuleEntryName = "kennel_module";
 inline constexpr const wchar_t* kModuleFileName = L"nintendogs-guest.dll";
 
 #ifndef NDOGS_MODULE
+// How to replace a damaged installation: KennelSetup.exe never installs into a folder that exists, and the save is inside this one.
+inline constexpr const char* kReinstallAdvice = "To reinstall the game, first copy the data\\user folder (your save and settings) somewhere safe and remove the game's folder; "
+                                                "then run KennelSetup.exe and copy data\\user back.";
+
 // Loads nintendogs-guest.dll from `directory` and returns its tables (kept for the life of the process); fails in plain words when it is missing, damaged or
 // from another version of the game.
 const GuestTables* load_module(const fs::path& directory);

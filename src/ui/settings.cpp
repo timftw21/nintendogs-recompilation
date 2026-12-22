@@ -106,9 +106,9 @@ std::u16string utf16_nickname(const std::string& s, size_t limit) {
 
 std::string restart_reason(const Settings& a, const Settings& b) {
     const ProfileSettings &p = a.profile, &q = b.profile;
-    if (p.nickname != q.nickname || p.birth_month != q.birth_month || p.birth_day != q.birth_day || p.colour != q.colour || p.language != q.language)
-        return "Restart to apply the owner profile.";
-    return {};
+    const bool profile = p.nickname != q.nickname || p.birth_month != q.birth_month || p.birth_day != q.birth_day || p.colour != q.colour || p.language != q.language;
+    const bool clock = a.clock_offset_seconds != b.clock_offset_seconds;
+    return profile && clock ? "Restart to apply the owner profile and the clock." : profile ? "Restart to apply the owner profile." : clock ? "Restart to set the clock." : "";
 }
 
 std::string default_pad_names(const std::string& layout, DsButton b) {
@@ -159,6 +159,22 @@ std::string key_names_for(const Settings& s, DsButton b) {
     return it != s.key_overrides.end() ? it->second : default_key_names(s.keyboard_layout, b);
 }
 
+std::vector<std::string> binding_names(const std::string& list) {
+    if (list == "," || list == "Keypad ,") return {list};
+    std::vector<std::string> out;
+    size_t at = 0;
+    while (at <= list.size()) {
+        size_t end = list.find(',', at);
+        if (end == std::string::npos) end = list.size();
+        std::string name = list.substr(at, end - at);
+        while (!name.empty() && name.front() == ' ') name.erase(name.begin());
+        while (!name.empty() && name.back() == ' ') name.pop_back();
+        if (!name.empty()) out.push_back(name);
+        at = end + 1;
+    }
+    return out;
+}
+
 std::string settings_to_json(const Settings& s) {
     JsonWriter j;
     j.begin_object().field("version", 1);
@@ -197,7 +213,7 @@ std::string settings_to_json(const Settings& s) {
     return j.text() + "\n";
 }
 
-Settings settings_from_json(std::string_view text) {
+Settings settings_from_json(std::string_view text, std::string* notice) {
     const JsonValue root = parse_json(text);
     if (root.kind != JsonValue::Kind::object) fail("settings: the file must hold a JSON object");
     get_integer(root, "version", 1, "version", 1, 1);
@@ -307,8 +323,14 @@ Settings settings_from_json(std::string_view text) {
     }
     if (const JsonValue* c = root.find("clock")) {
         if (c->kind != JsonValue::Kind::object) fail("settings: clock must be an object");
-        s.clock_offset_seconds = get_integer(*c, "offset_seconds", 0, "clock.offset_seconds", -36525ll * 86400, 36525ll * 86400);
-        if (!valid_clock_offset(s.clock_offset_seconds)) fail("settings: clock.offset_seconds must keep the DS clock between 2000 and 2099");
+        s.clock_offset_seconds = get_integer(*c, "offset_seconds", 0, "clock.offset_seconds", -(1ll << 53), 1ll << 53);
+        // The limits move with this PC's clock, so an offset that was good when it was written can be out of them now: that must not stop the game. A day is left before the end of 2099, or the
+        // DS clock would go round to 2000 a second later.
+        if (!valid_clock_offset(s.clock_offset_seconds)) {
+            const s64 host = host_local_seconds_since_2000();
+            s.clock_offset_seconds = std::clamp<s64>(s.clock_offset_seconds, -host, 36525ll * 86400 - 1 - 86400 - host);
+            if (notice) *notice = "The clock offset would put the DS clock outside 2000 to 2099. It was changed to the nearest date in that range (Profile, Clock).";
+        }
     }
     if (const JsonValue* c = root.find("screenshots")) {
         if (c->kind != JsonValue::Kind::object) fail("settings: screenshots must be an object");
@@ -336,7 +358,7 @@ Settings settings_from_json(std::string_view text) {
     return s;
 }
 
-Settings settings_load(const fs::path& file) {
+Settings settings_load(const fs::path& file, std::string* notice) {
     std::error_code ec;
     if (!fs::exists(file, ec)) {
         if (ec) fail("cannot check {} ({})", display(file), ec.message());
@@ -344,7 +366,7 @@ Settings settings_load(const fs::path& file) {
     }
     const std::vector<u8> bytes = read_file(file, 1u << 20);
     try {
-        return settings_from_json(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+        return settings_from_json(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), notice);
     } catch (const Failure& f) {
         fail("{}: {} (fix the file or delete it to start from the defaults)", display(file), f.what());
     }

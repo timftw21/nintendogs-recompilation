@@ -18,6 +18,7 @@ namespace {
 VkContext g_context;
 std::atomic<bool> g_ready{false};
 thread_local void (*g_stop_hook)(const std::string&) = nullptr;
+thread_local void (*g_wait_hook)() = nullptr;
 
 constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
 
@@ -146,6 +147,7 @@ void vk_queue_lock_report(JsonWriter& json) {
     json.end_object();
 }
 void vk_set_stop_hook(void (*hook)(const std::string& text)) { g_stop_hook = hook; }
+void vk_set_wait_hook(void (*hook)()) { g_wait_hook = hook; }
 bool vk_ready() { return g_ready.load(std::memory_order_acquire); }
 
 void vk_note_dispatch(const char* pass, u64 frame, u32 x, u32 y, u32 z) {
@@ -186,7 +188,12 @@ void vk_check(VkResult result, const char* call) {
 }
 
 void vk_wait_fence(VkFence fence, u64 milliseconds, const char* what) {
-    const VkResult r = vkWaitForFences(g_context.device, 1, &fence, VK_TRUE, milliseconds * 1'000'000ull);
+    constexpr u64 kSliceMs = 500;
+    VkResult r = VK_TIMEOUT;
+    for (u64 waited = 0; r == VK_TIMEOUT && waited < milliseconds; waited += kSliceMs) {
+        if (waited && g_wait_hook) g_wait_hook();
+        r = vkWaitForFences(g_context.device, 1, &fence, VK_TRUE, std::min(kSliceMs, milliseconds - waited) * 1'000'000ull);
+    }
     if (r == VK_SUCCESS) return;
     if (r == VK_TIMEOUT) vk_stop(what, std::format("the GPU did not finish within {} ms", milliseconds));
     vk_stop(what, std::format("vkWaitForFences returned {}{}", static_cast<int>(r), r == VK_ERROR_DEVICE_LOST ? " (the device was lost)" : ""));
@@ -297,8 +304,8 @@ void vk_init(const VkOptions& options) try {
         vkGetPhysicalDeviceProperties(d, &props);
         if (props.apiVersion < VK_API_VERSION_1_3) { why_not += std::format("{}: Vulkan {}.{} only; ", props.deviceName, VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion)); continue; }
         const auto& limits = props.limits;
-        if (limits.maxPerStageDescriptorStorageBuffers < 16 || limits.maxDescriptorSetStorageBuffers < 16 ||
-            limits.maxComputeWorkGroupInvocations < 256 || limits.maxComputeWorkGroupSize[0] < 128 || limits.maxComputeWorkGroupSize[1] < 16) {
+        if (limits.maxPerStageDescriptorStorageBuffers < kComposerStorageBuffers || limits.maxDescriptorSetStorageBuffers < kComposerStorageBuffers ||
+            limits.maxComputeWorkGroupInvocations < kComposerWorkgroup || limits.maxComputeWorkGroupSize[0] < kComposerWorkgroup || limits.maxComputeWorkGroupSize[1] < 16) {
             why_not += std::format("{}: insufficient storage buffer or compute workgroup limits; ", props.deviceName);
             continue;
         }

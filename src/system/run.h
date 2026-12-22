@@ -26,11 +26,10 @@ struct PlayHooks {
     SaveWriter* save_writer = nullptr;
     PresentRing* ring = nullptr;
     std::vector<u8> save_image;        // the backup image the card starts with (256 KiB: save_load checks and makes the erased chip for a missing file)
-    bool rtc_host_clock = true;        // the RTC is the host's local time plus `rtc_offset_seconds`; false: the fixed --rtc time on the virtual clock (a scripted run)
-    s64 rtc_offset_seconds = 0;
-    const std::atomic<s64>* rtc_live_offset = nullptr;   // the offset as the overlay changes it while the game runs
+    bool rtc_host_clock = true;        // the RTC is the host's local time plus the owner profile's offset; false: the fixed --rtc time on the virtual clock (a scripted run)
     OwnerProfile owner_profile;        // the firmware's user settings (play only: scripted and injected runs keep the defaults)
-    // The debug captures (DESIGN.txt section 11): F9 sets frame_capture_request (the emulation thread writes the capture to debug_dir), F10 perf_capture_request (5 s of samples).
+    // The debug captures (DESIGN.txt section 11): F9 sets frame_capture_request to 1; the emulation thread writes the capture to debug_dir and answers with
+    // 80000000h and the frame it wrote (0: it could not be written), F10 perf_capture_request (5 s of samples).
     std::atomic<u32>* frame_capture_request = nullptr;
     std::atomic<s32>* debug_pixel = nullptr;
     std::atomic<u32>* perf_capture_request = nullptr;
@@ -76,6 +75,13 @@ struct RunOptions {
 
 // Boots and runs the machine; returns the process exit code (0: the frames ran; 1: the run stopped, named in the report; 3: an internal error).
 int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter& result);
+
+// `--ram-dump`: FRAME:FILE pairs separated by commas. Frame N's dump is made at scanline 0 after VBlank N, where the frame ends (as tools/melonds-frames does), and a run of `frames` frames
+// stops at its last VBlank, before that: a frame it would never write is refused.
+std::vector<std::pair<u64, std::filesystem::path>> parse_ram_dumps(const std::string& spec, u64 frames);
+
+// A host wait on the emulation thread that virtual time stands still for (a GPU fence) calls this now and then: the hang watchdog then sees a wait and not a hang.
+void run_beat();
 
 // boot --plan: the static boot path on both CPUs and what it reaches (system/boot_plan.cpp).
 int command_boot_plan(const InstallPaths& paths, JsonWriter& result);

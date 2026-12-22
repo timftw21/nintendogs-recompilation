@@ -54,7 +54,7 @@ enum class EventKind : u32 {
     Spi,      // an SPI byte transfer ends (arg: unused)
     Sound,    // the next mixer step (32,728.5 Hz)
     Card,     // a card transfer step ends (arg: a CardEvent)
-    Wifi,     // a baseband (arg 0) or RF (arg 1) serial transfer ends
+    Wifi,     // the wireless hardware (arg: a WifiEvent, system/wifi.cpp)
     Geometry, // the geometry engine starts its next command or finishes the last
 };
 
@@ -155,9 +155,7 @@ struct MachineOptions {
     bool survey = false;            // record unimplemented registers and SWIs and go on, instead of stopping (a diagnostic run, never a result)
     u64 max_frames = 0;
     u64 rtc_start_seconds = 0;      // the RTC's time at power on, in seconds since 2000-01-01 00:00:00 (run --rtc)
-    bool rtc_host_clock = false;    // play: the RTC is the host's local time plus `rtc_host_offset_seconds`, not the virtual clock from rtc_start_seconds
-    s64 rtc_host_offset_seconds = 0;
-    const std::atomic<s64>* rtc_live_offset = nullptr;   // play: the offset as the overlay sets it while the game runs (read at each RTC access; rtc_host_offset_seconds when null)
+    bool rtc_host_clock = false;    // play: the RTC is the host's local time plus the owner profile's `rtc_offset_seconds`, not the virtual clock from rtc_start_seconds
     OwnerProfile owner_profile;     // the synthesised firmware's user settings (play: the player's profile; a headless run keeps the defaults, so that runs repeat)
     // play: F9 asks for a frame capture (a snapshot, knowledge/snapshot_format.txt) of a frame shortly after, written to debug_dir with the pixel under the mouse (debug_pixel: -1 none, else screen << 16 | y << 8 | x)
     std::atomic<u32>* frame_capture_request = nullptr;
@@ -221,15 +219,29 @@ public:
     u64 now = 0;            // master clock cycles since power on
     u64 token = 0;          // advances whenever anything a polling CPU could be waiting for may have changed
     u64 frames = 0;         // VBlanks counted
-    std::atomic<u64> heartbeat{0};   // published to the watchdog by the scheduler
+    // Published to the watchdog by the scheduler: each move of virtual time to a later moment. Scheduler rounds would not do: two CPUs whose polling loops keep changing something for each
+    // other take rounds for ever at one moment. Host waits on the emulation thread that virtual time stands still for (the pacer's, the GPU's) have beats of their own (run.cpp progress_of).
+    std::atomic<u64> heartbeat{0};
+    // The run's memory limit (DESIGN.txt section 8): private bytes without the device-local video memory, which Windows counts as private.
+    static constexpr bool over_memory_limit(u64 private_bytes, u64 video_memory, u64 limit) { return private_bytes > limit && private_bytes - limit > video_memory; }
     u64 schedule(u64 time, EventKind kind, u32 arg);  // returns the event's sequence number
-    u32 video_line() const { return static_cast<u32>((now % kCyclesPerFrame) / kCyclesPerLine); }
+    // The cycle the current frame's line 0 began at. Frames follow each other every kCyclesPerFrame cycles, except where the guest writes VCOUNT (vcount_write).
+    u64 frame_origin = 0;
+    s32 next_vcount = -1;   // the line a write of VCOUNT makes the next one (-1: the next in order)
+    void vcount_write(int cpu, u32 value);
+    u32 video_line() const { return static_cast<u32>(((now - frame_origin) % kCyclesPerFrame) / kCyclesPerLine); }
     u32 video_cycle_in_line() const { return static_cast<u32>(now % kCyclesPerLine); }
     // Runs the machine until `stop_requested`, a stop, or a hang (both CPUs waiting with no event). Returns why it returned.
     enum class Exit { FramesDone, Requested };
     Exit run();
     std::atomic<bool> stop_requested{false};
     void request_stop() { stop_requested.store(true, std::memory_order_release); }
+    // The game turned the console off (the power management chip): the run ends here, and the window closes as if the player had closed it.
+    void power_off() {
+        powered_off = true;
+        request_stop();
+    }
+    bool powered_off = false;
 
     // ---- CPU control used by the runtime helpers
     void cpu_yield(int index, Wait wait);   // leaves the running CPU's fiber for the scheduler
@@ -312,7 +324,7 @@ public:
         u64 dma_transfers = 0, dma_units = 0, timer_overflows = 0, math_divisions = 0, math_square_roots = 0;
         u64 spi_bytes = 0, rtc_commands = 0, sound_steps = 0, sound_channel_starts = 0, sound_steps_master_off = 0, sound_capture_starts = 0;
         u64 card_blocks = 0, card_bytes = 0, backup_bytes = 0, backup_programs = 0, backup_erases = 0;
-        u64 geometry_commands = 0, geometry_swaps = 0, geometry_fifo_high = 0, wifi_bb = 0, wifi_rf = 0;
+        u64 geometry_commands = 0, geometry_swaps = 0, geometry_fifo_high = 0, wifi_bb = 0, wifi_rf = 0, wifi_frames = 0;
         u64 swaps_w_buffering = 0, swap_depth_mode_changes = 0, swap_depth_mode_first_change_swap = 0, swap_depth_mode_first_change_frame = 0;   // SWAP_BUFFERS bit 1 (W-buffering) across the game's swaps
     } stats;
 
@@ -370,9 +382,10 @@ public:
     std::vector<u64> overlay_load_frames;    // the frame each was loaded at
     std::vector<u8> overlay_checked;         // 1 once the image check of that load passed (a load without it fails the run)
     // knowledge/hints/thread_switch.tsv: where a thread that called OS_LoadContext continues, where a context OS_SaveContext saved resumes, and the modes
-    // such a context may have: what a thread resume is checked against.
+    // such a context may have: what a thread resume is checked against. And where a thread's structure holds its state, with the value of a thread that ended.
     struct ThreadPair {
         u32 load_return = 0, save_resume = 0, modes = 0;  // modes: a bit mask over the CPSR mode numbers; load_return 0: not configured, no check
+        u32 state_offset = 0, state_ended = 0;            // state_offset 0: not configured, no thread is taken to have ended
     } thread_pair[2];
 
     // knowledge/hints/bindings.tsv: every guest function the machine binds, the data its binding relies on (guest addresses are data, never literals in code) and how

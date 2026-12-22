@@ -73,7 +73,8 @@ struct Explored {
 // without an undefined word, every path ends in a return or a branch to a known entry, calls go to known entries, literal
 // loads read bytes inside an image, nothing runs into marked bytes, and conditional instructions stay a minority (data that
 // decodes as code is conditional about as often as not). `marks` is Explored::marks; `is_entry(image, address)` says whether
-// a function starts there. `reason` names the first failed rule.
+// a function starts there. `reason` names the first failed rule. With `shares_tails` a branch into the middle of known code is allowed: the C library's float routines
+// end in each other's code, which data that happens to decode does too, so gap_scan asks for it only with a function already found on the path.
 struct GapVerdict {
     bool ok = false;
     std::string reason;
@@ -82,7 +83,7 @@ struct GapVerdict {
     u32 missing = 0;  // the call or branch target in the same image that made it fail for being no known function (0: none)
 };
 using IsEntry = std::function<bool(int image, u32 address)>;
-GapVerdict judge_gap_code(const ImageSet& set, const std::vector<std::vector<u8>>& marks, const IsEntry& is_entry, int image, u32 start);
+GapVerdict judge_gap_code(const ImageSet& set, const std::vector<std::vector<u8>>& marks, const IsEntry& is_entry, int image, u32 start, bool shares_tails = false);
 
 struct Entries {
     std::vector<std::tuple<Cpu, Source, u32>> list;  // from data/local/rom/entries.tsv

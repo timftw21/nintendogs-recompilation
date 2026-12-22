@@ -54,6 +54,9 @@ struct GuestTables {
     // the code under them, so that a host address in a body maps to its guest function (guest backtraces). Sorted by address.
     DispatchTable bound_bodies_arm9;
     DispatchTable bound_bodies_arm7;
+    // SHA-256 of the C++ the emitter wrote for every function, in order (recompiler/emit_program.h). The CPU tests carry the same (cpu/insn_tests.h): when the
+    // two differ, they test another emitter than the one that wrote the game. Empty in tables written before it existed.
+    const char* emitted = "";
 };
 
 // Defined by the generated tables.cpp (the ndogs_guest library, or the game module), not by the runtime.

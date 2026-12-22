@@ -1,6 +1,6 @@
 // KennelSetup.exe (DESIGN.txt section 9, setup/install.h): the one file players download. It holds the installer's files as a cabinet (src/setup/package.cmake):
 // it unpacks them to a fresh temporary folder, runs `nintendogs.exe --install` there with its own arguments, waits, and removes the folder. No game code, no
-// SDL and no C++ runtime DLL are needed before the cabinet is unpacked.
+// SDL and no C++ runtime DLL are needed before the cabinet is unpacked. A folder that a killed Setup left there is removed first.
 #include <windows.h>
 #include <setupapi.h>
 
@@ -8,6 +8,8 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+
+#include "setup/work_folder.h"
 
 namespace fs = std::filesystem;
 
@@ -18,8 +20,10 @@ constexpr const wchar_t* kTitle = L"Kennel Setup";
 struct Workspace {
     fs::path path;
     Workspace() {
-        path = fs::temp_directory_path() / (L"KennelSetup-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
-        if (!fs::create_directory(path)) throw std::runtime_error("Setup could not create its temporary folder.");
+        const fs::path temporary = fs::temp_directory_path();
+        ndogs::setup::remove_abandoned_folders(temporary, ndogs::setup::kUnpackPrefix);
+        path = ndogs::setup::make_work_folder(temporary, ndogs::setup::kUnpackPrefix);
+        if (path.empty()) throw std::runtime_error("Setup could not create its temporary folder.");
     }
     ~Workspace() {
         std::error_code ignored;
@@ -121,12 +125,16 @@ int run(HINSTANCE instance, const wchar_t* arguments) {
         }
         if (!SetupIterateCabinetW(cabinet.c_str(), 0, extract, &work.path))
             throw std::runtime_error("Setup could not unpack its files. Check the free space on your Windows drive (it needs about 1 GB).");
-        fs::remove(cabinet);
+        std::error_code ignored;
+        fs::remove(cabinet, ignored);   // for its space only: it goes with the workspace, and a scanner may still be reading it
     }
     // The compiler must not take a developer's options from the environment.
     for (const wchar_t* name : {L"CL", L"_CL_", L"LINK", L"_LINK_", L"CCC_OVERRIDE_OPTIONS", L"CLANG_CONFIG_FILE_SYSTEM_DIR", L"CLANG_CONFIG_FILE_USER_DIR", L"INCLUDE", L"LIB",
                                 L"LIBPATH"})
         SetEnvironmentVariableW(name, nullptr);
+    // The installer runs in the workspace, so it is told which folder the relative paths among the arguments start from.
+    std::error_code no_folder;
+    SetEnvironmentVariableW(L"KENNEL_SETUP_FROM", fs::current_path(no_folder).c_str());
     const fs::path exe = work.path / L"nintendogs.exe";
     std::wstring command = L"\"" + exe.native() + L"\" --install " + arguments;
     STARTUPINFOW si{};

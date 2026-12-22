@@ -20,5 +20,8 @@ void render_reference(const FrameInput& in, FrameOutput& out, Trace2D* trace2d =
 std::vector<std::string> frame_problems(const FrameInput& in);
 // Whether the frame needs the 3D engine's image: engine A shows its 3D layer (BG0 with DISPCNT bit 3, or BG mode 6) on some line, or the capture takes the 3D screen.
 bool frame_uses_3d(const FrameInput& in);
+// The column of the 3D engine's image that column x of line y takes, on the screen and in a capture; from kWidth on it is transparent. GBATEK, DS 3D Final 2D Output: BG0HOFS scrolls the 3D layer through
+// 512 columns, the image and then 256 transparent ones (melonDS GPU3D.cpp GetLine, which its capture uses too).
+u32 column_3d(const FrameInput& in, u32 x, u32 y);
 
 }  // namespace ndogs::video

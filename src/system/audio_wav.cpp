@@ -5,6 +5,7 @@
 #include <complex>
 #include <cstring>
 #include <format>
+#include <span>
 
 #include "common/file.h"
 
@@ -53,12 +54,16 @@ bool read_pcm(const fs::path& file, std::vector<Sample>& samples, u32& rate) {
         const u64 size = load<u32>(chunk + 4);
         if (size + (size & 1) > end - at) return false;
         if (!std::memcmp(chunk, "fmt ", 4)) {
-            u8 fmt[16];
-            if (size < sizeof fmt || channels) return false;
-            wav.read(at, fmt);
+            u8 fmt[40] = {};
+            if (size < 16 || channels) return false;
+            wav.read(at, std::span(fmt).first(std::min<size_t>(size, sizeof fmt)));
+            // The extensible header: the format is the GUID at 24 (KSDATAFORMAT_SUBTYPE_PCM) and the bits that count are at 18.
+            static constexpr u8 kPcm[16] = {1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71};
+            const u16 tag = load<u16>(fmt);
+            const bool pcm = tag == 1 || (tag == 0xFFFE && size >= sizeof fmt && load<u16>(fmt + 18) == 16 && !std::memcmp(fmt + 24, kPcm, sizeof kPcm));
             channels = load<u16>(fmt + 2);
             hz = load<u32>(fmt + 4);
-            if (load<u16>(fmt) != 1 || (channels != 1 && channels != 2) || !hz || load<u16>(fmt + 14) != 16 ||
+            if (!pcm || (channels != 1 && channels != 2) || !hz || load<u16>(fmt + 14) != 16 ||
                 load<u16>(fmt + 12) != channels * 2 || load<u32>(fmt + 8) != 2ull * channels * hz) return false;
         } else if (!std::memcmp(chunk, "data", 4)) {
             if (!channels || size % (2 * channels)) return false;

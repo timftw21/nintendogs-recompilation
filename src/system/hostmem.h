@@ -31,13 +31,15 @@ inline constexpr u32 kBankSize[9] = {0x20000, 0x20000, 0x20000, 0x20000, 0x10000
 inline constexpr u32 kPalette = 0x4C8000, kPaletteSize = 0x1000;  // 2 KiB in use (engine A 1 KiB, engine B 1 KiB)
 inline constexpr u32 kOam = 0x4C9000, kOamSize = 0x1000;          // 2 KiB in use
 inline constexpr u32 kEmptySlot = 0x4CA000, kEmptySlotSize = 0x10000;  // 0xFF: what an empty GBA slot reads
-inline constexpr u32 kTotal = 0x4DA000;
+inline constexpr u32 kBiosArea = 0x4DA000, kBiosAreaSize = 0x4000;  // 0xFF: what the ARM7's BIOS reads for code outside it
+inline constexpr u32 kTotal = 0x4DE000;
 }  // namespace phys
 
 // One view: `size` bytes of the CPU's space starting at `guest` show the section from `offset`.
 struct View {
     u32 guest = 0, size = 0, offset = 0;
     bool writable = true;
+    bool ignores_stores = false;   // read only, and a store does nothing (step_over_ignored_store); a store to any other read-only view stops the run
     bool operator==(const View& o) const = default;
 };
 
@@ -70,6 +72,11 @@ public:
     u32 protected_offset(u64 host) const;  // phys::kTotal for an unrelated fault
     u32 protected_pages() const { return protected_count_; }
 
+    // For the host's fault handler, given the EXCEPTION_POINTERS of any exception: a store to a view that ignores stores is let through for the one instruction that makes it (the
+    // processor steps over it with the pages writable), then the view has its contents and its protection back. True when the exception was one of the two this takes: the guest goes on.
+    // Windows only: elsewhere such a view is just read only.
+    bool step_over_ignored_store(void* exception_pointers);
+
     u64 map_calls() const { return map_calls_; }
 
 private:
@@ -79,6 +86,8 @@ private:
     u64 map_calls_ = 0;
     std::vector<bool> protected_ = std::vector<bool>(phys::kTotal / 4096, false);   // pages of the section currently inaccessible
     u32 protected_count_ = 0;
+    View stepping_;           // the view whose store is being stepped over (size 0: none)
+    Cpu stepping_cpu_ = Cpu::arm7;
     void apply_protection(u32 offset, u32 size, bool no_access);
 };
 

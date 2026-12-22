@@ -1,6 +1,6 @@
 #pragma once
-// Where the mixer's output goes (DESIGN.txt section 5): one 10-bit left and right pair per mixer step (1024 master cycles, 32,728.5 Hz), in order, with runs of an unchanged idle level
-// reported as a count so that a silent machine costs nothing. The machine calls it on the emulation thread: implementations allocate nothing and never block.
+// Where the mixer's output goes (DESIGN.txt section 5): one 10-bit left and right pair per mixer step (1024 master cycles, 32,728.5 Hz) around 200h whatever SOUNDBIAS is, in order, with
+// idle runs reported as a count so that a silent machine costs nothing. The machine calls it on the emulation thread: implementations allocate nothing and never block.
 
 #include "common/bytes.h"
 

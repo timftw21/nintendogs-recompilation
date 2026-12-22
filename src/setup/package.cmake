@@ -47,14 +47,18 @@ foreach(file IN LISTS ndogs_knowledge)
         ndogs_package("${CMAKE_SOURCE_DIR}/knowledge/${file}" "knowledge/${file}")
     endif()
 endforeach()
-# The licenses of what is in the setup and in the installed game.
-foreach(file LICENSE THIRD_PARTY_NOTICES.txt)
-    ndogs_package("${CMAKE_SOURCE_DIR}/${file}" "licenses/${file}")
-endforeach()
-ndogs_package("${CMAKE_SOURCE_DIR}/third_party/sdl3/LICENSE.txt" "licenses/SDL3.txt")
-ndogs_package("${CMAKE_SOURCE_DIR}/third_party/imgui/LICENSE.txt" "licenses/imgui.txt")
-foreach(lib clang lld llvm)
-    ndogs_package("${CMAKE_SOURCE_DIR}/third_party/llvm/${lib}-LICENSE.txt" "licenses/${lib}.txt")
+# The licenses of what is in the setup and in the installed game: the project's own, and the text of every component THIRD_PARTY_NOTICES.txt says is compiled in or shipped. Their terms ask for
+# the text in every copy, so a missing one stops the build.
+foreach(license "LICENSE|LICENSE" "THIRD_PARTY_NOTICES.txt|THIRD_PARTY_NOTICES.txt" "third_party/sdl3/LICENSE.txt|SDL3.txt" "third_party/imgui/LICENSE.txt|imgui.txt"
+        "third_party/volk/LICENSE.txt|volk.txt" "third_party/vma/LICENSE.txt|vma.txt" "third_party/vulkan/LICENSE.txt|vulkan-headers.txt" "third_party/stb/LICENSE.txt|stb.txt"
+        "third_party/llvm/clang-LICENSE.txt|clang.txt" "third_party/llvm/lld-LICENSE.txt|lld.txt" "third_party/llvm/llvm-LICENSE.txt|llvm.txt")
+    string(REPLACE "|" ";" license "${license}")
+    list(GET license 0 file)
+    list(GET license 1 member)
+    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/${file}")
+        message(FATAL_ERROR "KennelSetup.exe must carry ${file}, which is missing")
+    endif()
+    ndogs_package("${CMAKE_SOURCE_DIR}/${file}" "licenses/${member}")
 endforeach()
 
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/payload.ddf" CONTENT "${ndogs_payload_ddf}" @ONLY NEWLINE_STYLE CRLF)
@@ -67,11 +71,11 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/payload.cab"
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/payload.rc" CONTENT "101 RCDATA \"${CMAKE_BINARY_DIR}/payload.cab\"\n" @ONLY)
 set_source_files_properties("${CMAKE_BINARY_DIR}/payload.rc" PROPERTIES OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/payload.cab")
 
-# The launcher: no project code, the static C and C++ runtimes, and any x64 processor (it says so when one cannot run the game).
+# The launcher: no project code but src/setup/work_folder.h, the static C and C++ runtimes, and any x64 processor (it says so when one cannot run the game).
 add_executable(KennelSetup WIN32 src/setup/launcher.cpp resources/kennel_setup.rc resources/kennel_setup.manifest "${CMAKE_BINARY_DIR}/payload.rc")
 target_compile_definitions(KennelSetup PRIVATE UNICODE _UNICODE)
 target_compile_options(KennelSetup PRIVATE ${NDOGS_WARNINGS} /clang:-march=x86-64)
 target_link_libraries(KennelSetup PRIVATE setupapi)
 target_link_options(KennelSetup PRIVATE /MANIFESTUAC:NO)   # resources/kennel_setup.manifest holds its asInvoker level
 set_property(SOURCE resources/kennel_setup.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/resources/nintendogs.ico")
-target_include_directories(KennelSetup PRIVATE resources)
+target_include_directories(KennelSetup PRIVATE resources src)

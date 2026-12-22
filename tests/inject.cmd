@@ -10,6 +10,7 @@ rem
 rem   edges   tests\scripts\live_edges.txt: a one-frame tap, a quick double tap and a drag of the breed list's scrollbar (about 1 minute)
 rem   marks   tests\scripts\first_set.txt: the reference set's script, 12 marks, the dog bought and brought home, the save compared (about 3 minutes)
 rem
+rem The live run uses the default settings (a file that does not exist), not the player's: another internal resolution would change every 3D pixel.
 rem Needs Build.cmd and Install.cmd. Usage: tests\inject.cmd [edges] [marks]   (both when no argument is given)
 setlocal enabledelayedexpansion
 set "ROOT=%~dp0.."
@@ -46,7 +47,7 @@ for %%S in (%SHOTS%) do (
     if defined RANGES (set "RANGES=!RANGES!,%%S-!LAST!") else (set "RANGES=%%S-!LAST!")
 )
 echo [%NAME%] the live run: %SCRIPT% through the window as keyboard and mouse events, in real time
-"%GAME%" --inject %SCRIPT% --frames %FRAMES% --screenshot-at !LIST! --screenshot-singles --shot-dir "%RUN%\live" --size 512x768 --exit --no-mic --no-save-settings --save-file "%RUN%\live.sav" >nul 2>"%RUN%\live.log" || (type "%RUN%\live.log" & exit /b 1)
+"%GAME%" --inject %SCRIPT% --frames %FRAMES% --screenshot-at !LIST! --screenshot-singles --shot-dir "%RUN%\live" --size 512x768 --exit --no-mic --no-save-settings --settings "%RUN%\settings.json" --save-file "%RUN%\live.sav" >nul 2>"%RUN%\live.log" || (type "%RUN%\live.log" & exit /b 1)
 copy /y "%ROOT%\data\local\reports\nintendogs.json" "%RUN%\live-report.json" >nul
 echo [%NAME%] the scripted run: the same script, headless
 "%TOOL%" run --script %SCRIPT% --frames %FRAMES% --screenshots !RANGES! --screenshot-dir "%RUN%\scripted" >nul 2>"%RUN%\scripted.log" || (type "%RUN%\scripted.log" & exit /b 1)

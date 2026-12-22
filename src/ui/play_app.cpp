@@ -38,6 +38,7 @@
 #include "graphics/presenter.h"
 #include "system/live_input.h"
 #include "system/devices.h"
+#include "system/host.h"
 #include "system/machine.h"
 #include "system/pacer.h"
 #include "system/run.h"
@@ -52,6 +53,7 @@
 #include "ui/overlay.h"
 #include "ui/pointer.h"
 #include "ui/pen_track.h"
+#include "ui/play_end.h"
 #include "ui/settings.h"
 
 #ifdef _WIN32
@@ -161,6 +163,7 @@ private:
     void create_window(int slot);
     void destroy_window(int slot);
     void remember_window(int slot);
+    void remember_display();
     void sync_windows();
     void start_threads();
     void stop_threads();
@@ -179,6 +182,7 @@ private:
     void release_input(s64 ns);
     void update_confinement();
     void relayout();
+    static bool SDLCALL live_resize(void* app, SDL_Event* e);
     void publish_scene();
     void save_settings();
     void update_title();
@@ -207,8 +211,7 @@ private:
         int source = 0;   // 1 mouse, 2 finger, 3 pen, 4 controller
         int slot = 1;
         float x = 0, y = 0;
-        bool sent_down = false;
-        float sent_x = -1, sent_y = -1;
+        StylusHandover sent;
     } stylus_;
     SDL_FingerID finger_ = 0;
     SDL_TouchID touch_ = 0;
@@ -229,6 +232,7 @@ private:
     Pacer pacer_;
     std::unique_ptr<PresentRing> ring_;
     std::unique_ptr<Presenter> presenter_;
+    std::optional<SaveLock> save_lock_;   // from before the save is read until it has been written for the last time
     std::unique_ptr<SaveWriter> saver_;
     SaveWriter::Stats save_stats_;
     std::thread presenter_thread_, emu_thread_;
@@ -281,6 +285,7 @@ private:
     void note_injected(const LiveEvent& e);
     PlayHooks hooks_;
     AudioOutput audio_;
+    std::string audio_error_;   // why there is no sound though the settings want it, for the overlay
     // The microphone (DESIGN.txt section 15): the capture (main thread opens and closes the device), the keys, and the machine's Mic once it exists.
     std::unique_ptr<MicCapture> mic_;
     // Access to the machine and its microphone ends when the emulation thread calls finished().
@@ -314,7 +319,7 @@ private:
         double held_ms = 0;
         bool closed = false;
     } overlay_test_;   // --overlay-page with --overlay-hold
-    Settings running_settings_;   // as the game started: the owner profile needs a restart
+    Settings running_settings_;   // as the game started: the owner profile and the clock need a restart
     s64 last_status_ns_ = 0, last_lists_ns_ = 0;
     std::vector<std::string> audio_devices_, mic_devices_, displays_, clip_files_;
     bool overlay_input(const SDL_Event& e);
@@ -329,6 +334,7 @@ private:
     void apply_window_mode();
     void overlay_command(const OverlayCommand& c);
     void notify(const std::string& message, bool error = false);
+    void tell_player(const std::string& text);
     // Restart (the owner profile, an imported save) and the save dialogs. The file dialog answers on its own thread.
     bool restart_ = false;
     fs::path import_save_;
@@ -338,10 +344,8 @@ private:
     int dialog_kind_ = 0;   // 1 import, 2 export
     void show_save_dialog(int kind);
     void dialog_tick();
-    void finish_import_and_restart();
     // The debug captures: F9 (the emulation thread writes it) and F10 (a thread of its own samples the emulation thread for 5 s).
     fs::path debug_dir_;
-    std::atomic<s64> rtc_offset_live_{0};
     std::atomic<u32> frame_capture_request_{0};
     std::atomic<s32> debug_pixel_{-1};
     std::thread perf_thread_;
@@ -374,12 +378,11 @@ int App::slot_of(SDL_WindowID id) const {
 
 void App::init_settings() {
     settings_path_ = args_.settings_file.empty() ? fs::path("data/user/settings.json") : utf8_path(args_.settings_file);
-    settings_ = saved_settings_ = settings_load(settings_path_);
-    if (args_.gap > 128 || args_.rotation > 3) fail("expected a gap of 0 to 128 and a rotation of 0 to 3");
-    if (args_.width > 32767 || args_.height > 32767) fail("window dimensions exceed 32767");
+    std::string notice;
+    settings_ = saved_settings_ = settings_load(settings_path_, &notice);
     LayoutSettings& l = settings_.layout;
     if (!args_.layout.empty()) l.kind = parse_kind(args_.layout);
-    if (args_.rotation >= 0) l.rotation = args_.rotation & 3;
+    if (args_.rotation >= 0) l.rotation = args_.rotation;
     if (args_.gap >= 0) l.gap = args_.gap;
     if (args_.swap >= 0) l.focus_top = l.single_top = l.horizontal_top_right = args_.swap != 0;
     if (args_.integer_scale >= 0) l.integer_scale = args_.integer_scale != 0;
@@ -400,9 +403,9 @@ void App::init_settings() {
     save_file_ = args_.save_file.empty() ? fs::path("data/user/save/nintendogs.sav") : utf8_path(args_.save_file);
     shot_dir_ = args_.shot_dir.empty() ? fs::path("data/user/screenshots") : utf8_path(args_.shot_dir);
     running_settings_ = settings_;
-    rtc_offset_live_.store(settings_.clock_offset_seconds);
     debug_dir_ = paths_.local / "debug";
     overlay_ = std::make_unique<SettingsOverlay>(settings_);
+    if (!notice.empty()) notify(notice);
 }
 
 void App::save_settings() {
@@ -484,14 +487,18 @@ void App::remember_window(int slot) {
     Settings::Position pos{};
     if (args_.hidden || !SDL_GetWindowPosition(window, &pos.x, &pos.y)) return;
     (slot ? settings_.second_window_position : settings_.window_position) = pos;
-    if (!slot) {
-        int count = 0;
-        SDL_DisplayID* ids = SDL_GetDisplays(&count);
-        const auto display = SDL_GetDisplayForWindow(window);
-        for (int i = 0; ids && i < count; ++i)
-            if (ids[i] == display) settings_.display = i;
-        SDL_free(ids);
-    }
+    if (!slot) remember_display();
+}
+
+// The display setting follows the window: the player may have dragged it to another monitor. In full screen the setting already says where it is.
+void App::remember_display() {
+    if (fullscreen_ || !wins_[0].window) return;
+    int count = 0;
+    SDL_DisplayID* ids = SDL_GetDisplays(&count);
+    const auto display = SDL_GetDisplayForWindow(wins_[0].window);
+    for (int i = 0; ids && i < count; ++i)
+        if (ids[i] == display) settings_.display = i;
+    SDL_free(ids);
 }
 
 void App::destroy_window(int slot) {
@@ -517,15 +524,26 @@ void App::sync_windows() {
         create_window(1);
         wins_[1].surface = make_surface(vk().instance, wins_[1].window);
         relayout();   // sizes first, then the presenter may add the target
-        std::lock_guard lock(shared_lock_);
-        shared_[1].surface = wins_[1].surface;
-        shared_[1].active = true;
+        {
+            std::lock_guard lock(shared_lock_);
+            shared_[1].surface = wins_[1].surface;
+            shared_[1].active = true;
+        }
+        if (overlay_open() && !args_.hidden) SDL_RaiseWindow(wins_[0].window);   // the new window took the keyboard from the overlay
     } else if (!want_second && wins_[1].window) {
         if (stylus_.down && stylus_.slot == 1) stylus_set(stylus_.source, false, 0, 0, Pacer::now_ns());
         remember_window(1);
         destroy_window(1);
     }
     relayout();
+}
+
+// While the player drags a window's border Windows keeps the event loop inside SDL, which asks for the redraw from there: this event (data1 is 1 only then), on the main thread
+// (SDL_AddEventWatch's documentation). It comes from the message loop alone, so never inside one of this class's own functions; and shared_lock_, which relayout takes, is never held around a call
+// into SDL.
+bool SDLCALL App::live_resize(void* app, SDL_Event* e) {
+    if (e->type == SDL_EVENT_WINDOW_EXPOSED && e->window.data1 == 1) static_cast<App*>(app)->relayout();
+    return true;
 }
 
 void App::relayout() {
@@ -645,7 +663,9 @@ void App::stylus_set(int source, bool down, float x, float y, s64 ns) {
     if (source == 1 && transition) update_confinement();
     retry_pen_ = false;
     if (script_mode_) return;
-    if (down == stylus_.sent_down && (!down || (stylus_.x == stylus_.sent_x && stylus_.y == stylus_.sent_y))) return;
+    const StylusHandover::Next next = stylus_.sent.next(down, stylus_.x, stylus_.y, pacer_.paused());
+    retry_pen_ = next == StylusHandover::Next::later;
+    if (next != StylusHandover::Next::now) return;
     LiveEvent e;
     e.kind = LiveEvent::Kind::pen;
     e.host_ns = ns;
@@ -661,8 +681,7 @@ void App::stylus_set(int source, bool down, float x, float y, s64 ns) {
         else if (px != script_x_ || py != script_y_) script_line(ns, std::format("touch move {} {}", px, py), true);
         script_pen_ = down, script_x_ = px, script_y_ = py;
     }
-    stylus_.sent_down = down;
-    stylus_.sent_x = stylus_.x, stylus_.sent_y = stylus_.y;
+    stylus_.sent = {down, stylus_.x, stylus_.y};
 }
 
 void App::update_confinement() {
@@ -676,18 +695,8 @@ void App::update_confinement() {
             SDL_SetWindowMouseRect(w.window, nullptr);
             continue;
         }
-        // The layout is in drawable pixels. SDL expects a rectangle in window coordinates.
-        float x0, y0, x1, y1;
-        screen_to_window(bottom, 0, 0, x0, y0);
-        screen_to_window(bottom, 256, 192, x1, y1);
-        // Native (0,0) belongs to the screen. Its opposite corner is excluded even after rotation.
-        auto interval = [](float start, float end) {
-            if (start <= end) return std::pair{static_cast<int>(std::ceil(start)), static_cast<int>(std::ceil(end))};
-            return std::pair{static_cast<int>(std::floor(end)) + 1, static_cast<int>(std::floor(start)) + 1};
-        };
-        const auto [x, right] = interval(x0 / w.sx, x1 / w.sx);
-        const auto [y, bottom_edge] = interval(y0 / w.sy, y1 / w.sy);
-        const SDL_Rect rect{x, y, std::max(1, right - x), std::max(1, bottom_edge - y)};
+        const WindowRect area = screen_window_rect(bottom, w.sx, w.sy);
+        const SDL_Rect rect{area.x, area.y, area.width, area.height};
         SDL_SetWindowMouseRect(w.window, &rect);
     }
 }
@@ -723,7 +732,7 @@ void App::key_event(const SDL_KeyboardEvent& k) {
         push_buttons(static_cast<s64>(k.timestamp) + sdl_offset_);
     }
     mic_key(k);
-    if (k.scancode == lid_key_ && k.down && !k.repeat) {
+    if (k.scancode == lid_key_ && k.down && !k.repeat && !(k.mod & SDL_KMOD_ALT)) {   // Alt+F4 closes a window: SDL sends the key as well, and the game can go on in the other one
         lid_closed_ = !lid_closed_;
         push_buttons(static_cast<s64>(k.timestamp) + sdl_offset_);
         return;
@@ -764,7 +773,9 @@ SDL_Scancode scancode_named(const std::string& name, const char* what) {
 }  // namespace
 
 void App::resolve_action_keys() {
-    ptt_key_ = scancode_named(settings_.mic_push_to_talk_key, "microphone.push_to_talk_key");
+    const SDL_Scancode talk = scancode_named(settings_.mic_push_to_talk_key, "microphone.push_to_talk_key");
+    if (talk != ptt_key_) key_ptt_ = false, ptt_down_ = pad_ptt_;   // the old key's release would go unseen and leave the microphone open
+    ptt_key_ = talk;
     blow_key_ = scancode_named(settings_.mic_blow_key, "microphone.blow_key");
     lid_key_ = scancode_named(settings_.lid_key, "buttons.lid_key");
 }
@@ -805,7 +816,7 @@ void App::mic_key(const SDL_KeyboardEvent& k) {
     if (!mic_ || !machine_) return;
     Mic* mm = machine_->mic.get();
     if (k.scancode == blow_key_) key_blow_ = k.down, mm->set_blow_held(key_blow_ || pad_blow_);
-    if (k.down && !k.repeat)
+    if (k.down && !k.repeat && !pacer_.paused())   // it would play when the game runs again
         for (const auto& [code, index] : clip_keys_)
             if (code == k.scancode) mm->request_clip(index);
 }
@@ -858,6 +869,7 @@ void App::hotkey(SDL_Scancode code, SDL_Keymod mod) {
             break;
         case SDL_SCANCODE_F11:
             settings_.fullscreen = !fullscreen_;
+            remember_display();
             apply_window_mode();
             changed = true;
             break;
@@ -880,6 +892,7 @@ void App::hotkey(SDL_Scancode code, SDL_Keymod mod) {
 // ---- the settings overlay (DESIGN.txt section 11; ui/overlay.h) ------------------------------------------------------------------------------
 
 bool App::overlay_input(const SDL_Event& e) {
+    if (overlay_layer_ && (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED)) overlay_layer_->process_event(e);   // open or not: ImGui lists the gamepads only then
     if (!overlay_ || inject_mode_) return false;   // an injected run is a test of the game's input: no overlay
     auto toggle = [&] {
         if (overlay_->is_open()) close_overlay();
@@ -920,6 +933,9 @@ bool App::overlay_input(const SDL_Event& e) {
         case SDL_EVENT_GAMEPAD_AXIS_MOTION: break;
         default: return false;   // window events, gamepads arriving and leaving: as always
     }
+    // Push-to-talk works on the Microphone page, for its meter (the game hears nothing meanwhile).
+    if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.scancode == ptt_key_ && ptt_key_ != SDL_SCANCODE_UNKNOWN && (!e.key.down || (overlay_->showing_microphone() && !overlay_->capturing())))
+        key_ptt_ = e.key.down, ptt_down_ = key_ptt_ || pad_ptt_;
     if (overlay_->capturing()) {
         // A rebinding waits for the next key or button: it goes to the overlay, not to ImGui.
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
@@ -931,6 +947,8 @@ bool App::overlay_input(const SDL_Event& e) {
             else overlay_->deliver_capture(std::string("key:") + name);
         } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button != SDL_GAMEPAD_BUTTON_GUIDE)
             if (const char* name = SDL_GetGamepadStringForButton(static_cast<SDL_GamepadButton>(e.gbutton.button))) overlay_->deliver_capture(std::string("pad:") + name);
+        // The release of what chose the box is ImGui's: it would think it held, and miss its next press.
+        if (e.type == SDL_EVENT_KEY_UP || e.type == SDL_EVENT_MOUSE_BUTTON_UP) overlay_layer_->process_event(e);
         return true;
     }
     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode == SDL_SCANCODE_ESCAPE) overlay_->request_back();
@@ -940,12 +958,14 @@ bool App::overlay_input(const SDL_Event& e) {
 
 void App::open_overlay() {
     if (!overlay_ || overlay_->is_open()) return;
+    remember_display();
     overlay_->sync(settings_);
     overlay_->set_running(running_settings_);
     // The game keeps running but takes no input while the window is open: what is held is let go, and the microphone gives it silence.
     const s64 now = Pacer::now_ns();
     release_input(now);
     if (mic_) mic_->set_game_muted(true);
+    if (wins_[1].window && !args_.hidden) SDL_RaiseWindow(wins_[0].window);   // the overlay is in this window, and gets no keys while the other has the keyboard
     SDL_StartTextInput(wins_[0].window);
     SDL_ShowCursor();
     last_status_ns_ = 0, last_lists_ns_ = 0;
@@ -1037,7 +1057,10 @@ void App::apply_settings(const Settings& next) {
     std::string problem;
     // Display.
     vsync_ = settings_.vsync && !script_mode_;
-    if (next.fullscreen != before.fullscreen || next.fullscreen_mode != before.fullscreen_mode || next.display != before.display) apply_window_mode();
+    if (next.fullscreen != before.fullscreen || next.fullscreen_mode != before.fullscreen_mode || next.display != before.display) {
+        if (next.display == before.display) remember_display();   // else the player chose one
+        apply_window_mode();
+    }
     // Input. A name SDL does not know (a hand-edited file) leaves the bindings as they were.
     try {
         keymap_.configure(settings_);
@@ -1058,6 +1081,7 @@ void App::apply_settings(const Settings& next) {
     if ((next.audio_enabled != before.audio_enabled || next.audio_device != before.audio_device || next.audio_latency_ms != before.audio_latency_ms) && !script_mode_ && !args_.no_audio) {
         audio_.set_paused(true);
         audio_.close();
+        audio_error_.clear();
         if (next.audio_enabled) {
             AudioOutput::Settings as;
             as.enabled = true;
@@ -1065,7 +1089,7 @@ void App::apply_settings(const Settings& next) {
             as.target_latency_ms = next.audio_latency_ms;
             as.device = next.audio_device;
             std::string why;
-            if (!audio_.open(as, why)) problem = "No sound: " + why;
+            if (!audio_.open(as, why)) problem = audio_error_ = "No sound: " + why;
         }
         audio_.set_paused(pacer_.paused());
     }
@@ -1077,8 +1101,6 @@ void App::apply_settings(const Settings& next) {
         if (machine_) machine_->mic->set_blow_level(blow_level_);
     }
     if (mic_ && next.mic_clips != before.mic_clips) rebuild_clip_bank();
-    // The clock: at once.
-    rtc_offset_live_.store(settings_.clock_offset_seconds, std::memory_order_relaxed);
     // The windows last.
     if (next.layout.kind != before.layout.kind) sync_windows();
     else relayout();
@@ -1124,19 +1146,18 @@ void App::publish_overlay_status(s64 now) {
     OverlayStatus s;
     const s64 host = host_local_seconds_since_2000();
     s.host_time = civil_text(host);
-    s.guest_time = (script_mode_ || inject_mode_) ? std::string("a test run: the clock starts at --rtc and follows the virtual clock") : civil_text(host + settings_.clock_offset_seconds);
+    s.guest_time = (script_mode_ || inject_mode_) ? std::string("a test run: the clock starts at --rtc and follows the virtual clock") : civil_text(host + running_settings_.clock_offset_seconds);
+    if (!script_mode_ && !inject_mode_ && settings_.clock_offset_seconds != running_settings_.clock_offset_seconds) s.guest_time_next = civil_text(host + settings_.clock_offset_seconds);
     if (mic_) {
         s.mic_level = mic_->meter();
         s.mic_open = mic_->open();
         s.mic_waiting_for_key = mic_->indicator() == 2;
         s.mic_recording = mic_->recording();
         s.mic_recorded_seconds = mic_->recorded_seconds();
-        s.mic_device_open = mic_->recording() ? "Recording a clip." : mic_->open() ? "Capturing." : !mic_->last_error().empty() ? "The recording device did not open: " + mic_->last_error() : "";
-    } else {
-        s.mic_device_open = "The microphone is off for this run (started with --no-mic, or a test run).";
+        if (!mic_->last_error().empty()) s.mic_error = "The recording device did not open: " + mic_->last_error();
     }
     s.audio_devices = audio_devices_, s.mic_devices = mic_devices_, s.displays = displays_, s.clip_files = clip_files_;
-    s.audio_device_open = audio_.is_open() ? "Playing on " + audio_.device_name() + "." : "No sound device is open.";
+    s.audio_error = audio_error_;
     s.gamepads.push_back(pads_.describe());
     s.save_file = display(save_file_);
     if (saver_) {
@@ -1229,6 +1250,7 @@ void App::overlay_command(const OverlayCommand& c) {
             }
             Settings next = settings_;
             next.mic_clips[key] = file;
+            overlay_->amend([&](Settings& s) { s.mic_clips[key] = file; });
             apply_settings(next);
             last_lists_ns_ = 0;
             notify(std::format("Recorded {:.1f} s as data\\user\\mic\\{} and bound it to {}.", static_cast<double>(samples.size()) / MicCapture::kRate, file, key));
@@ -1243,7 +1265,7 @@ void App::show_save_dialog(int kind) {
     using Reply = std::promise<DialogResult>;
     auto reply = std::make_unique<Reply>();
     dialog_ = reply->get_future();
-    static const SDL_DialogFileFilter filter{"A DS save (raw, 256 KiB)", "sav"};
+    static const SDL_DialogFileFilter save{"A DS save (raw, 256 KiB)", "sav"}, save_or_backup{"DS saves (raw, 256 KiB) and backups of them", "sav;bak"};
     auto done = +[](void* user, const char* const* files, int) {
         std::unique_ptr<Reply> reply(static_cast<Reply*>(user));
         DialogResult result;
@@ -1251,8 +1273,8 @@ void App::show_save_dialog(int kind) {
         else if (files[0]) result.path = files[0];
         reply->set_value(std::move(result));
     };
-    if (kind == 1) SDL_ShowOpenFileDialog(done, reply.release(), wins_[0].window, &filter, 1, nullptr, false);
-    else SDL_ShowSaveFileDialog(done, reply.release(), wins_[0].window, &filter, 1, "nintendogs.sav");
+    if (kind == 1) SDL_ShowOpenFileDialog(done, reply.release(), wins_[0].window, &save_or_backup, 1, nullptr, false);
+    else SDL_ShowSaveFileDialog(done, reply.release(), wins_[0].window, &save, 1, "nintendogs.sav");
 }
 
 void App::dialog_tick() {
@@ -1272,7 +1294,7 @@ void App::dialog_tick() {
             return;
         }
         import_save_ = utf8_path(path);
-        notify("The game restarts with the imported save.");
+        notify("The game restarts with the imported save. The save it replaces is kept beside it as a .bak file.");
         restart_ = true;
         quit_ = true;
     } else {
@@ -1283,28 +1305,6 @@ void App::dialog_tick() {
             notify(std::format("The save could not be exported. {}", ex.what()), true);
         }
     }
-}
-
-// After everything has stopped and the save writer has finished: the imported save goes in place (the old one kept as .bak), and the game starts again with the same arguments.
-void App::finish_import_and_restart() {
-    if (!import_save_.empty()) {
-        try {
-            save_import(import_save_, save_file_);
-            std::println(stderr, "nintendogs: imported {} (the previous save is {}.bak)", display(import_save_), display(save_file_));
-        } catch (const std::exception& ex) {
-            fail("could not import the save ({})", ex.what());
-        }
-    }
-#ifdef _WIN32
-    STARTUPINFOW si{};
-    si.cb = sizeof si;
-    PROCESS_INFORMATION pi{};
-    std::wstring command = GetCommandLineW();
-    if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    } else fail("could not restart the game (Windows error {})", GetLastError());
-#endif
 }
 
 // ---- the debug captures (DESIGN.txt section 11: F9 and F10) ---------------------------------------------------------------------------------
@@ -1346,7 +1346,7 @@ void App::start_perf_capture() {
             emu = emu_thread_.native_handle();
             presenter = presenter_thread_.native_handle();
 #endif
-            const u64 first = pacer_.lateness_published();
+            const u64 first = pacer_.vblank_count();
             const double emu0 = thread_cpu_seconds_of(emu), presenter0 = thread_cpu_seconds_of(presenter);
             const Presenter::Stats p0 = presenter_->stats();
             const auto t0 = std::chrono::steady_clock::now();
@@ -1354,9 +1354,8 @@ void App::start_perf_capture() {
             const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             const double emu1 = thread_cpu_seconds_of(emu), presenter1 = thread_cpu_seconds_of(presenter);
             const Presenter::Stats p1 = presenter_->stats();
-            const u64 last = pacer_.lateness_published();
-            const float* late = pacer_.lateness_data();
-            std::vector<float> window(late + first, late + last);
+            const u64 last = pacer_.vblank_count();
+            const std::vector<float> window = pacer_.lateness(first, last);
             JsonWriter j;
             j.begin_object().field("command", "nintendogs F10").field("taken_at", time_stamp()).field("seconds", wall);
             j.field("vblanks", static_cast<u64>(window.size())).field("vblanks_expected", wall * 59.8261);
@@ -1401,8 +1400,10 @@ void App::debug_tick() {
     const u32 r = frame_capture_request_.load(std::memory_order_acquire);
     if (r & 0x80000000u) {
         frame_capture_request_.store(0);
-        const fs::path dir = debug_dir_ / std::format("frame_{:06}_f9", r & 0x7FFFFFFFu);
-        notify(std::format("Frame capture: {} (read it with nintendogs-tool frame {}{})", display(dir), display(dir),
+        const u32 frame = r & 0x7FFFFFFFu;
+        const fs::path dir = debug_dir_ / std::format("frame_{:06}_f9", frame);
+        if (!frame) notify(std::format("The frame capture could not be written in {}. Is there room on that drive?", display(debug_dir_)), true);
+        else notify(std::format("Frame capture: {} (read it with nintendogs-tool frame {}{})", display(dir), display(dir),
                            debug_pixel_.load() >= 0 ? std::format(" --pixel {},{},{}", (debug_pixel_.load() >> 16) ? "bottom" : "top", debug_pixel_.load() & 0xFF, (debug_pixel_.load() >> 8) & 0xFF) : std::string()));
     }
     std::string done, error;
@@ -1431,7 +1432,7 @@ void App::start_script() {
         if ((sent_buttons_ >> b) & 1) script_line(now, std::format("key down {}", kScriptButtons[b]));
     script_buttons_ = sent_buttons_;
     if (sent_lid_) script_line(now, "lid close"), script_lid_ = true;
-    if (stylus_.sent_down) script_line(now, std::format("touch down {} {}", static_cast<int>(stylus_.sent_x), static_cast<int>(stylus_.sent_y)), true), script_pen_ = true;
+    if (stylus_.sent.down) script_line(now, std::format("touch down {} {}", static_cast<int>(stylus_.sent.x), static_cast<int>(stylus_.sent.y)), true), script_pen_ = true;
     script_file_.clear();
     notify("Recording the input as a script.");
 }
@@ -1485,12 +1486,16 @@ void App::write_screenshots() {
         std::error_code ec;
         fs::create_directories(shot_dir_, ec);
         const std::string base = std::format("nintendogs_{}_frame{}", stamp, c.frame);
-        write_png(shot_dir_ / (base + ".png"), 256, 384, both.data());
-        if (settings_.screenshot_singles) {
-            write_png(shot_dir_ / (base + "_top.png"), 256, 192, top.data());
-            write_png(shot_dir_ / (base + "_bottom.png"), 256, 192, bottom.data());
+        try {
+            write_png(shot_dir_ / (base + ".png"), 256, 384, both.data());
+            if (settings_.screenshot_singles) {
+                write_png(shot_dir_ / (base + "_top.png"), 256, 192, top.data());
+                write_png(shot_dir_ / (base + "_bottom.png"), 256, 192, bottom.data());
+            }
+            std::println(stderr, "screenshot: {}", display(shot_dir_ / (base + ".png")));
+        } catch (const std::exception& ex) {
+            notify(std::format("The screenshot was not written. {}", ex.what()), true);
         }
-        std::println(stderr, "screenshot: {}", display(shot_dir_ / (base + ".png")));
     }
 }
 
@@ -1526,7 +1531,7 @@ void App::update_title() {
     if (last_title_ns_ && now > last_title_ns_) hz = static_cast<double>(v - last_title_vblanks_) * 1e9 / static_cast<double>(now - last_title_ns_);
     last_title_ns_ = now, last_title_vblanks_ = v;
     const std::string save_problem = saver_ ? saver_->failure_text() : std::string();
-    const std::string text = std::format("Nintendogs: Best Friends  [{}{}]  {:.2f} Hz{}{}{}", layout_name(settings_.layout.kind), pads_.any() ? ", gamepad" : "", hz, pacer_.paused() ? "  PAUSED" : "", save_problem.empty() ? "" : "  ", save_problem);
+    const std::string text = std::format("Nintendogs: Best Friends  [{}{}]  {:.2f} Hz{}{}{}{}", layout_name(settings_.layout.kind), pads_.any() ? ", gamepad" : "", hz, pacer_.paused() ? "  PAUSED" : "", lid_closed_ ? "  LID CLOSED" : "", save_problem.empty() ? "" : "  ", save_problem);
     SDL_SetWindowTitle(wins_[0].window, text.c_str());
 }
 
@@ -1573,6 +1578,10 @@ void App::handle(const SDL_Event& e) {
             if (slot == 1) {
                 settings_.layout.kind = LayoutKind::vertical;
                 sync_windows();
+                overlay_->amend([&](Settings& s) {
+                    s.layout.kind = settings_.layout.kind;
+                    s.second_window_width = settings_.second_window_width, s.second_window_height = settings_.second_window_height, s.second_window_position = settings_.second_window_position;
+                });
                 save_settings();
             } else {
                 quit_ = true;
@@ -1602,7 +1611,7 @@ void App::handle(const SDL_Event& e) {
         case SDL_EVENT_MOUSE_MOTION: {
             const int slot = slot_of(e.motion.windowID);
             if (slot < 0 || e.motion.which == SDL_TOUCH_MOUSEID || e.motion.which == SDL_PEN_MOUSEID) break;
-            const float wx = e.motion.x * wins_[slot].sx, wy = e.motion.y * wins_[slot].sy;
+            const float wx = mouse_pixel(e.motion.x, wins_[slot].sx), wy = mouse_pixel(e.motion.y, wins_[slot].sy);
             hover_slot_ = slot, hover_wx_ = wx, hover_wy_ = wy;
             float sx, sy;
             hover_over_bottom_ = window_to_screen(wins_[slot].layout.screen[1], wx, wy, sx, sy);
@@ -1619,7 +1628,7 @@ void App::handle(const SDL_Event& e) {
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             if (e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID && e.button.which != SDL_PEN_MOUSEID) {
                 const int slot = slot_of(e.button.windowID);
-                if (slot >= 0) pointer_down(1, slot, e.button.x * wins_[slot].sx, e.button.y * wins_[slot].sy, host_ns(e));
+                if (slot >= 0) pointer_down(1, slot, mouse_pixel(e.button.x, wins_[slot].sx), mouse_pixel(e.button.y, wins_[slot].sy), host_ns(e));
                 publish_scene();
             }
             break;
@@ -1634,7 +1643,7 @@ void App::handle(const SDL_Event& e) {
             if (slot < 0 || stylus_.down) break;
             touch_ = e.tfinger.touchID;
             finger_ = e.tfinger.fingerID;
-            pointer_down(2, slot, e.tfinger.x * static_cast<float>(wins_[slot].pw), e.tfinger.y * static_cast<float>(wins_[slot].ph), host_ns(e));
+            pointer_down(2, slot, finger_pixel(e.tfinger.x, wins_[slot].pw), finger_pixel(e.tfinger.y, wins_[slot].ph), host_ns(e));
             if (!stylus_.down) finger_ = 0;
             publish_scene();
             break;
@@ -1642,7 +1651,7 @@ void App::handle(const SDL_Event& e) {
         case SDL_EVENT_FINGER_MOTION: {
             const int slot = slot_of(e.tfinger.windowID);
             if (slot >= 0 && e.tfinger.touchID == touch_ && e.tfinger.fingerID == finger_ && stylus_.source == 2)
-                pointer_move(2, slot, e.tfinger.x * static_cast<float>(wins_[slot].pw), e.tfinger.y * static_cast<float>(wins_[slot].ph), host_ns(e));
+                pointer_move(2, slot, finger_pixel(e.tfinger.x, wins_[slot].pw), finger_pixel(e.tfinger.y, wins_[slot].ph), host_ns(e));
             publish_scene();
             break;
         }
@@ -1670,6 +1679,17 @@ void App::handle(const SDL_Event& e) {
             if (e.ptouch.which == pen_) pointer_up(3, host_ns(e));
             publish_scene();
             break;
+        case SDL_EVENT_AUDIO_DEVICE_ADDED:
+        case SDL_EVENT_AUDIO_DEVICE_REMOVED: {
+            std::string why;
+            if (audio_.device_event(e.adevice, why)) {
+                audio_error_ = why.empty() ? std::string() : "No sound: " + why;
+                if (!why.empty()) notify(audio_error_, true);
+            }
+            if (mic_) mic_device_event(*mic_, e.adevice);
+            last_lists_ns_ = 0;   // the overlay's device lists
+            break;
+        }
         case SDL_EVENT_GAMEPAD_ADDED: pads_.added(e.gdevice.which); break;
         case SDL_EVENT_GAMEPAD_REMOVED: pads_.removed(e.gdevice.which); break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
@@ -1707,7 +1727,8 @@ void App::tick() {
             std::lock_guard lock(machine_lock_);
             if (machine_) conversions = machine_->mic->conversions();
         }
-        mic_->update(static_cast<double>(now - run_start_ns_) / 1e9, conversions, ptt_down_, pacer_.paused() || overlay_open() || !SDL_GetKeyboardFocus());
+        mic_->update(static_cast<double>(now - run_start_ns_) / 1e9, conversions, ptt_down_, pacer_.paused() || overlay_open() || !SDL_GetKeyboardFocus(),
+                     overlay_->showing_microphone() && SDL_GetKeyboardFocus());
         if (mic_->recording() && !mic_->open()) {
             mic_->stop_recording();
             notify("Recording failed. " + mic_->last_error(), true);
@@ -1778,6 +1799,7 @@ void App::tick() {
         pointer_up(4, now);
         push_buttons(now);
     }
+    if (overlay_ && overlay_->showing_microphone() && SDL_GetKeyboardFocus()) pad_ptt_ = pads_.action_held(ExtraAction::push_to_talk), ptt_down_ = key_ptt_ || pad_ptt_;   // as in overlay_input
     // Refresh both indicators after keyboard and controller input have settled.
     if (mic_) {
         const bool blowing = key_blow_ || pad_blow_;
@@ -1834,9 +1856,8 @@ void App::inject_step() {
         const u16 changed = static_cast<u16>(ev.keys ^ inject_state_.keys);
         const u8 ext_changed = static_cast<u8>(ev.ext ^ inject_state_.ext);
         auto key = [&](DsButton b, bool down) {
-            const std::string names = key_names_for(settings_, b);
-            const std::string first = names == "," ? names : names.substr(0, names.find(','));
-            const SDL_Scancode sc = scancode_named(first, "injected key");
+            const std::vector<std::string> names = binding_names(key_names_for(settings_, b));
+            const SDL_Scancode sc = scancode_named(names.empty() ? std::string() : names.front(), "injected key");
             if (sc == SDL_SCANCODE_UNKNOWN) fail("--inject needs a key for {}", button_name(b));
             SDL_Event k{};
             k.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
@@ -2001,8 +2022,6 @@ void App::start_threads() {
     hooks_.ring = ring_.get();
     hooks_.save_writer = saver_.get();
     hooks_.rtc_host_clock = !(script_mode_ || inject_mode_);
-    hooks_.rtc_offset_seconds = settings_.clock_offset_seconds;
-    hooks_.rtc_live_offset = &rtc_offset_live_;
     hooks_.frame_capture_request = &frame_capture_request_;
     hooks_.debug_pixel = &debug_pixel_;
     hooks_.debug_dir = debug_dir_;
@@ -2012,6 +2031,7 @@ void App::start_threads() {
         hooks_.owner_profile.birth_day = static_cast<u8>(settings_.profile.birth_day);
         hooks_.owner_profile.colour = static_cast<u8>(settings_.profile.colour);
         hooks_.owner_profile.language = static_cast<u8>(settings_.profile.language);
+        hooks_.owner_profile.rtc_offset_seconds = settings_.clock_offset_seconds;
     }
     hooks_.booted = [this](Machine& m) {
         std::lock_guard lock(machine_lock_);
@@ -2053,7 +2073,7 @@ void App::start_threads() {
 #ifdef NDOGS_HAVE_GUEST
             tables_install(&guest_tables());
 #else
-            if (!tables_installed()) fail("the game module is not loaded: run KennelSetup.exe again to reinstall the game");   // play.cpp loads it at start
+            if (!tables_installed()) fail("the game module is not loaded. To reinstall the game, first copy the data\\user folder (your save and settings) somewhere safe and remove the game's folder; then run KennelSetup.exe and copy data\\user back.");   // play.cpp loads it at start
 #endif
             RunOptions ro;
             ro.frames = args_.frames;
@@ -2142,7 +2162,7 @@ void App::write_report(int code) {
     }
     {
         const SaveWriter::Stats s = save_stats_;
-        j.key("save").begin_object().field("file", display(save_file_)).field("requests", s.requests).field("writes", s.writes).field("failures", s.failures).field("retries", s.retries).field("failing_at_exit", s.failing);
+        j.key("save").begin_object().field("file", display(save_file_)).field("requests", s.requests).field("writes", s.writes).field("failures", s.failures).field("retries", s.retries).field("failing_at_exit", s.failing).field("kept_as", display(s.kept_as));
         if (!s.last_error.empty()) j.field("last_error", s.last_error);
         j.end_object();
     }
@@ -2208,6 +2228,8 @@ int App::run() {
     if ((script_mode_ || inject_mode_) && args_.save_file.empty()) {
         save_file_ = paths_.local / "play_scratch.sav";
         write_file(save_file_, std::vector<u8>(kSaveBytes, 0xFF));
+    } else {
+        save_lock_.emplace(save_file_);
     }
     hooks_.save_image = save_load(save_file_, false);
     init_video();
@@ -2235,8 +2257,10 @@ int App::run() {
         as.target_latency_ms = settings_.audio_latency_ms;
         as.device = settings_.audio_device;
         std::string why;
-        if (!audio_.open(as, why)) std::println(stderr, "nintendogs: no sound: {}", why);
-        else std::println(stderr, "nintendogs: sound on {}", audio_.device_name());
+        if (!audio_.open(as, why)) {
+            std::println(stderr, "nintendogs: no sound: {}", why);
+            if (as.enabled) audio_error_ = "No sound: " + why;
+        } else std::println(stderr, "nintendogs: sound on {}", audio_.device_name());
     }
     init_mic();
     resolve_action_keys();
@@ -2245,6 +2269,7 @@ int App::run() {
     try {
         start_threads();
         if (args_.overlay_page >= 0) overlay_->open_page(std::clamp(args_.overlay_page, 0, SettingsOverlay::kPages - 1));   // opened once the game runs (tick)
+        SDL_AddEventWatch(live_resize, this);
         std::println(stderr, "nintendogs: {} layout, {}, gamepads: {}; save {}", layout_name(settings_.layout.kind), vsync_ ? "vsync" : "no vsync", pads_.describe(), display(save_file_));
         while (!quit_.load()) {
             SDL_Event e;
@@ -2260,6 +2285,7 @@ int App::run() {
         main_error = ex.what();
         std::println(stderr, "error: {}", ex.what());
     }
+    SDL_RemoveEventWatch(live_resize, this);
     // Wind down: the machine stops, the presenter stops, the save is flushed, the files are written.
     main_cpu_s_ = thread_cpu_seconds();
     wall_s_ = static_cast<double>(Pacer::now_ns() - run_start_ns_) / 1e9;
@@ -2275,7 +2301,7 @@ int App::run() {
         mic_->finish(static_cast<double>(Pacer::now_ns() - run_start_ns_) / 1e9);
         write_mic_diagnostic();
     }
-    save_stats_ = saver_->finish();   // writes what is pending (a failed image gets one last try)
+    save_stats_ = saver_->finish();   // writes what is pending, or keeps it beside the save
     write_screenshots();
     finish_frame_hashes();
     write_script_captures();
@@ -2284,21 +2310,35 @@ int App::run() {
         remember_window(1);
         save_settings();
     }
-    if (save_stats_.failing && !args_.hidden && !script_mode_ && !inject_mode_)
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "The save was not written", ("The game's save could not be written to " + display(save_file_) + ".\n\n" + save_stats_.last_error + "\n\nThe save of this session is lost unless the problem is fixed and the game is played on.").c_str(), nullptr);
     int code = save_stats_.failing ? 3 : emu_code_;
-    if (!args_.pacing_trace.empty()) {
-        std::string text = "vblank\tlate_us\n";
-        const std::vector<float>& series = pacer_.series();
-        for (size_t i = 0; i < series.size(); ++i) text += std::format("{}\t{:.1f}\n", i + 1, series[i]);
-        write_text(utf8_path(args_.pacing_trace), text);
-    }
     try {
+        if (!args_.pacing_trace.empty()) {
+            std::string text = "vblank\tlate_us\n";
+            const u64 last = pacer_.vblank_count();
+            const std::vector<float> series = pacer_.lateness(0, last);
+            for (size_t i = 0; i < series.size(); ++i) text += std::format("{}\t{:.1f}\n", last - series.size() + i + 1, series[i]);
+            write_text(utf8_path(args_.pacing_trace), text);
+        }
         write_report(code);
     } catch (const std::exception& ex) {
         std::println(stderr, "Could not write the run report. {}", ex.what());
         code = 3;
     }
+    // The import, now that the game has written its last save; then one box for everything the player must know.
+    PlayEnd end;
+    end.error = emu_error_, end.started = pacer_.started();
+    if (save_stats_.failing) end.save_file = display(save_file_), end.save_error = save_stats_.last_error, end.save_kept_as = display(save_stats_.kept_as);
+    end.import = !import_save_.empty(), end.restart = restart_;
+    const bool restart = restart_ && end.error.empty() && end.save_error.empty();
+    if (restart && end.import) {
+        try {
+            const fs::path backup = save_import(import_save_, save_file_);
+            std::println(stderr, "nintendogs: imported {} (the save it replaces is {})", display(import_save_), backup.empty() ? "none" : display(backup));
+        } catch (const std::exception& ex) {
+            end.import_error = ex.what();
+        }
+    }
+    tell_player(play_end_text(end));
     presenter_.reset();
     ring_.reset();
     if (wins_[1].surface) SDL_Vulkan_DestroySurface(vk().instance, wins_[1].surface, nullptr);
@@ -2312,8 +2352,17 @@ int App::run() {
     SDL_Quit();
     std::fflush(stdout);
     std::fflush(stderr);
-    if (restart_ && !code) finish_import_and_restart();
+    save_lock_.reset();
+    if (restart)
+        if (const u32 error = start_program_again(args_.started_in, false)) tell_player(std::format("The game could not be started again (Windows error {}). Please open it yourself.", error));
     return code;
+}
+
+// A box over the game, or after it. Never in a run without a player, which would wait for someone to close it.
+void App::tell_player(const std::string& text) {
+    if (text.empty()) return;
+    std::println(stderr, "nintendogs: {}", text);
+    if (!args_.hidden && !script_mode_ && !inject_mode_) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Nintendogs: Best Friends", text.c_str(), nullptr);
 }
 
 }  // namespace

@@ -55,6 +55,9 @@ struct Program {
     // knowledge/hints/outer_frame_returns.tsv: (CPU 9 or 7, address of an indirect call) -> the callee the row lists. Only these call sites may unwind (cpu/runtime.h unwind_return);
     // every other call that comes back to the wrong address stops.
     std::map<std::pair<int, u32>, u32> outer_returns;
+    // The bound functions whose binding can wait (the data key `waits` of a bindings.tsv row) -> the guest word whose change it waits for, or 0 for a time: a loop that
+    // calls one is served (recompiler/spins.h).
+    std::map<std::pair<int, u32>, u32> waits;
     BindKind binding(int cpu, u32 address) const {
         const auto it = bindings.find({cpu, address});
         return it == bindings.end() ? BindKind::none : it->second;

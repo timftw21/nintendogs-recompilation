@@ -82,8 +82,11 @@ Fiber* new_thread_fiber(Machine& m, int cpu, u32 target) {
     return f;
 }
 
+// Whether the SDK's thread structure at `thread` says that the thread has ended (knowledge/hints/thread_switch.tsv, state_offset and state_ended).
+bool thread_ended(const Machine::ThreadPair& pair, int cpu, u32 thread) { return pair.state_offset && read32(cpu, thread + pair.state_offset) == pair.state_ended; }
+
 // Parks the running thread under `leaving` and runs `next` (a parked thread, or a new one starting at `fresh_target`); returns when something
-// loads the leaving thread again.
+// loads the leaving thread again, which never happens to a thread that ended.
 //
 // The resume is checked against what the SDK saved (knowledge/hints/thread_switch.tsv): a thread parked in an OS_LoadContext call must be loaded from a
 // context OS_SaveContext made (it resumes at the save routine's return site, in a mode the table lists, in ARM state) and must have called OS_LoadContext
@@ -120,13 +123,13 @@ void switch_thread(Machine& m, int cpu, ParkedThread::Kind kind, u32 leaving, u3
             guest_stop(*m.ctx[cpu], StopReason::ThreadFault, d);
         }
     }
-    if (leaving) {
+    if (leaving)
         for (const ParkedThread& p : s.parked)
             if (p.key == leaving) thread_fault(m, cpu, "a thread is parked twice: the SDK's current-thread record and the contexts disagree", fresh_target);
-        s.parked.push_back({leaving, self, kind, interrupted_pc});
-    } else {
-        s.graveyard.push_back(self);  // the thread that ended: its fiber is destroyed once nothing runs on it
-    }
+    // A thread that ended is saved like any other (OS_Rescheduler calls OS_SaveContext without looking at its state), so its state word tells, not a missing save. Its
+    // context is never loaded again, and the next thread made in the same structure has the same key: the fiber must not stay parked under it.
+    if (leaving && !thread_ended(pair, cpu, leaving)) s.parked.push_back({leaving, self, kind, interrupted_pc});
+    else s.graveyard.push_back(self);  // destroyed once nothing runs on it
     if (!target) target = new_thread_fiber(m, cpu, fresh_target);
     s.running_key = next;
     m.ctx[cpu]->thread = next;  // stop reports name the thread
@@ -393,6 +396,37 @@ NDOGS_API u32 bind_a9_02080c98(Context& c, GuestFn translated) {
     if (Machine* m = machine()) {
         if (Machine::BindingRow* b = m->binding("spin_wait", 0)) ++b->calls, ++b->matched;
         m->cpu_wait_cycles(0, iterations * 2);
+    }
+    return result;
+}
+
+// The body of PM_SetLCDPower (bindings.tsv lcd_power). It refuses to turn the LCD on, and returns 0, until eight VBlanks have passed since it went off, and the closed-lid loop
+// (0x020d5430) asks again at once until it agrees. That loop takes no virtual time by itself, so no VBlank came and it never ended. A refusal therefore waits, as a
+// polling loop's back edge does, until something changed; every other call is the translated body alone.
+NDOGS_API u32 bind_a9_0200236c(Context& c, GuestFn translated) {
+    const u32 result = translated(c);
+    Machine* m = machine();
+    Machine::BindingRow* row = m ? m->binding("lcd_power", 0) : nullptr;
+    if (!row) return result;
+    ++row->calls;
+    if (c.r[0] == 0) {
+        ++row->matched;
+        poll_wait(c, static_cast<u32>(PollKind::memory), row->number("waits"), row->address);
+    }
+    return result;
+}
+
+// RTC_GetDateTime (bindings.tsv clock_read). It returns 1, "busy", at once while another clock read is under way, and its callers ask again at once until it returns 0. The game
+// starts a read of its own every frame, whose answer the ARM7 brings only when it gets to run, so asking again must let time pass, as a polling loop's back edge does.
+NDOGS_API u32 bind_a9_0206da50(Context& c, GuestFn translated) {
+    const u32 result = translated(c);
+    Machine* m = machine();
+    Machine::BindingRow* row = m ? m->binding("clock_read", 0) : nullptr;
+    if (!row) return result;
+    ++row->calls;
+    if (c.r[0] == 1) {
+        ++row->matched;
+        poll_wait(c, static_cast<u32>(PollKind::memory), row->number("waits"), row->address);
     }
     return result;
 }

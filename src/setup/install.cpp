@@ -16,6 +16,7 @@
 #include "install/supported.h"
 #include "recompiler/recompile.h"
 #include "setup/module.h"
+#include "setup/work_folder.h"
 
 namespace ndogs::setup {
 
@@ -28,13 +29,11 @@ fs::path default_install_parent() {
 
 namespace {
 
-// The folder the installation is assembled in, beside the destination (so that the last step is one rename on the same drive). Removed unless published.
+// A folder the installation is assembled in, beside the destination (so that the last step is one rename on the same drive). Removed unless published.
 struct Staging {
     fs::path path;
-    explicit Staging(const fs::path& parent) {
-        path = parent / std::format(".kennel-setup-{}-{}", GetCurrentProcessId(), GetTickCount64());
-        std::error_code ec;
-        if (!fs::create_directory(path, ec)) fail("Setup cannot write to {}. Choose another place to install.", display(parent));
+    explicit Staging(const fs::path& parent) : path(make_work_folder(parent, kStagingPrefix)) {
+        if (path.empty()) fail("Setup cannot write to {}. Choose another place to install.", display(parent));
     }
     ~Staging() {
         std::error_code ignored;
@@ -175,6 +174,14 @@ void check_module(const fs::path& directory) {
     if (!ok) fail("The compiled game is incomplete.");
 }
 
+// Setup never touches a folder that exists: an earlier installation there holds the player's save.
+[[noreturn]] void fail_existing(const fs::path& destination) {
+    fail("{} already exists, and Setup leaves existing folders alone. Choose another place. To update or reinstall the game there, first copy its data\\user folder (your save and settings) "
+         "somewhere safe and remove the old folder; then install, and copy data\\user back.", display(destination));
+}
+
+constexpr u32 kPublishPatienceMs = 10'000;   // a virus scanner has looked at the new files by then
+
 }  // namespace
 
 Installer::Installer(fs::path bundle) : bundle_(std::move(bundle)) {
@@ -222,10 +229,11 @@ void Installer::run(fs::path rom) {
             if (!fs::exists(bundle_ / name)) fail("Setup's own files are missing. Open KennelSetup.exe to install the game.");
         if (destination_.empty() || !destination_.has_parent_path()) fail("Choose a folder to install the game in.");
         std::error_code ec;
-        if (fs::exists(destination_, ec)) fail("{} already exists. Choose another place: Setup leaves existing files alone.", display(destination_));
+        if (fs::exists(destination_, ec)) fail_existing(destination_);
         const fs::path parent = destination_.parent_path();
         fs::create_directories(parent, ec);
         if (ec) fail("Setup cannot create {}. Choose another place to install.", display(parent));
+        remove_abandoned_folders(parent, kStagingPrefix);
         constexpr u64 kNeeded = 900ull << 20;   // the unpacked game, the translation and its objects while compiling; about 120 MB stay
         if (fs::space(parent, ec).available < kNeeded) fail("Choose a drive with at least 900 MB free.");
         if (!fs::is_regular_file(rom, ec)) fail("Choose your Nintendogs: Best Friends ROM (.nds).");
@@ -236,14 +244,16 @@ void Installer::run(fs::path rom) {
         }
         const std::string expected = generated_sha(bundle_ / "knowledge" / "recompile_summary.json");
 
-        // 2. Copying: the ROM where the game looks for it (it checks the ROM at every start), and the facts it runs on.
+        // 2. Copying: the ROM where the game looks for it (it checks the ROM at every start), and the facts it runs on. `stage` becomes the installed game; `work` holds the unpacked files and the
+        // translation, which are never published themselves, so that a file of them that cannot be removed yet does not stop the installation.
         next(-1);
-        Staging stage(parent);
+        Staging stage(parent), work(parent);
         const fs::path game = stage.path / std::string(kGameFolder);
         fs::create_directories(game);
-        fs::copy_file(rom, game / rom.filename());
+        const fs::path installed_rom = game / installed_rom_name(rom);
+        fs::copy_file(rom, installed_rom);
         fs::copy(bundle_ / "knowledge", stage.path / "knowledge", fs::copy_options::recursive);
-        const InstallPaths paths{game, game / rom.filename(), stage.path / "data" / "local", stage.path / "knowledge"};
+        const InstallPaths paths{game, installed_rom, work.path, stage.path / "knowledge"};
 
         // 3. Unpacking.
         next(-1);
@@ -272,20 +282,32 @@ void Installer::run(fs::path rom) {
         const fs::path generated = paths.local / "generated";
         compile(bundle_, generated, cancel_, progress_);
 
-        // 6. Finishing: the game beside its module, the licenses, and no translation left behind; then one rename.
+        // 6. Finishing: the unpacked files where the game reads them, the game beside its module, and the licenses; then one rename.
         next(-1);
+        const fs::path local = stage.path / "data" / "local";
+        fs::create_directories(local);
+        for (const char* name : {"rom", "files"}) fs::copy(work.path / name, local / name, fs::copy_options::recursive);
         fs::copy_file(generated / kModuleFileName, stage.path / kModuleFileName);
         for (const char* name : {"nintendogs.exe", "SDL3.dll"}) fs::copy_file(bundle_ / name, stage.path / name);
         if (fs::exists(bundle_ / "licenses")) fs::copy(bundle_ / "licenses", stage.path / "licenses", fs::copy_options::recursive);
-        fs::remove_all(generated);
         check_module(stage.path);
-        if (cancel_.load()) fail("Installation cancelled.");
-        if (!MoveFileW(stage.path.c_str(), destination_.c_str()))
-            fail("Windows could not create {} (error {}). Choose another place to install.", display(destination_), GetLastError());
+        switch (const u32 error = publish_folder(stage.path, destination_, kPublishPatienceMs, cancel_)) {
+            case 0: break;
+            case ERROR_CANCELLED: fail("Installation cancelled.");
+            case ERROR_ACCESS_DENIED:
+            case ERROR_SHARING_VIOLATION:
+                fail("Another program, perhaps a virus scanner, kept the new files in use, so Setup could not finish {} (error {}). Nothing was installed. Try again in a moment.", display(destination_), error);
+            case ERROR_ALREADY_EXISTS: fail_existing(destination_);
+            default: fail("Windows could not create {} (error {}). Choose another place to install.", display(destination_), error);
+        }
         stage.path.clear();
         set_step(step, StepState::done);
         progress_.store(1);
         succeeded_.store(true);
+    } catch (const fs::filesystem_error& e) {
+        set_step(step, StepState::failed);
+        std::lock_guard guard(lock_);
+        problem_ = file_error_text(e);
     } catch (const std::exception& e) {
         set_step(step, StepState::failed);
         std::lock_guard guard(lock_);
@@ -297,13 +319,20 @@ void Installer::run(fs::path rom) {
 
 int install_main(const fs::path& bundle, int argc, char** argv, int first) {
     fs::path rom, destination;
-    for (int i = first; i < argc; ++i) {
-        const std::string_view arg = argv[i];
-        if ((arg == "--rom" || arg == "--to") && i + 1 < argc) (arg == "--rom" ? rom : destination) = utf8_path(argv[++i]);
-        else {
-            std::println(stderr, "--install takes --rom FILE and --to FOLDER, not {}", arg);
-            return 2;
-        }
+    try {
+        const InstallArguments arguments = parse_install_arguments(std::span(argv + first, static_cast<size_t>(argc - first)));
+        // KennelSetup.exe runs this in its unpacked files, which it deletes afterwards: a relative path means the folder the player started it in, which it names here.
+        fs::path from = environment_path("KENNEL_SETUP_FROM");
+        if (from.empty()) from = fs::current_path();
+        if (!arguments.rom.empty()) rom = resolve_argument(from, arguments.rom);
+        if (!arguments.destination.empty()) destination = resolve_argument(from, arguments.destination);
+    } catch (const UsageError& e) {
+        std::println(stderr, "{}", e.what());
+        // Started by KennelSetup.exe there is no console, and the player must see why no window opens (another kind of file dropped on its icon, for example).
+        if (!GetConsoleWindow()) MessageBoxW(nullptr, utf8_path(e.what()).c_str(), L"Kennel Setup", MB_OK | MB_ICONERROR);
+        return 2;
+    } catch (const fs::filesystem_error& e) {
+        throw Failure(file_error_text(e));
     }
     // Tools must not take a developer's compiler or linker options from the environment.
     for (const wchar_t* name : {L"CL", L"_CL_", L"LINK", L"_LINK_", L"CCC_OVERRIDE_OPTIONS", L"CLANG_CONFIG_FILE_SYSTEM_DIR", L"CLANG_CONFIG_FILE_USER_DIR", L"INCLUDE", L"LIB",
@@ -314,7 +343,7 @@ int install_main(const fs::path& bundle, int argc, char** argv, int first) {
     // Headless.
     Installer installer(bundle);
     const auto start = std::chrono::steady_clock::now();
-    installer.start(fs::absolute(rom), fs::absolute(destination));
+    installer.start(rom, destination);
     int shown = -1;
     while (!installer.finished()) {
         for (int i = 0; i < kSteps; ++i)

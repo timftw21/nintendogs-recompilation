@@ -41,6 +41,16 @@ template <class... Args>
     throw Failure(std::format(format, std::forward<Args>(args)...));
 }
 
+// A mistake in the command line rather than in what it names: nintendogs-tool exits with 2 for these and 1 for other failures.
+struct UsageError : Failure {
+    using Failure::Failure;
+};
+
+template <class... Args>
+[[noreturn]] void fail_usage(std::format_string<Args...> format, Args&&... args) {
+    throw UsageError(std::format(format, std::forward<Args>(args)...));
+}
+
 template <class T>
 T load(const u8* p) {
     static_assert(std::is_trivially_copyable_v<T>);

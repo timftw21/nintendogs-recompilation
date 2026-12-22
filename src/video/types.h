@@ -111,7 +111,7 @@ struct FrameInput {
     u8 palette_version[kHeight] = {}, oam_version[kHeight] = {};
     std::vector<VramMap> maps;                     // the VRAM page maps in effect: VRAMCNT may be written during the visible lines, then a later line uses a later map
     u8 map_version[kHeight] = {};
-    std::array<u16, kHeight> powcnt1;             // per line, bit 15 sends engine A to the upper LCD
+    std::array<u16, kHeight> powcnt1;             // per line: bit 0 the LCDs are on, bit 9 engine B is, bit 15 sends engine A to the upper LCD
     u32 dispcapcnt = 0;                            // DISPCAPCNT at line 0 of the frame
     bool capture = false;                          // bit 31 of it: the capture runs during this frame
     std::shared_ptr<const std::vector<gx::Polygon>> polygons3d;   // the polygon list the last SWAP_BUFFERS handed to the rendering engine (empty or null: nothing is drawn)

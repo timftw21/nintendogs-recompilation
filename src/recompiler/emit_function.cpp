@@ -463,6 +463,7 @@ void FunctionEmitter::find_polling_loops() {
             switch (in.op.kind) {
                 case Kind::dp: case Kind::mul: case Kind::b: case Kind::mrs: break;
                 case Kind::bl: break;  // a call: below, where it must be a call that only reads memory
+                case Kind::bx: pure = pure && in.insn->flow == Flow::ret; break;  // a conditional return: an exit, below
                 case Kind::ldst:
                     if (!in.op.load || in.op.width == 8) pure = false;
                     else loads.push_back(m);

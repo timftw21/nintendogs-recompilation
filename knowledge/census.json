@@ -4,7 +4,7 @@
   "code": {
     "rounds": 13,
     "instructions": {
-      "arm9.arm": 294661,
+      "arm9.arm": 294942,
       "arm9.thumb": 115,
       "overlays.arm": 125119,
       "overlays.thumb": 0,
@@ -12,7 +12,7 @@
       "arm7.thumb": 22
     },
     "code_bytes": {
-      "arm9.arm": 1178644,
+      "arm9.arm": 1179768,
       "arm9.thumb": 230,
       "overlays.arm": 500476,
       "overlays.thumb": 0,
@@ -34,11 +34,11 @@
         "autoload_hook": 1,
         "call": 3670,
         "entry": 1,
-        "gap": 266,
+        "gap": 264,
         "irq_handler": 1,
         "pointer": 2051,
         "register_target": 33,
-        "total": 6023
+        "total": 6021
       },
       "overlays": {
         "call": 372,
@@ -52,7 +52,7 @@
     "swi": {
       "arm9 0x03 WaitByLoop": 1,
       "arm9 0x0b CpuSet": 1,
-      "arm9 0x12 LZ77UnCompReadByCallbackWrite16bit": 3,
+      "arm9 0x123456 semihosting": 3,
       "arm7 0x03 WaitByLoop": 1,
       "arm7 0x06 Halt": 1,
       "arm7 0x07 Sleep": 1,
@@ -69,11 +69,15 @@
     "cp15_operations": 29,
     "other_coprocessor_instructions": {},
     "gaps": {
-      "runs": 119,
-      "bytes": 179098,
+      "runs": 80,
+      "bytes": 177974,
+      "code-like, unproven": {
+        "runs": 16,
+        "bytes": 292
+      },
       "data": {
-        "runs": 83,
-        "bytes": 173708
+        "runs": 28,
+        "bytes": 172292
       },
       "pointer table": {
         "runs": 3,
@@ -141,6 +145,6 @@
       "wave archives": 168,
       "waves": 1142
     },
-    "files": "asset_extensions.tsv, asset_directories.tsv, asset_magics.tsv, texture_formats.tsv, sound_archive.tsv, messages.tsv"
+    "tables": "asset_extensions.tsv, asset_directories.tsv, asset_magics.tsv, texture_formats.tsv, sound_archive.tsv, messages.tsv"
   }
 }

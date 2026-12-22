@@ -4,8 +4,8 @@
 // result to stdout (also saved in data/local/reports/<command>.json) and exits with:
 //   0 success, 1 a check failed or the input is unsupported, 2 usage error, 3 internal error.
 
-#include <charconv>
 #include <print>
+#include <sstream>
 
 #include "common/cpu.h"
 #include "cpu/arena.h"
@@ -14,7 +14,10 @@
 #include "cpu/runtime.h"
 #include "common/crc.h"
 #include "common/file.h"
+#include "common/frame_list.h"
 #include "common/json.h"
+#include "common/json_read.h"
+#include "common/option_value.h"
 #include "common/selftest.h"
 #include "common/sha256.h"
 #include "install/decompress.h"
@@ -52,7 +55,8 @@ commands:
   recompile  [--stage analysis|generate|tests|all] [--shard-window bytes]
              translate every instruction the exploration reaches into C++ in data/local/generated, and write the
              reports data/local/reports/recompile.json and knowledge/recompile_summary.json (needs extract). --stage
-             tests writes the CPU test functions to data/local/generated_tests instead.
+             all (the default) also writes the CPU test functions to data/local/generated_tests, which cpu --unicorn needs;
+             generate leaves them out, and tests writes only them.
   run        [--frames n] [--survey] [--watchdog-ms n] [--rtc 2000-01-01T00:00:00] [--state-hashes] [--snapshot list] [--profile]
              [--render] [--reference] [--check-video] [--no-render] [--screenshots list] [--screenshot-dir dir] [--frame-hashes file] [--ram-dump frame:file,..] [--capture frames] [--vk-validation] [--eager-capture] [--vram-hashes list] [--script file] [--save file.sav] [--scale 1-4] [--audio-wav file.wav] [--mic-wav file.wav] [--sound-log file] [--touch-trace file [--touch-trace-frames A-B]]
              boot the translated game on the machine, headless and muted, and run it until it stops, the frames are done or it hangs: the report
@@ -89,12 +93,14 @@ commands:
   cpu        [--smoke] [--unicorn] [--unicorn-functions] [--only text] [--cases n] [--functions n]
              check the translated CPU code: the SDK copy and fill routines against the host's memcpy and memset,
              every reached instruction form and whole functions against Unicorn (built by third_party/unicorn/build.cmd;
-             needs recompile --stage tests for --unicorn)
+             needs recompile --stage all for --unicorn)
 
 options:
   --rom <file>        use this ROM instead of searching "Nintendogs - Best Friends/"
   --game <folder>     search this folder for the ROM
 )";
+
+void usage_selftests(const CheckFn& check);   // after parse_arguments, below
 
 int command_selftest(JsonWriter& result) {
     int failures = 0;
@@ -155,6 +161,16 @@ int command_selftest(JsonWriter& result) {
     check("lz77 rejects a match before the start", rejected);
     check("lz77 detection", looks_like_lz77(*parse_hex("100c00001061626360020000")) && !looks_like_lz77(*parse_hex("4e415243fffe0001")));
 
+    {
+        // The right game, version and size, but a damaged header that puts the ARM9 program in the last bytes of the 32-bit range.
+        VerifiedRom rom;
+        rom.bytes.resize(kUsedSize);
+        const u32 offset = 0xFFFFFFFC;
+        std::memcpy(rom.bytes.data() + 12, kGameCode.data(), 4);
+        std::memcpy(rom.bytes.data() + 0x20, &offset, 4);
+        check("a ROM whose header points outside the file is refused", !rom_mismatch(rom).empty());
+    }
+
     // Decoder: flow and targets of hand-assembled instructions.
     const auto arm = [](u32 word, u32 at, Isa isa = Isa::v5te) {
         u8 b[4];
@@ -214,6 +230,21 @@ int command_selftest(JsonWriter& result) {
     recompiler_selftests(check);
     system_selftests(check);
     video_selftests(check);
+    setup_selftests(check);
+    usage_selftests(check);
+    // The generated records in knowledge/ hold what their readers will find: valid JSON, no key twice. (Absent when the tool runs elsewhere.)
+    std::error_code absent;
+    for (const auto& entry : fs::directory_iterator("knowledge", absent)) {
+        if (entry.path().extension() != ".json") continue;
+        std::string why;
+        try {
+            const std::vector<u8> bytes = read_file(entry.path());
+            parse_json(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+        } catch (const Failure& f) {
+            why = std::format(" ({})", f.what());
+        }
+        check(std::format("{} is valid JSON{}", display(entry.path()), why), why.empty());
+    }
 #ifdef NDOGS_HAVE_GUEST
     {
         // The generated tables: every table sorted by address with no duplicates, and every entry a function.
@@ -286,11 +317,7 @@ AudioOptions g_audio_options;
 
 int command_inspect(const InstallPaths& paths, const InspectOptions& o, JsonWriter& result) {
     const Cpu cpu = o.cpu == "arm7" ? Cpu::arm7 : Cpu::arm9;
-    u32 address = 0;
-    std::string_view digits = o.address;
-    if (digits.starts_with("0x")) digits.remove_prefix(2);
-    const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), address, 16);
-    if (error != std::errc{} || end != digits.data() + digits.size()) fail("bad address {}", o.address);
+    const u32 address = option_number<u32>("inspect's address", o.address.starts_with("0x") ? o.address : "0x" + o.address, 0, ~0u);
     result.field("cpu", cpu_name(cpu)).field("address", std::format("0x{:08x}", address)).field("region", memory_region(cpu, address));
     if (memory_region(cpu, address) == "I/O" || memory_region(cpu, address) == "wireless") {
         result.field("register", io_register_label(cpu, address)).field("ok", true);
@@ -329,29 +356,11 @@ int command_inspect(const InstallPaths& paths, const InspectOptions& o, JsonWrit
     return holders.empty() ? 1 : 0;
 }
 
-}  // namespace
-
-#ifdef _WIN32
-int wmain(int argc, wchar_t** wargv) {
-    std::vector<std::string> storage;
-    for (int i = 0; i < argc; ++i) storage.push_back(display(fs::path(wargv[i])));
-    std::vector<char*> pointers;
-    for (auto& s : storage) pointers.push_back(s.data());
-    char** argv = pointers.data();
-#else
-int main(int argc, char** argv) {
-#endif
-    if (argc < 2 || std::string_view(argv[1]) == "help" || std::string_view(argv[1]) == "--help") {
-        std::print("{}", kUsage);
-        return argc < 2 ? 2 : 0;
-    }
-    const std::string command = argv[1];
-    InstallPaths paths{fs::path(std::string(kGameFolder)), {}, "data/local", "knowledge"};
-    InspectOptions inspect;
-    RecompileArgs recompile;
+// Reads the words after the command into the options above; a UsageError says what is wrong with them.
+void parse_arguments(const std::string& command, const std::vector<std::string>& words, InstallPaths& paths, InspectOptions& inspect, RecompileArgs& recompile) {
     std::vector<std::string> positional;
-    for (int i = 2; i < argc; ++i) {
-        const std::string_view arg = argv[i];
+    for (size_t i = 0; i < words.size(); ++i) {
+        const std::string& arg = words[i];
         if (!arg.starts_with("--")) {
             positional.emplace_back(arg);
             continue;
@@ -401,11 +410,8 @@ int main(int argc, char** argv) {
             continue;
         }
         if (arg == "--vram-hashes") {
-            if (i + 1 >= argc) {
-                std::print(stderr, "--vram-hashes needs a value\n{}", kUsage);
-                return 2;
-            }
-            g_run_options.vram_hashes = argv[++i];
+            if (i + 1 >= words.size()) fail_usage("--vram-hashes needs a value");
+            g_run_options.vram_hashes = words[++i];
             continue;
         }
         if (arg == "--no-render") {
@@ -454,32 +460,27 @@ int main(int argc, char** argv) {
             g_run_options.profile = true;
             continue;
         }
-        if (i + 1 >= argc) {
-            std::print(stderr, "{} needs a value\n{}", arg, kUsage);
-            return 2;
-        }
-        const std::string value = argv[++i];
+        if (i + 1 >= words.size()) fail_usage("{} needs a value", arg);
+        const std::string value = words[++i];
+        // The numbers in full or not at all (common/option_value.h); names from their list.
+        auto number = [&]<class T>(T lo, T hi) { return option_number<T>(arg, value, lo, hi); };
+        auto one_of = [&](std::initializer_list<std::string_view> names) {
+            std::string list;
+            for (const std::string_view name : names) {
+                if (value == name) return value;
+                list += std::format("{}{}", list.empty() ? "" : ", ", name);
+            }
+            fail_usage("{} is one of {}, not '{}'", arg, list, value);
+        };
         if (arg == "--rom") paths.rom = utf8_path(value);
         else if (arg == "--game") paths.game = utf8_path(value);
-        else if (arg == "--mode") inspect.mode = value;
-        else if (arg == "--count") inspect.count = std::max(1, std::atoi(value.c_str()));
-        else if (arg == "--overlay") inspect.overlay = std::atoi(value.c_str());
-        else if (arg == "--stage") {
-            if (value != "analysis" && value != "generate" && value != "tests" && value != "all") {
-                std::print(stderr, "--stage needs analysis, generate, tests or all\n");
-                return 2;
-            }
-            recompile.options.stage = value;
-        }
+        else if (arg == "--mode") inspect.mode = one_of({"arm", "thumb"});
+        else if (arg == "--count") inspect.count = number(1, 1 << 20);
+        else if (arg == "--overlay") inspect.overlay = number(0, layout::kOverlayCount - 1);
+        else if (arg == "--stage") recompile.options.stage = one_of({"analysis", "generate", "tests", "all"});
         else if (arg == "--rtc") g_run_options.rtc = value;
         else if (arg == "--save") g_run_options.save = value;
-        else if (arg == "--scale") {
-            g_run_options.render_scale = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 10));
-            if (g_run_options.render_scale < 1 || g_run_options.render_scale > 4) {
-                std::print(stderr, "--scale needs 1 to 4\n");
-                return 2;
-            }
-        }
+        else if (arg == "--scale") g_run_options.render_scale = number(1u, 4u);
         else if (arg == "--touch-trace") g_run_options.touch_trace = value;
         else if (arg == "--audio-wav") g_run_options.audio_wav = value;
         else if (arg == "--mic-wav") g_run_options.mic_wav = value;
@@ -496,68 +497,122 @@ int main(int argc, char** argv) {
         else if (arg == "--pixel") g_frame_options.pixel = value;
         else if (arg == "--ours") g_compare_options.ours = value;
         else if (arg == "--scene") g_compare_options.scenes = value;
-        else if (arg == "--tolerance") g_compare_options.tolerance = std::atoi(value.c_str());
+        else if (arg == "--tolerance") g_compare_options.tolerance = number(0, 255);
         else if (arg == "--rect") g_compare_options.rect = value;
         else if (arg == "--sheet") g_compare_options.sheet = value;
         else if (arg == "--frames" && command == "compare") g_compare_options.frames = value;
-        else if (arg == "--cols") g_compare_options.cols = std::atoi(value.c_str());
-        else if (arg == "--out") g_compare_options.out = value;
+        else if (arg == "--cols") g_compare_options.cols = number(1, 1000);
+        else if (arg == "--out") g_compare_options.out = g_audio_options.out = value;
         else if (arg == "--snapshot-dir") g_gx_options.snapshots.push_back(value);
-        else if (arg == "--renderer") g_replay_options.renderer = value;
-        else if (arg == "--screen") g_replay_options.screen = value;
-        else if (arg == "--layer") g_replay_options.layer = value;
-        else if (arg == "--frames") g_run_options.frames = g_gx_options.frames = g_sound_options.frames = std::strtoull(value.c_str(), nullptr, 0);
-        else if (arg == "--watchdog-ms") g_run_options.watchdog_ms = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
+        else if (arg == "--renderer") g_replay_options.renderer = one_of({"gpu", "reference"});
+        else if (arg == "--screen") g_replay_options.screen = one_of({"both", "top", "bottom", "a", "b"});
+        else if (arg == "--layer") g_replay_options.layer = one_of({"all", "bg0", "bg1", "bg2", "bg3", "obj", "backdrop"});
+        else if (arg == "--frames") g_run_options.frames = g_gx_options.frames = g_sound_options.frames = number(u64{0}, u64{100'000'000});   // as far as an input script counts
+        else if (arg == "--watchdog-ms") g_run_options.watchdog_ms = number(0u, ~0u);
         else if (arg == "--make-clip") g_audio_options.make_clip = value;
-        else if (arg == "--kind") g_audio_options.kind = value;
-        else if (arg == "--seconds") g_audio_options.seconds = std::strtod(value.c_str(), nullptr);
-        else if (arg == "--hz") g_audio_options.hz = std::strtod(value.c_str(), nullptr);
-        else if (arg == "--level") g_audio_options.level = std::strtod(value.c_str(), nullptr);
+        else if (arg == "--kind") g_audio_options.kind = one_of({"a", "b", "c", "tone", "noise", "blow"});
+        else if (arg == "--seconds") g_audio_options.seconds = number(0.0, 10000.0);
+        else if (arg == "--hz") g_audio_options.hz = number(0.0, 8000.0);   // half the clips' rate
+        else if (arg == "--level") g_audio_options.level = number(0.0, 1.0);
         else if (arg == "--analyse") g_audio_options.analyse = value;
-        else if (arg == "--out") g_audio_options.out = value;
         else if (arg == "--log") g_sound_options.log = value;
-        else if (arg == "--scenario") g_sound_options.scenario_steps = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 0));
-        else if (arg == "--seed") g_sound_options.seed = std::strtoull(value.c_str(), nullptr, 0);
+        else if (arg == "--scenario") g_sound_options.scenario_steps = number(1u, ~0u);
+        else if (arg == "--seed") g_sound_options.seed = number(u64{0}, ~u64{0});
         else if (arg == "--theirs") g_sound_options.theirs = value;
         else if (arg == "--their-writes") g_sound_options.their_writes = value;
         else if (arg == "--only") g_cpu_options.only = value;
-        else if (arg == "--cases" || arg == "--functions" || arg == "--shard-window") {
-            u32& count = arg == "--shard-window" ? recompile.options.shard_window : arg == "--cases" ? g_cpu_options.cases : g_cpu_options.functions;
-            const bool hex = value.starts_with("0x") || value.starts_with("0X");
-            const auto [end, error] = std::from_chars(value.data() + (hex ? 2 : 0), value.data() + value.size(), count, hex ? 16 : 10);
-            if (error != std::errc{} || end != value.data() + value.size() || !count) {
-                std::print(stderr, "{} needs a positive 32-bit count\n", arg);
-                return 2;
-            }
-        }
-        else {
-            std::print(stderr, "unknown option {}\n{}", arg, kUsage);
-            return 2;
-        }
+        else if (arg == "--cases") g_cpu_options.cases = number(1u, ~0u);
+        else if (arg == "--functions") g_cpu_options.functions = number(1u, ~0u);
+        else if (arg == "--shard-window") recompile.options.shard_window = number(1u, ~0u);
+        else fail_usage("unknown option {}", arg);
     }
     if (command == "inspect") {
-        if (positional.size() != 2 || (positional[0] != "arm9" && positional[0] != "arm7")) {
-            std::print(stderr, "inspect needs <arm9|arm7> <address-hex>\n{}", kUsage);
-            return 2;
-        }
+        if (positional.size() != 2 || (positional[0] != "arm9" && positional[0] != "arm7")) fail_usage("inspect needs <arm9|arm7> <address-hex>");
         inspect.cpu = positional[0];
         inspect.address = positional[1];
     } else if (command == "frame") {
-        if (positional.size() != 1) {
-            std::print(stderr, "frame needs a capture directory\n{}", kUsage);
-            return 2;
-        }
+        if (positional.size() != 1) fail_usage("frame needs a capture directory");
         g_frame_options.directory = positional[0];
     } else if (command == "compare") {
         g_compare_options.images = positional;
+        const CompareOptions& o = g_compare_options;
+        if (!o.images.empty() && o.images.size() != 2) fail_usage("compare takes two images");
+        if (!o.sheet.empty() && (o.frames.empty() || o.out.empty())) fail_usage("compare --sheet needs --frames and --out");
+        if (o.images.empty() && o.sheet.empty() && !o.reference_frames && o.ours.empty()) fail_usage("compare needs two images, --refs with --ours, --reference-frames or --sheet");
     } else if (command == "replay") {
-        if (positional.size() != 1) {
-            std::print(stderr, "replay needs a snapshot directory\n{}", kUsage);
-            return 2;
-        }
+        if (positional.size() != 1) fail_usage("replay needs a snapshot directory");
         g_replay_options.directory = positional[0];
     } else if (!positional.empty()) {
-        std::print(stderr, "unexpected argument {}\n{}", positional[0], kUsage);
+        fail_usage("unexpected argument {}", positional[0]);
+    }
+    if (command == "gx" && !g_gx_options.check && !g_gx_options.geometry && !g_gx_options.bench_dirty) fail_usage("gx needs --check, --geometry or --bench-dirty");
+    if (command == "sound" && !g_sound_options.check && !g_sound_options.scenario_steps) fail_usage("sound needs --check or --scenario n");
+    if (command == "touch" && !g_touch_sweep) fail_usage("touch needs --sweep");
+    if (command == "boot" && !g_boot_plan) fail_usage("boot needs --plan");
+    if (command == "cpu" && !g_cpu_options.smoke && !g_cpu_options.unicorn && !g_cpu_options.unicorn_functions) fail_usage("cpu needs --smoke, --unicorn or --unicorn-functions");
+}
+
+// Command lines with a mistake in them are usage errors: none may run as something else.
+void usage_selftests(const CheckFn& check) {
+    InstallPaths paths;
+    InspectOptions inspect;
+    RecompileArgs recompile;
+    auto refused = [&](const std::string& line) {
+        g_cpu_options = {}, g_run_options = {}, g_gx_options = {}, g_replay_options = {}, g_compare_options = {}, g_frame_options = {}, g_sound_options = {}, g_audio_options = {};
+        g_boot_plan = g_touch_sweep = false;
+        std::istringstream text(line);
+        std::vector<std::string> words;
+        for (std::string w; text >> w;) words.push_back(w);
+        const std::string command = words.front();
+        words.erase(words.begin());
+        try {
+            parse_arguments(command, words, paths, inspect, recompile);
+        } catch (const UsageError&) {
+            return true;
+        }
+        return false;
+    };
+    for (const char* line : {"inspect arm9 2000000 --overlay foo", "inspect arm9 2000000 --overlay 30", "inspect arm9 2000000 --overlay -1", "inspect arm9 2000000 --mode Thumb", "inspect arm9 2000000 --count abc",
+                             "inspect arm9 2000000 --count 0", "inspect arm8 2000000", "run --frames 5x", "run --frames", "run --frames -1", "run --frames 1.5", "run --scale 2x", "run --scale 5", "run --watchdog-ms 1s",
+                             "run --watchdog-ms 4294967296", "run extra", "run --unknown 1", "compare a.png b.png --tolerance 3O", "compare a.png b.png --tolerance 256", "compare a.png", "compare", "compare --sheet dir --frames 1",
+                             "audio --make-clip a.wav --seconds x", "audio --make-clip a.wav --hz 440Hz", "audio --make-clip a.wav --level nan", "audio --make-clip a.wav --kind d", "sound --check --seed 0x", "sound", "sound --scenario 0",
+                             "recompile --stage some", "recompile --shard-window 0", "cpu --smoke --cases 1k", "replay dir --layer bg4", "replay dir --renderer cpu", "replay dir --screen left", "replay", "frame", "gx", "touch", "boot", "cpu"})
+        check(std::format("usage: '{}' is refused", line), refused(line));
+    check("usage: numbers are decimal or hexadecimal", !refused("run --frames 0x10") && g_run_options.frames == 16 && !refused("run --frames 010") && g_run_options.frames == 10 && !refused("inspect arm9 2000000 --overlay 29") && inspect.overlay == 29);
+    check("usage: audio --out names the file the audio command writes", !refused("audio --frames 1 --out mine.wav") && g_audio_options.out == "mine.wav");
+    bool list = false;
+    try {
+        parse_frame_list("1-5x", "--screenshots");
+    } catch (const UsageError&) {
+        list = true;
+    }
+    check("usage: a bad frame list is a usage error", list);
+}
+
+}  // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** wargv) {
+    std::vector<std::string> storage;
+    for (int i = 0; i < argc; ++i) storage.push_back(display(fs::path(wargv[i])));
+    std::vector<char*> pointers;
+    for (auto& s : storage) pointers.push_back(s.data());
+    char** argv = pointers.data();
+#else
+int main(int argc, char** argv) {
+#endif
+    if (argc < 2 || std::string_view(argv[1]) == "help" || std::string_view(argv[1]) == "--help") {
+        std::print("{}", kUsage);
+        return argc < 2 ? 2 : 0;
+    }
+    const std::string command = argv[1];
+    InstallPaths paths{fs::path(std::string(kGameFolder)), {}, "data/local", "knowledge"};
+    InspectOptions inspect;
+    RecompileArgs recompile;
+    try {
+        parse_arguments(command, std::vector<std::string>(argv + 2, argv + argc), paths, inspect, recompile);
+    } catch (const Failure& f) {
+        std::print(stderr, "{}\nnintendogs-tool --help lists the commands and their options.\n", f.what());
         return 2;
     }
 
@@ -606,28 +661,14 @@ int main(int argc, char** argv) {
         }
         else if (command == "touch") {
 #ifdef NDOGS_HAVE_GUEST
-            if (!g_touch_sweep) {
-                std::print(stderr, "touch needs --sweep\n{}", kUsage);
-                return 2;
-            }
             tables_install(&guest_tables());
             code = command_touch_sweep(paths, result);
 #else
             fail("this nintendogs-tool was built without the translated game: run recompile --stage all, then build again");
 #endif
         }
-        else if (command == "boot") {
-            if (!g_boot_plan) {
-                std::print(stderr, "boot needs --plan\n{}", kUsage);
-                return 2;
-            }
-            code = command_boot_plan(paths, result);
-        }
+        else if (command == "boot") code = command_boot_plan(paths, result);
         else if (command == "cpu") {
-            if (!g_cpu_options.smoke && !g_cpu_options.unicorn && !g_cpu_options.unicorn_functions) {
-                std::print(stderr, "cpu needs --smoke, --unicorn or --unicorn-functions\n");
-                return 2;
-            }
 #ifdef NDOGS_HAVE_GUEST_TESTS
             g_cpu_options.tests = &guest_test_tables();
 #endif
@@ -644,7 +685,7 @@ int main(int argc, char** argv) {
         result = JsonWriter();  // the partial result may be mid-object
         result.begin_object().field("command", command).field("ok", false).field("error", f.what());
         std::println(stderr, "error: {}", f.what());
-        code = 1;
+        code = dynamic_cast<const UsageError*>(&f) ? 2 : 1;
     } catch (const std::exception& e) {
         result = JsonWriter();
         result.begin_object().field("command", command).field("ok", false).field("error", std::string("internal error: ") + e.what());

@@ -8,7 +8,10 @@
 #include "recompiler/arm_ops.h"
 #include "recompiler/emit.h"
 #include "recompiler/emit_program.h"
+#include "recompiler/emit_tests.h"
+#include "recompiler/gaps.h"
 #include "recompiler/program.h"
+#include "recompiler/spins.h"
 
 namespace ndogs {
 
@@ -69,9 +72,9 @@ void recompiler_selftests(const CheckFn& check) {
     {
         // A call to a known entry
         Synthetic known({0xE12FFF1E, 0xEBFFFFFD, 0xE12FFF1E});
-        // A call into another run of unreached code: that run is entered first, then its caller (a chain)
+        // A call into another run of unreached code: that run is entered first, then its caller (a chain), whose return is no function of its own
         Synthetic chain({0xE12FFF1E, 0xEB000000, 0xE12FFF1E, 0xE12FFF1E});
-        check("a gap function may call a known entry, or another gap function that is code on its own", known.x.functions.size() == 2 && chain.x.functions.size() == 4);
+        check("a gap function may call a known entry, or another gap function that is code on its own", known.x.functions.size() == 2 && chain.x.functions.size() == 3);
     }
 
     // ---- calls through a register that may unwind: only the sites knowledge/hints/outer_frame_returns.tsv lists
@@ -90,6 +93,29 @@ void recompiler_selftests(const CheckFn& check) {
         const std::string wrong_cpu = emit::emit_function(other, other.functions[0], stats).text;
         check("a row for the other CPU, or another address, does not make the call unwind", wrong_cpu.find("unwind_return") == std::string::npos);
     }
+    {
+        // LDMIA R0!, {R0, R1} on the ARM9: ARM state writes the base back (it is not the last register), Thumb state keeps the word loaded.
+        Synthetic s({0xE8B00003, 0xE12FFF1E});
+        const Program program = build_program(s.set, s.x);
+        const std::vector<u8> thumb{0x03, 0xC8, 0x70, 0x47};
+        const Insn insn = decode(thumb, 0x02000000, 0x02000000, Mode::thumb, Isa::v5te);
+        emit::Stats stats;
+        check("an ARM9 LDM with its base in the list writes the base back in ARM state only", emit::emit_instruction_test(program, 0, 0x02000000, nullptr, "arm", stats).text.find("r0 = nb;") != std::string::npos &&
+              emit::emit_instruction_test(program, 0, 0x02000000, &insn, "thumb", stats).text.find("r0 = nb;") == std::string::npos);
+    }
+    {
+        // CMP R0, #0; middle: MOVEQ R0, #1; BX LR; then, reached by nothing: CMP R0, #3; BEQ middle; ADD R0, R0, #1; BX LR
+        Synthetic s({0xE3500000, 0x03A00001, 0xE12FFF1E, 0xE3500003, 0x0AFFFFFB, 0xE2800001, 0xE12FFF1E});
+        check("an unreached function that branches into the middle of another starts at its first word, not at the first word past the branch",
+              s.x.functions.size() == 2 && s.x.functions[1].address == 0x0200000C && s.x.functions[1].source == Source::gap && s.x.conflicts.empty());
+    }
+    {
+        // BL last; middle: MOV R0, #1; BX LR; then, reached by nothing: MOV R1, #2; B middle; last: BX LR
+        Synthetic s({0xEB000003, 0xE3A00001, 0xE12FFF1E, 0xE3A01002, 0xEAFFFFFB, 0xE12FFF1E});
+        GapSummary summary;
+        const std::string table = gap_table(s.set, s.x, summary);
+        check("instructions between known code that no rule accepts are called code-like, not data", s.x.functions.size() == 2 && summary.runs == 1 && summary.by_kind.contains("code-like, unproven") && table.find("at 0x0200000c: branch into the middle of code") != std::string::npos);
+    }
     // ---- polling loops
     {
         // MOV R1, #0x04000000; ADD R1, R1, #6; loop: LDRH R0, [R1]; CMP R0, #0xC0; BNE loop; BX LR
@@ -98,6 +124,30 @@ void recompiler_selftests(const CheckFn& check) {
         emit::Stats stats;
         emit::emit_function(program, program.functions[0], stats);
         check("a loop that reads VCOUNT until it equals a line is a polling loop of kind vcount", stats.polling_loops.size() == 1 && stats.polling_loops[0].kind == "vcount" && stats.polling_loops[0].address == 0x04000006 && !stats.polling_loops[0].bounded);
+    }
+    {
+        // The wireless driver's busy waits leave by returning, and a counter ends them too: loop: LDRH R0, [R1]; ANDS R0, R0, #1; MOVEQ R0, #0; BXEQ LR; ADD R2, R2, #1; CMP R2, #0x2800; BLO loop; BX LR
+        Synthetic s({0xE3A02000, 0xE3A01301, 0xE2811006, 0xE1D100B0, 0xE2100001, 0x03A00000, 0x012FFF1E, 0xE2822001, 0xE3520B0A, 0x3AFFFFF8, 0xE12FFF1E});
+        const Program program = build_program(s.set, s.x);
+        emit::Stats stats;
+        const std::string text = emit::emit_function(program, program.functions[0], stats).text;
+        check("a loop that leaves by a conditional return when the register it reads is ready is a polling loop, ended by its counter as well", stats.polling_loops.size() == 1 && stats.polling_loops[0].head == 0x0200000C &&
+              stats.polling_loops[0].address == 0x04000006 && stats.polling_loops[0].bounded && text.find("poll_wait(") != std::string::npos);
+    }
+    {
+        // A loop that asks a function again until it agrees, as PM_SetLCDPower's callers do. PUSH {LR}; loop: BL ask; CMP R0, #0; BEQ loop; POP {PC};
+        // ask: MOV R1, #0x04000000; LDRH R0, [R1, #6]; CMP R0, #10; MOVLT R0, #refusal; BXLT LR; STR R0, [R2]; MOV R0, #1; BX LR
+        auto spins = [](u32 refusal, bool bound) {
+            Synthetic s({0xE92D4000, 0xEB000002, 0xE3500000, 0x0AFFFFFC, 0xE8BD8000, 0xE3A01301, 0xE1D100B6, 0xE350000A, 0xB3A00000 | refusal, 0xB12FFF1E, 0xE5820000, 0xE3A00001, 0xE12FFF1E});
+            Program program = build_program(s.set, s.x);
+            emit::Stats stats;
+            for (const FnBody& f : program.functions) emit::emit_function(program, f, stats);
+            if (bound) program.waits[{9, 0x02000014}] = 0;
+            return find_spins(program, stats.polling_loops);
+        };
+        const SpinReport refused = spins(0, false);
+        check("a loop that calls a function again until it stops refusing, by a clock, is a wait nothing serves", refused.loops.size() == 1 && refused.loops[0].head == 0x02000004 && refused.loops[0].back_edge == 0x0200000C && refused.loops[0].clock == 0x04000006 && refused.undecided.empty());
+        check("the same loop is served when the function's binding waits, and is no wait when what the function returns early ends it", spins(0, true).loops.empty() && spins(1, false).loops.empty() && spins(1, false).followed == 1);
     }
     {
         // A counted loop over memory is not a wait: LDR R2, [R0], #4; SUBS R1, R1, #1; BNE loop
@@ -239,6 +289,38 @@ void recompiler_selftests(const CheckFn& check) {
               text_of(0xE12FFF1E).find("return exchange_target(r14);") != std::string::npos && text_of(0xE0800001).find("return 0x2000004u;") != std::string::npos);
     }
     {
+        // Fourteen conditions of one operand form, each a combination of its own, and a return.
+        std::vector<u32> words;
+        for (u32 cond = 0; cond < 14; ++cond) words.push_back(cond << 28 | 0x03A00001);  // mov<c> r0, #1
+        words.push_back(0xE12FFF1E);
+        Synthetic s(words);
+        const Program program = build_program(s.set, s.x);
+        const fs::path dir = fs::temp_directory_path() / std::format("ndogs_selftest_tests_{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        if (!fs::create_directory(dir)) fail("selftest directory is already in use");
+        emit::Stats stats;
+        GenerateOptions game;
+        game.out_dir = dir / "game";
+        generate_program(program, game, stats);
+        TestsOptions tests;
+        tests.out_dir = dir / "tests";
+        JsonWriter report;
+        report.begin_object();
+        generate_tests(program, tests, report);
+        auto text_of = [](const fs::path& p) {
+            const std::vector<u8> bytes = read_file(p);
+            return std::string(bytes.begin(), bytes.end());
+        };
+        const std::string game_tables = text_of(dir / "game" / "tables.cpp"), test_tables = text_of(dir / "tests" / "tables.cpp");
+        size_t found = 0;
+        for (u32 k = 0; k < 14; ++k) found += test_tables.find(std::format("&t_a9_{:08x}}}", 0x02000000 + 4 * k)) != std::string::npos;
+        check("every combination of condition and operands that reached code has gets a CPU test, however many a form has", found == 14);
+        EmittedHash emitted;
+        for (const FnBody& f : program.functions) emitted.add(emit::emit_function(program, f, stats));
+        const std::string quoted = "\"" + emitted.text() + "\"";
+        check("the game's tables and the CPU tests' carry the fingerprint of the emitted functions", game_tables.find(quoted) != std::string::npos && test_tables.find(quoted) != std::string::npos);
+        fs::remove_all(dir);
+    }
+    {
         // The generated folder's cleanup: what an earlier run wrote and this one did not goes, at any depth; foreign files stay and are named.
         const fs::path dir = fs::temp_directory_path() / std::format("ndogs_selftest_generated_{}", std::chrono::steady_clock::now().time_since_epoch().count());
         if (!fs::create_directory(dir)) fail("selftest directory is already in use");
@@ -253,6 +335,24 @@ void recompiler_selftests(const CheckFn& check) {
         const u64 removed = remove_stale_generated(dir, {"kept.cpp"}, foreign);
         check("the generated folder is cleaned of every earlier output at any depth and foreign files are named, not touched",
               removed == 3 && fs::exists(dir / "kept.cpp") && !fs::exists(dir / "old.cpp") && !fs::exists(dir / "old.cmake") && !fs::exists(dir / "sub" / "deep.cpp") && fs::exists(dir / "mine.txt") && foreign.size() == 1 && foreign[0] == "mine.txt");
+        // Writing: what an interrupted run left (an empty target, half a new file beside it) is replaced, a file of someone else's is not, and a write that fails keeps the old text.
+        const std::string header = "// Generated by nintendogs-tool recompile. Do not edit.\n", text = header + "new\n";
+        auto text_of = [](const fs::path& p) { const auto bytes = read_file(p); return std::string(bytes.begin(), bytes.end()); };
+        auto refused = [&](const fs::path& p) {
+            try {
+                put_generated(p, text);
+                return false;
+            } catch (const std::exception&) {
+                return true;
+            }
+        };
+        put(dir / "empty.cpp", "");
+        put(dir / "kept.cpp.new", header + "ha");
+        check("a generated file left empty, or half written beside its target, by an interrupted run is written again", put_generated(dir / "empty.cpp", text) && text_of(dir / "empty.cpp") == text && put_generated(dir / "kept.cpp", text) &&
+              text_of(dir / "kept.cpp") == text && !fs::exists(dir / "kept.cpp.new") && !put_generated(dir / "kept.cpp", text));
+        put(dir / "blocked.cpp", header + "old\n");
+        fs::create_directory(dir / "blocked.cpp.new");
+        check("a generated file is never written over someone else's file, and one whose replacement cannot be written keeps its text", refused(dir / "mine.txt") && text_of(dir / "mine.txt") == "a file of someone else's\n" && refused(dir / "blocked.cpp") && text_of(dir / "blocked.cpp") == header + "old\n");
         fs::remove_all(dir);
     }
 }

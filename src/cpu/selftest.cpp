@@ -4,6 +4,7 @@
 
 #include "common/selftest.h"
 #include "cpu/arena.h"
+#include "cpu/cpu_checks.h"
 #include "cpu/guest.h"
 
 namespace ndogs {
@@ -170,6 +171,35 @@ void cpu_selftests(const CheckFn& check) {
         set_resident_overlay(3);
         check("the resident overlay is a variable", resident_overlay() == 3);
         set_resident_overlay(kNoOverlay);
+    }
+
+    // ---- the CPU checks: what counts as a pass (the checks themselves need Unicorn: nintendogs-tool cpu)
+    {
+        check("the CPU tests and the game must carry the same emitter fingerprint, and one must be there",
+              same_emitter("ab12", "ab12") && !same_emitter("ab12", "ab13") && !same_emitter("", "") && !same_emitter("ab12", "") && !same_emitter("ab12", nullptr));
+        check("only a jump table index whose top bits LSL #2 drops is no table entry; one just past the table is a table recovered too short",
+              jump_index_wraps(0x7FFFFFE0u) && jump_index_wraps(0x40000000u) && !jump_index_wraps(48) && !jump_index_wraps(0x3FFFFFFFu));
+        const FunctionTotals good{0, 6000, 100, 1'000'000, true};
+        FunctionTotals wrong = good, few = good, skipped = good, narrowed = good, none = good;
+        wrong.mismatches = 1;
+        few.cases = 1;
+        skipped.never_compared = 6000;
+        narrowed.full = false, narrowed.cases = 1;
+        none.full = false, none.functions_run = 0;
+        check("a full function check fails when nearly every case or function was skipped, a narrowed one only on a mismatch or with nothing compared",
+              function_checks_pass(good) && !function_checks_pass(wrong) && !function_checks_pass(few) && !function_checks_pass(skipped) && function_checks_pass(narrowed) && !function_checks_pass(none));
+        struct Echo : IoHandler {
+            u32 last = 0;
+            u32 read(u32 address, u32 width) override { return address + width; }
+            void write(u32 address, u32 width, u32 value) override { last = address + width + value; }
+        } echo;
+        Context c;
+        context_init(c, 9);
+        io_set_handler(&echo);
+        const u32 read = io_read(c, 0x04000004, 2, 0);
+        io_write(c, 0x04000208, 4, 1, 0);
+        io_set_handler(nullptr);
+        check("without a machine, I/O goes to the handler the CPU checks set", read == 0x04000006 && echo.last == 0x0400020D);
     }
 
     // ---- stop reports

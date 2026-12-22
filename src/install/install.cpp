@@ -25,9 +25,9 @@ std::vector<fs::path> find_roms(const fs::path& folder) {
     return found;
 }
 
-// Checks one candidate; returns an empty string when it is the supported build,
-// else why not.
-std::string check(VerifiedRom& rom) {
+}  // namespace
+
+std::string rom_mismatch(VerifiedRom& rom) {
     if (rom.bytes.size() < 0x200) return std::format("{} is too small to be a DS ROM", display(rom.path.filename()));
     rom.header = parse_header(rom.bytes);
     const NdsHeader& h = rom.header;
@@ -36,7 +36,7 @@ std::string check(VerifiedRom& rom) {
     if (h.rom_version != kRomVersion) return std::format("{} is ROM version {}; only version {} is supported", display(rom.path.filename()), h.rom_version, kRomVersion);
     if (rom.bytes.size() < kUsedSize)
         return std::format("{} is {} bytes, shorter than the game's {} used bytes: the dump is incomplete", display(rom.path.filename()), rom.bytes.size(), kUsedSize);
-    if (h.arm9_offset + 8 <= rom.bytes.size()) {
+    if (u64{h.arm9_offset} + 8 <= rom.bytes.size()) {
         static constexpr u8 kDecrypted[8] = {0xFF, 0xDE, 0xFF, 0xE7, 0xFF, 0xDE, 0xFF, 0xE7};
         if (!std::equal(kDecrypted, kDecrypted + 8, rom.bytes.begin() + h.arm9_offset))
             return std::format("{} has an encrypted secure area; the supported dump stores it decrypted", display(rom.path.filename()));
@@ -60,6 +60,8 @@ std::string check(VerifiedRom& rom) {
     if (h.computed_logo_crc != h.logo_crc || h.logo_crc != 0xCF56) return std::format("{} fails its logo CRC", display(rom.path.filename()));
     return {};
 }
+
+namespace {
 
 std::string region_name(Cpu cpu, u32 ram) {
     const std::string_view region = memory_region(cpu, ram);
@@ -125,7 +127,7 @@ VerifiedRom verify_rom(const InstallPaths& paths) {
         VerifiedRom rom;
         rom.path = path;
         rom.bytes = read_file(path);
-        const std::string why = check(rom);
+        const std::string why = rom_mismatch(rom);
         if (why.empty()) return rom;
         reasons.push_back(why);
     }

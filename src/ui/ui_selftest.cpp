@@ -11,7 +11,9 @@
 #include <imgui_internal.h>
 
 #include "common/file.h"
+#include "common/local_time.h"
 #include "common/selftest.h"
+#include "system/host.h"
 #include "system/live_input.h"
 #include "system/machine.h"
 #include "system/pacer.h"
@@ -21,6 +23,7 @@
 #include "ui/mic_capture.h"
 #include "ui/overlay.h"
 #include "ui/pen_track.h"
+#include "ui/play_end.h"
 #include "ui/pointer.h"
 #include "ui/settings.h"
 
@@ -98,6 +101,44 @@ void ui_selftests(const CheckFn& check) {
             check("layouts: a window of the content's size shows every layout at scale 1", sizes_agree);
         }
         check("layouts: integer scaling gives a whole scale factor whenever the content fits at least once", non_integer == 0);
+    }
+    {
+        // A click presses the DS pixel the window shows there. A mouse gives whole window pixels and the presenter samples each at its centre: the pixel shown is worked out here from the screen's
+        // edges in the window (and the quarter turns), the one pressed goes the way the player's does. Centres on the edge between two DS pixels are left out: either is right.
+        u64 compared = 0, wrong = 0, missed = 0, outside_pressed = 0, bad_rect = 0;
+        const int sizes[][2] = {{512, 768}, {768, 512}, {256, 384}, {401, 603}, {1280, 719}};
+        for (LayoutKind kind : {LayoutKind::vertical, LayoutKind::focus, LayoutKind::single})
+            for (int rotation = 0; rotation < 4; ++rotation)
+                for (bool integer : {false, true})
+                    for (const auto& size : sizes) {
+                        LayoutSettings st;
+                        st.kind = kind, st.rotation = rotation, st.integer_scale = integer;
+                        const ScreenPlacement& p = compute_layout(size[0], size[1], st).screen[1];
+                        float ax, ay, bx, by;
+                        screen_to_window(p, 0, 0, ax, ay), screen_to_window(p, 256, 192, bx, by);
+                        const float left = std::min(ax, bx), right = std::max(ax, bx), top = std::min(ay, by), bottom = std::max(ay, by);
+                        const float s = (right - left) / ((rotation & 1) ? 192.0f : 256.0f);
+                        const WindowRect rect = screen_window_rect(p, 1, 1);
+                        for (int y = 0; y < size[1]; ++y)
+                            for (int x = 0; x < size[0]; ++x) {
+                                const float cx = static_cast<float>(x) + 0.5f, cy = static_cast<float>(y) + 0.5f;
+                                const float u = (rotation == 0 ? cx - left : rotation == 1 ? cy - top : rotation == 2 ? right - cx : bottom - cy) / s;
+                                const float v = (rotation == 0 ? cy - top : rotation == 1 ? right - cx : rotation == 2 ? bottom - cy : cx - left) / s;
+                                if (near(u, std::round(u), 0.01f) || near(v, std::round(v), 0.01f)) continue;
+                                const bool shown = u > 0 && u < 256 && v > 0 && v < 192;
+                                float sx = 0, sy = 0;
+                                const bool pressed = window_to_screen(p, mouse_pixel(static_cast<float>(x), 1), mouse_pixel(static_cast<float>(y), 1), sx, sy);
+                                compared += shown;
+                                if (shown != pressed) ++(shown ? missed : outside_pressed);
+                                else if (shown && (std::floor(sx) != std::floor(u) || std::floor(sy) != std::floor(v))) ++wrong;
+                                if (shown != (x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height)) ++bad_rect;
+                            }
+                    }
+        check(std::format("layouts: a click on each of {} window pixels of the touch screen presses the DS pixel shown there, in every rotation and at fractional scales ({} another, {} nothing), and none outside it presses ({})", compared, wrong, missed, outside_pressed),
+              compared > 1000000 && !wrong && !missed && !outside_pressed);
+        check("layouts: the rectangle that confines the mouse holds exactly the window pixels that show the touch screen", bad_rect == 0);
+        check("layouts: at two pixels a unit a mouse position names the pixel at its corner, and a finger at 0 and at 1 is on the window's first and last pixel",
+              near(mouse_pixel(10, 2), 20.5f) && near(mouse_pixel(10.5f, 2), 21.5f) && near(finger_pixel(0, 640), 0.5f) && near(finger_pixel(1, 640), 639.5f));
     }
     {
         // Known answers. Vertical, window 256x384 at scale 1: the top screen above the bottom.
@@ -327,6 +368,21 @@ void ui_selftests(const CheckFn& check) {
         check("settings: an unknown layout or DS button is an error naming it, and a file with fields missing is fine", refused_kind && refused_button && accepted_partial);
         check("settings: the keyboard presets give each DS button its keys (labels: X is A, Z is B; positional: L is A, K is B) and an override wins", default_key_names("labels", DsButton::A) == "X" && default_key_names("positional", DsButton::A) == "L" && key_names_for(s, DsButton::A) == "Space" && key_names_for(s, DsButton::B) == "K");
     }
+    {
+        // An offset that was good when it was written goes out of range as the PC's clock moves on (or is set back): the game still starts, with the other settings kept.
+        const s64 host = host_local_seconds_since_2000();
+        std::string late, early, none;
+        const Settings a = settings_from_json(std::format(R"({{"layout":{{"gap":7}},"clock":{{"offset_seconds":{}}},"profile":{{"nickname":"Rex"}}}})", 36525ll * 86400 - host + 5), &late);
+        const Settings b = settings_from_json(std::format(R"({{"clock":{{"offset_seconds":{}}}}})", -host - 3600), &early);
+        const Settings c = settings_from_json(R"({"clock":{"offset_seconds":-3600}})", &none);
+        check("settings: a clock offset that has gone out of 2000 to 2099 is moved to the nearest date in range with a notice, and the rest of the file is kept",
+              valid_clock_offset(a.clock_offset_seconds) && a.clock_offset_seconds > 36523ll * 86400 - host && a.layout.gap == 7 && a.profile.nickname == "Rex" && !late.empty() &&
+                  valid_clock_offset(b.clock_offset_seconds) && b.clock_offset_seconds < 60 - host && !early.empty());
+        check("settings: a clock offset in range is taken as it is, without a notice", c.clock_offset_seconds == -3600 && none.empty());
+        const std::vector<std::string> two{"Return", "Keypad Enter"}, comma{","}, keypad_comma{"Keypad ,"};
+        check("settings: a binding's names are split at the commas, except the two keys named with one (',' and 'Keypad ,')",
+              binding_names("Return, Keypad Enter") == two && binding_names(",") == comma && binding_names("Keypad ,") == keypad_comma && binding_names("").empty());
+    }
     // ---- buttons
     {
         u16 pressed = button_bit(DsButton::A) | button_bit(DsButton::X) | button_bit(DsButton::Left) | button_bit(DsButton::Right);
@@ -377,6 +433,22 @@ void ui_selftests(const CheckFn& check) {
         const s64 b2 = Pacer::now_ns();
         free_running.wait_until(kMasterClockHz, true);
         check("pacer: an unpaced run does not wait", Pacer::now_ns() - b2 < 5'000'000);
+        // Paused: what happens meanwhile happens at the moment of the pause, and the clock goes on from there.
+        free_running.pause();
+        const u64 stopped = free_running.virtual_from_ns(Pacer::now_ns());
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        const u64 meanwhile = free_running.virtual_from_ns(Pacer::now_ns());
+        free_running.resume();
+        const u64 after = free_running.virtual_from_ns(Pacer::now_ns());
+        check("pacer: the virtual time stands still during a pause and goes on from there after it", meanwhile == stopped && after >= stopped && after - stopped < kMasterClockHz / 25);
+        // The lateness of the newest VBlanks, however long the game has run.
+        Pacer long_run;
+        long_run.start(true);
+        for (u64 i = 0; i < Pacer::kSeries + 300; ++i) long_run.note_vblank(0);   // due at the start: each later than the one before
+        const u64 passed = long_run.vblank_count();
+        const std::vector<float> newest = long_run.lateness(passed - 300, passed), all = long_run.lateness(0, passed);
+        check("pacer: after 4.9 hours the lateness of the newest 300 VBlanks is still there, in order, and a longer span ends with them",
+              newest.size() == 300 && newest.front() <= newest.back() && all.size() == Pacer::kSeries && all.front() <= newest.front() && all.back() == newest.back());
     }
     // ---- the live input ring
     {
@@ -390,6 +462,56 @@ void ui_selftests(const CheckFn& check) {
         check("live input: events come out in the order they went in, and the ring is then empty", ordered && !ring.pop(out));
         for (int i = 0; i < 1100; ++i) ring.push(e);
         check("live input: a full ring drops the newest events and counts them (1100 pushed into 1024)", ring.dropped() == 76);
+    }
+    // ---- the stylus in a pause
+    {
+        LiveInput ring;
+        Pacer pacer;
+        pacer.start(false);
+        StylusHandover sent;
+        bool ask_again = false;
+        auto turn = [&](bool down, float x, float y) {   // what the window's thread does with the stylus as it is now
+            const StylusHandover::Next next = sent.next(down, x, y, pacer.paused());
+            ask_again = next == StylusHandover::Next::later;
+            if (next != StylusHandover::Next::now) return;
+            LiveEvent e;
+            e.kind = LiveEvent::Kind::pen;
+            e.host_ns = Pacer::now_ns(), e.down = down, e.x = x, e.y = y;
+            ring.push(e);
+            sent = {down, x, y};
+        };
+        PenTrack track;
+        LiveEvent out;
+        auto touches = [&] {   // the touches the game sees in the 30 frames after now, sampling once a frame
+            const u64 now = pacer.virtual_from_ns(Pacer::now_ns());
+            track.sample(now);
+            while (ring.pop(out)) track.push({pacer.virtual_from_ns(out.host_ns), out.x, out.y, out.down});
+            std::vector<float> at;
+            bool was = false;
+            for (u64 f = 0; f < 30; ++f) {
+                const PenSample s = track.sample(now + f * 560190);
+                if (s.down && !was) at.push_back(s.x);
+                was = s.down;
+            }
+            return at;
+        };
+        pacer.pause();
+        for (float x : {100.0f, 101.0f, 102.0f}) turn(true, x, 50), turn(false, x, 50);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        pacer.resume();
+        const std::vector<float> tapped = touches();
+        track.clear();
+        pacer.pause();
+        turn(true, 150, 50), turn(true, 200, 60);
+        pacer.resume();
+        const bool waiting = ask_again;
+        turn(true, 200, 60);
+        const std::vector<float> held = touches();
+        check("stylus: touches made during a pause do not reach the game after it; one still held then starts there, at its place", tapped.empty() && waiting && held == std::vector<float>{200.0f});
+        pacer.pause();
+        turn(true, 210, 60);
+        turn(false, 210, 60);
+        check("stylus: the lift of a touch from before a pause goes through at once", ring.pop(out) && !out.down && !ring.pop(out) && !ask_again);
     }
     // ---- the live input path into the touch controller and the key registers (DESIGN.txt section 14)
     {
@@ -458,7 +580,45 @@ void ui_selftests(const CheckFn& check) {
             }
             check("saves: an import replaces the save, keeps the old one as .bak, and a file of the wrong size is refused without touching the save",
                   imported && refused && read_file(dir / "a.sav") == incoming && read_file(dir / "a.sav.bak") == image);
+            // The .bak can be the only copy of the player's own save: nothing ever overwrites it.
+            const std::vector<u8> third(kSaveBytes, 0x3C);
+            write_file(dir / "third.sav", third);
+            const fs::path second_backup = save_import(dir / "third.sav", dir / "a.sav");
+            check("saves: a second import keeps the first one's backup and gives its own another name, also ending in .bak",
+                  read_file(dir / "a.sav") == third && read_file(dir / "a.sav.bak") == image && second_backup != dir / "a.sav.bak" && second_backup.extension() == ".bak" && read_file(second_backup) == incoming);
+            {
+                const InputFile reader(dir / "a.sav");   // another program reads the save, which Windows then does not let go of
+                try {
+                    save_import(dir / "a.sav.bak", dir / "a.sav");
+                } catch (const Failure&) {
+                }
+            }
+            check("saves: going back to a backup leaves the backup as it was, also when the save cannot be replaced", read_file(dir / "a.sav.bak") == image);
             save_write_atomic(dir / "a.sav", image);
+        }
+        {
+            // One running game to a save.
+            const fs::path save = dir / "locked" / "nintendogs.sav", lock = dir / "locked" / "nintendogs.sav.lock";
+            auto refusal = [&]() -> std::string {
+                try {
+                    SaveLock second(save);
+                } catch (const Failure& f) {
+                    return f.what();
+                }
+                return {};
+            };
+            SaveLock first(save);
+            const bool taken = first.held() && fs::exists(lock);
+            const std::string why = refusal();
+            SaveLock other(dir / "locked" / "other.sav");
+            check("saves: a second game on the same save is refused with a message that says so, one on another save is not", taken && why.find("already running") != std::string::npos && other.held());
+            first.release();
+            const bool removed = !fs::exists(lock);
+            write_text(lock, "");   // what a power cut would leave
+            check("saves: the lock's file goes with the game, and one that was left behind does not hold the save", removed && refusal().empty());
+            fs::remove(lock);
+            fs::create_directory(lock);   // stands for a folder where no file can be made
+            check("saves: where the lock cannot be made the game plays without it", !SaveLock(save).held());
         }
         Machine m{MachineOptions{}};
         m.card->save.assign(kSaveBytes, 0xFF);
@@ -504,9 +664,50 @@ void ui_selftests(const CheckFn& check) {
             const bool both = wait_for([&] { return !w2.stats().failing && w2.stats().writes >= 1; });
             check("saves: while a write is failing a newer image replaces the older one (the file ends with the newer)", both && read_file(blocked / "c.sav") == new_img);
             w2.finish();
+            // The game closes while another program holds the save.
+            {
+                std::filesystem::create_directories(blocked / "d.sav");
+                SaveWriter closing(blocked / "d.sav");
+                closing.request(new_img);
+                std::thread other([&] {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                    std::filesystem::remove_all(blocked / "d.sav");
+                });
+                const SaveWriter::Stats end = closing.finish();
+                other.join();
+                check("saves: the last save is written although the file was held for a moment as the game closed", !end.failing && end.failures >= 1 && end.kept_as.empty() && read_file(blocked / "d.sav") == new_img);
+            }
+            {
+                std::filesystem::create_directories(blocked / "e.sav");
+                SaveWriter closing(blocked / "e.sav", 20, 80, 200);
+                closing.request(old_img);
+                wait_for([&] { return closing.stats().failing; });
+                closing.request(new_img);
+                const SaveWriter::Stats end = closing.finish();
+                check("saves: a last save that cannot be written in time is kept beside the file, and the player is told where", end.failing && end.kept_as == blocked / "e.unsaved.sav" && read_file(end.kept_as) == new_img &&
+                      !std::filesystem::exists(blocked / "e.sav.tmp") && play_end_text({.save_file = "e.sav", .save_error = "in use", .save_kept_as = display(end.kept_as)}).contains("e.unsaved.sav"));
+            }
             std::filesystem::remove_all(blocked);
         }
         std::filesystem::remove_all(dir);
+    }
+    // ---- where the game finds its files, and what the player is told at the end
+    {
+        const fs::path dir = fs::temp_directory_path() / std::format("ndogs_root_selftest_{}", Pacer::now_ns());
+        fs::create_directories(dir / "game" / "knowledge");
+        fs::create_directories(dir / "game" / "build" / "release");
+        fs::create_directories(dir / "sibling" / "knowledge");
+        fs::create_directories(dir / "loose");
+        check("start: the install is the folder with knowledge/ above the program, not another project the player started it in", install_root(dir / "game" / "build" / "release", dir / "sibling") == dir / "game" &&
+                                                                                                                                    install_root(dir / "game", dir / "loose") == dir / "game" && install_root(dir / "loose", dir / "sibling") == dir / "sibling");
+        fs::remove_all(dir);
+        const std::string closed = play_end_text({}), boot = play_end_text({.error = "no .nds file was found"}), lost = play_end_text({.error = "the device was lost", .started = true, .import = true, .restart = true}),
+                          unwritten = play_end_text({.save_file = "x.sav", .save_error = "the disk is full", .restart = true}), refused = play_end_text({.import = true, .restart = true, .import_error = "access denied"});
+        auto says = [](const std::string& text, std::initializer_list<std::string_view> parts) { return std::ranges::all_of(parts, [&](std::string_view part) { return text.contains(part); }); };
+        check("end: a game the player closed says nothing, and an import or restart that went well neither", closed.empty() && play_end_text({.import = true, .restart = true}).empty());
+        check("end: a game that ends by itself says why, before its start as after it, and what it did not do of what was asked",
+              says(boot, {"could not start", "no .nds file was found"}) && says(lost, {"had to close", "the device was lost", "not imported"}) && says(unwritten, {"x.sav", "the disk is full", "not started again"}) &&
+                  says(refused, {"not imported", "access denied", "starts again"}));
     }
     // ---- the microphone's live input (ui/mic_capture.h) with a backend that delivers what the test says: when the device is open, the signal path, the gate, and the report
     {
@@ -734,8 +935,145 @@ void ui_selftests(const CheckFn& check) {
             o.request_back();
             frame(o);
         }
+        // What the player presses and clicks, as the main thread and the SDL3 backend pass it on.
+        {
+            io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+            io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+            const auto page_window = [&]() -> ImGuiWindow* {
+                for (ImGuiWindow* w : context->Windows)
+                    if (std::string_view(w->Name).starts_with("Settings/page_") && w->ParentWindow == ImGui::FindWindowByName("Settings")) return w;
+                return nullptr;
+            };
+            const auto show = [&](int page) {
+                if (!o.is_open()) o.set_open(true);
+                o.open_page(page);
+                frame(o), frame(o);
+            };
+            const auto activate = [&](ImGuiWindow* w, const char* item) {
+                ImGui::ActivateItemByID(w->GetID(item));
+                frame(o), frame(o), frame(o);
+            };
+            const auto tap = [&](ImGuiKey key) {
+                if (key == ImGuiKey_Escape) o.request_back();
+                io.AddKeyEvent(key, true), frame(o);
+                io.AddKeyEvent(key, false), frame(o);
+            };
+            const auto text = [&] {   // everything the window writes
+                ImGui::NewFrame();
+                ImGui::LogToBuffer();
+                o.draw(1.0f);
+                std::string out = context->LogBuffer.c_str();
+                ImGui::LogFinish();
+                ImGui::Render();
+                return out;
+            };
+            // Escape and B leave a list, a field or a box first.
+            show(0), activate(page_window(), "Full screen mode");
+            const bool list = context->OpenPopupStack.Size == 1;
+            tap(ImGuiKey_Escape);
+            const bool list_only = list && context->OpenPopupStack.Size == 0 && o.is_open();
+            show(0), activate(page_window(), "Full screen mode");
+            const bool list2 = context->OpenPopupStack.Size == 1;
+            tap(ImGuiKey_GamepadFaceRight);
+            const bool pad_list_only = list2 && context->OpenPopupStack.Size == 0 && o.is_open();
+            show(5), activate(page_window(), "Name");
+            const bool field = io.WantTextInput;
+            tap(ImGuiKey_Escape);
+            const bool field_only = field && !ImGui::IsAnyItemActive() && o.is_open();
+            show(5), activate(ImGui::FindWindowByName("Settings"), "Restart game");
+            const bool box = context->OpenPopupStack.Size == 1;
+            tap(ImGuiKey_Escape);
+            const bool box_only = box && context->OpenPopupStack.Size == 0 && o.is_open();
+            check("overlay: Escape closes an open list, a text field's editing or a question and not the window, and so does the gamepad's B in a list", list_only && pad_list_only && field_only && box_only);
+            tap(ImGuiKey_Escape);
+            const bool escaped = !o.is_open();
+            show(0), tap(ImGuiKey_GamepadFaceRight);
+            check("overlay: with nothing open, Escape and the gamepad's B close the window", escaped && !o.is_open());
+            // The gamepad button that answers a rebinding does nothing else. The first frame after the answer can have been prepared before the button went down.
+            Settings bound;
+            const auto rebind = [&](int row, const char* answer, ImGuiKey key) {
+                show(4);
+                o.begin_button_binding(row, true);
+                frame(o);
+                o.deliver_capture(std::string("pad:") + answer);
+                frame(o);
+                io.AddKeyEvent(key, true), frame(o), frame(o);
+                io.AddKeyEvent(key, false), frame(o), frame(o);
+                return o.take_settings(bound) && bound.pad_overrides.contains(button_name(row == 0 ? DsButton::A : row == 1 ? DsButton::B : DsButton::L)) && o.is_open() && !o.capturing() && text().contains("Bindings");
+            };
+            const bool east = rebind(0, "b", ImGuiKey_GamepadFaceRight), shoulder = rebind(4, "rightshoulder", ImGuiKey_GamepadR1);
+            check("overlay: binding the gamepad's East button does not close the window, and binding a shoulder does not turn the page", east && shoulder);
+            {
+                // DS B is on South already: with the gamepad on its box, South pressed as the answer must not choose the box again.
+                show(4);
+                const ImGuiID table = page_window()->GetID("bindings");
+                const int row = 1;
+                ImGui::FocusWindow(ImGui::TableFindByID(table)->InnerWindow);
+                ImGui::SetNavID(ImHashStr("South (A / Cross)##pad", 0, ImHashData(&row, sizeof row, table)), ImGuiNavLayer_Main, 0, ImRect());
+                context->NavInputSource = ImGuiInputSource_Gamepad;
+                context->NavCursorVisible = true;
+                frame(o);
+                tap(ImGuiKey_GamepadFaceDown);
+                const bool chosen = o.capturing();
+                o.deliver_capture("pad:a");
+                tap(ImGuiKey_GamepadFaceDown);
+                const bool taken_once = o.take_settings(bound) && bound.pad_overrides.at("B") == "a" && !o.capturing();
+                for (int i = 0; i < 4; ++i) frame(o);
+                const bool works_again = (io.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) != 0 && (tap(ImGuiKey_GamepadR1), text().contains("Owner"));
+                check("overlay: a box chosen with South can be bound to South, and afterwards the gamepad works the window again", chosen && taken_once && works_again);
+            }
+            // Two monitors of one model: each can be chosen.
+            {
+                OverlayStatus status;
+                status.displays = {"DELL (primary)", "DELL", "DELL"};
+                status.audio_devices = {"USB Audio", "USB Audio"};
+                status.mic_error = "The recording device did not open: refused.";
+                status.audio_error = "No sound: refused.";
+                o.publish(status);
+                const auto click_third = [&](const char* list) {
+                    activate(page_window(), list);
+                    const ImGuiWindow* popup = context->OpenPopupStack.Size ? context->OpenPopupStack.back().Window : nullptr;
+                    if (!popup) return false;
+                    io.AddMousePosEvent(popup->Pos.x + 30, popup->Pos.y + ImGui::GetStyle().WindowPadding.y + ImGui::GetTextLineHeightWithSpacing() * 2.4f), frame(o), frame(o);
+                    io.AddMouseButtonEvent(0, true), frame(o), frame(o);
+                    io.AddMouseButtonEvent(0, false), frame(o), frame(o);
+                    return o.take_settings(bound);
+                };
+                show(0), activate(page_window(), "Display");
+                const bool numbered = text().contains("DELL (2)");
+                tap(ImGuiKey_Escape);
+                const bool display = click_third("Display") && bound.display == 2;
+                show(3);   // the default device, then the two of one name
+                const bool device = click_third("Device") && bound.audio_device == "USB Audio";
+                check("overlay: of two displays with the same name each has its own number and can be chosen, and so can the second of two sound devices", numbered && display && device);
+                show(2);
+                const bool mic = o.showing_microphone() && text().contains(status.mic_error);
+                show(3);
+                const bool audio = !o.showing_microphone() && text().contains(status.audio_error);
+                show(2);
+                o.set_open(false);
+                check("overlay: the Microphone and Audio pages say why a device did not open, and the overlay says when the Microphone page is on screen", mic && audio && !o.showing_microphone());
+            }
+            // A change of the main thread's own while the window is open survives the player's next edit and one that waits to be taken.
+            {
+                Settings app = bound;
+                app.layout.kind = LayoutKind::separate;
+                o.sync(app);
+                show(4);
+                o.amend([](Settings& s) { s.layout.kind = LayoutKind::vertical; });
+                o.begin_button_binding(0, false), o.deliver_capture("key:K"), frame(o);
+                o.amend([](Settings& s) { s.mic_clips["1"] = "clip.wav"; });
+                const bool taken_edit = o.take_settings(bound);
+                check("overlay: closing the second window or binding a recorded clip while the window is open is not undone by the player's edits",
+                      taken_edit && bound.layout.kind == LayoutKind::vertical && bound.key_overrides.at("A") == "K" && bound.mic_clips.contains("1"));
+            }
+        }
         Settings profile = start;
         profile.profile.nickname = "Rex";
+        Settings clock = start;
+        clock.clock_offset_seconds = 86400;
+        check("overlay: a moved clock needs a restart, alone and with the owner profile", !restart_reason(start, clock).empty() && restart_reason(start, clock) != restart_reason(start, profile) &&
+              restart_reason(profile, clock) != restart_reason(start, clock) && restart_reason(clock, clock).empty());
         check("overlay: a changed owner profile needs a restart, a changed layout does not", !restart_reason(start, profile).empty() && restart_reason(start, [&] { Settings s = start; s.layout.gap = 8; return s; }()).empty());
         ImGui::DestroyContext(context);
     }

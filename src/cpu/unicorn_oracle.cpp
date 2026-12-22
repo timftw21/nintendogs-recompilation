@@ -71,6 +71,7 @@ const Api& load_api(const fs::path& path) {
     api.reg_read_batch = symbol<decltype(api.reg_read_batch)>(library, "uc_reg_read_batch");
     api.mem_map = symbol<decltype(api.mem_map)>(library, "uc_mem_map");
     api.mem_unmap = symbol<decltype(api.mem_unmap)>(library, "uc_mem_unmap");
+    api.mmio_map = symbol<decltype(api.mmio_map)>(library, "uc_mmio_map");
     api.mem_read = symbol<decltype(api.mem_read)>(library, "uc_mem_read");
     api.mem_write = symbol<decltype(api.mem_write)>(library, "uc_mem_write");
     api.emu_start = symbol<decltype(api.emu_start)>(library, "uc_emu_start");
@@ -102,16 +103,44 @@ void Oracle::map(u32 address, u32 size) {
     if (!size) return;
     if (static_cast<u64>(address) + size > (1ull << 32)) fail("Unicorn: mapping 0x{:x}+0x{:x} exceeds 4 GiB", address, size);
     const u64 begin = address & ~0xFFFull, end = (static_cast<u64>(address) + size + 0xFFF) & ~0xFFFull;
-    // Page by page, skipping what is mapped: the ranges the checks ask for overlap (a code window beside a data window).
-    for (u64 page = begin; page < end; page += 0x1000) {
-        bool have = false;
-        for (const auto& [first, last] : mapped_) have |= page >= first && page < last;
-        if (have) continue;
-        const int error = api_.mem_map(engine_, page, 0x1000, uc::kProtAll);
-        if (error != uc::kErrOk) fail("Unicorn: cannot map 0x{:x}: {}", page, api_.strerror(error));
-        if (!mapped_.empty() && mapped_.back().second == page) mapped_.back().second = page + 0x1000;
-        else mapped_.emplace_back(page, page + 0x1000);
+    auto have = [&](u64 page) {
+        for (const auto& [first, last] : mapped_)
+            if (page >= first && page < last) return true;
+        return false;
+    };
+    // Skipping what is mapped: the ranges the checks ask for overlap (a code window beside a data window). Each run in one piece: the model numbers its sections below
+    // the target page size (1 KiB on these cores), and main RAM in single pages uses those numbers up, after which I/O loads read zeros without asking (map_io).
+    for (u64 page = begin; page < end;) {
+        u64 stop = page;
+        while (stop < end && !have(stop)) stop += 0x1000;
+        if (stop == page) {
+            page += 0x1000;
+            continue;
+        }
+        const int error = api_.mem_map(engine_, page, stop - page, uc::kProtAll);
+        if (error != uc::kErrOk) fail("Unicorn: cannot map 0x{:x}+0x{:x}: {}", page, stop - page, api_.strerror(error));
+        if (!mapped_.empty() && mapped_.back().second == page) mapped_.back().second = stop;
+        else mapped_.emplace_back(page, stop);
+        page = stop;
     }
+}
+
+void Oracle::map_io(u32 address, u32 size, IoHandler& io) {
+    if (io_) fail("Unicorn: only one I/O range is supported");
+    io_ = &io;
+    io_base_ = address;
+    const int error = api_.mmio_map(engine_, address, size, &Oracle::on_io_read, this, &Oracle::on_io_write, this);
+    if (error != uc::kErrOk) fail("Unicorn: cannot map the I/O range 0x{:x}+0x{:x}: {}", address, size, api_.strerror(error));
+}
+
+uint64_t Oracle::on_io_read(void*, uint64_t offset, unsigned size, void* user) {
+    Oracle& self = *static_cast<Oracle*>(user);
+    return self.io_->read(self.io_base_ + static_cast<u32>(offset), size);
+}
+
+void Oracle::on_io_write(void*, uint64_t offset, unsigned size, uint64_t value, void* user) {
+    Oracle& self = *static_cast<Oracle*>(user);
+    self.io_->write(self.io_base_ + static_cast<u32>(offset), size, static_cast<u32>(value));
 }
 
 void Oracle::write(u32 address, const void* bytes, u32 size) {

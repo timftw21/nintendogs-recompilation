@@ -3,7 +3,6 @@
 #include <cmath>
 
 #include "cpu/arena.h"
-#include "cpu/dispatch.h"
 #include "cpu/stop.h"
 #include "system/hardware_names.h"
 #include "system/machine.h"
@@ -11,8 +10,6 @@
 namespace ndogs {
 
 namespace {
-
-constexpr u32 kBiosReturn = 0xFFFF0100;  // where a callback the BIOS makes returns to (inside the BIOS's address range, never executed)
 
 // ---- the tables ----------------------------------------------------------------------------------------------------------------------
 // knowledge/bios_tables.tsv: how each table was established. The BIOS is not dumped. Each table is a rule, and the rule's output matches the
@@ -42,25 +39,6 @@ const Tables& tables() {
     return t;
 }
 
-// ---- calling the guest from a BIOS routine -----------------------------------------------------------------------------------------------
-// A BIOS routine that calls back into the game (the LZ77 reader's callbacks) runs the translated function with LR pointing into the BIOS.
-// The BIOS runs in SVC mode with its own registers, so everything but R0 is restored afterwards.
-u32 call_guest(Context& c, u32 target, u32 pc, u32 r0, u32 r1 = 0, u32 r2 = 0) {
-    u32 saved[16];
-    std::memcpy(saved, c.r, sizeof saved);
-    const u32 flags = c.flags;
-    c.r[0] = r0;
-    c.r[1] = r1;
-    c.r[2] = r2;
-    c.r[14] = kBiosReturn;
-    const u32 back = dispatch_call(c, target, pc);
-    if ((back & ~1u) != kBiosReturn) stop_return_mismatch(c, back, kBiosReturn, pc);
-    const u32 result = c.r[0];
-    std::memcpy(c.r, saved, sizeof saved);
-    c.flags = flags;
-    return result;
-}
-
 [[noreturn]] void stop_swi(Context& c, u32 pc, u32 number, u32 comment, const char* text) {
     StopDetail d;
     d.pc = pc;
@@ -69,6 +47,16 @@ u32 call_guest(Context& c, u32 target, u32 pc, u32 r0, u32 r1 = 0, u32 r2 = 0) {
     d.text = text;
     guest_stop(c, StopReason::UnboundSwi, d);
 }
+
+// What the ARM7 spends in the BIOS around SWI 03h's loop. The BIOS is not dumped; GBATEK (BIOS Functions) says that its SWI handler saves SPSR, R11, R12 and R14 on the Supervisor stack and goes on in
+// System mode. An open replacement that does the same (melonDS freebios/bios_common.S, swi_handler to swi_complete) gives the count, with GBATEK's instruction times (S, N and I are all 1 cycle in the
+// BIOS and in the ARM7's WRAM, 32 bits wide without wait states):
+//   entry  28: the exception 3, B 3, STM of 3 words 4, MRS 1, STM of SPSR 2, AND 1, ORR 1, LDRB of the comment 3, MSR 1, STM of LR 2, CMP and MOV 2, LDR PC through the table 5
+//   loop   4n + 1: SUBS 1 and BGT 3 a turn, the last BGT, not taken, 1; then B to the exit 3
+//   exit   17: LDM of LR 3, MOV and MSR 2, LDM of SPSR 3, MSR 1, LDM of 3 words 5, MOVS PC,LR 3
+// Together 4n + 46; the real handler may differ by a few cycles. It matters where the game waits in a loop of the shortest waits: the backup library's (0x038033e4) calls this with r0 = 0 until enough
+// scanlines have passed. At 4 cycles a turn the 32 page writes of one save took 5.7 million turns, and play could not keep up with the console while it saved.
+constexpr u64 kArm7WaitCall = 46;
 
 }  // namespace
 
@@ -81,36 +69,11 @@ u16 bios_crc16(u16 initial, std::span<const u8> bytes) {
     return static_cast<u16>(crc);
 }
 
-s32 bios_lz77(u32 header, const std::function<u8()>& next, std::vector<u8>& out, bool sixteen_bit_writes) {
-    if (((header >> 4) & 0xF) != 1) return -1;
-    const u32 size = header >> 8;
-    out.clear();
-    out.reserve(size);
-    while (out.size() < size) {
-        const u8 flags = next();
-        for (int bit = 7; bit >= 0 && out.size() < size; --bit) {
-            if (!(flags & (1 << bit))) {
-                out.push_back(next());
-                continue;
-            }
-            const u8 b0 = next(), b1 = next();
-            const u32 length = (b0 >> 4) + 3;
-            const u32 field = ((b0 & 0xF) << 8) | b1;
-            // The 16-bit writer has not stored the byte just produced when the output length is odd, so a copy from it misreads (GBATEK).
-            if (sixteen_bit_writes && field == 0 && (out.size() & 1)) return -2;
-            const u32 displacement = field + 1;
-            if (displacement > out.size()) return -3;
-            for (u32 k = 0; k < length && out.size() < size; ++k) out.push_back(out[out.size() - displacement]);
-        }
-    }
-    return static_cast<s32>(size);
-}
-
 std::string bios_status(int cpu, u32 number) {
     switch (number) {
         case 0x03: case 0x0B: case 0x0E: return "implemented";
         case 0x06: case 0x07: case 0x08: case 0x1A: case 0x1B: case 0x1C: return cpu == 1 ? "implemented" : "missing";
-        case 0x12: return cpu == 0 ? "implemented" : "missing";
+        case kSemihosting: return "stops";
         default: return "missing";
     }
 }
@@ -129,19 +92,28 @@ void bios_swi(Machine& m, Context& c, u32 number, u32 comment, u32 pc) {
     const int idx = Machine::index_of(c);
     const Cpu cpu = idx == 0 ? Cpu::arm9 : Cpu::arm7;
     const u32 flags = c.flags;  // a SWI returns with the caller's CPSR restored
-    ++m.swi_hits[idx][number & 0xFF];
+    const u32 called = swi_called(number, comment);
 
     auto unbound = [&](const char* text) {
         FrontierEntry f;
         f.cpu = idx;
         f.pc = pc;
         f.thread = c.thread;
-        f.value = number;
-        f.what = std::format("SWI 0x{:02x} {}", number, swi_name(cpu, number));
+        f.value = called;
+        f.what = std::format("SWI 0x{:02x} {}", called, swi_name(cpu, called));
         f.device = "bios";
         m.note_frontier(f);
-        if (!m.options.survey) stop_swi(c, pc, number, comment, text);
+        if (!m.options.survey) stop_swi(c, pc, called, comment, text);
     };
+
+    if (called == kSemihosting) {  // the C library printing, reading a key or exiting: no debugger is there to answer, and a console's BIOS would run function 12h on these registers
+        static std::string keep;
+        const std::string_view operation = semihosting_operation(c.r[0]);
+        keep = std::format("an ARM semihosting call, which only a debugger answers: operation 0x{:02x}{}{}", c.r[0], operation.empty() ? "" : " ", operation);
+        unbound(keep.c_str());
+        return;
+    }
+    ++m.swi_hits[idx][number & 0xFF];
 
     switch (number) {
         case 0x03: {  // WaitByLoop: a loop of SUB R0,1 / BGT in the BIOS ROM
@@ -151,8 +123,9 @@ void bios_swi(Machine& m, Context& c, u32 number, u32 comment, u32 pc) {
             // ARM9 at 67.03 MHz with the BIOS cached and 20BAh / 2 with it not. 1 ms is 33,514 master cycles: 4.00 per iteration on the ARM7, 2.00 on the cached ARM9, 8.00 on
             // the uncached ARM9. The ARM9 is cached when the instruction cache is on (CP15 control bit 12) and the protection region that covers 0xFFFF0000 is instruction
             // cachable (the SDK's start-up code sets both: knowledge/cp15_operations.tsv, 0x02000a20-0x02000ac4).
-            u64 per_iteration = 4;
+            u64 per_iteration = 4, call = kArm7WaitCall;
             if (idx == 0) {
+                call = 0;  // not counted: the ARM9 makes about a thousand of these calls, all while it starts
                 bool cached = (c.cp15.control & 0x1000) != 0, covered = false;
                 for (int region = 7; region >= 0 && cached && !covered; --region) {
                     const u32 r = c.cp15.region[region];
@@ -163,7 +136,7 @@ void bios_swi(Machine& m, Context& c, u32 number, u32 comment, u32 pc) {
                 }
                 per_iteration = cached && covered ? 2 : 8;
             }
-            m.cpu_wait_cycles(idx, iterations * per_iteration);
+            m.cpu_wait_cycles(idx, call + iterations * per_iteration);
             break;
         }
         case 0x06:  // Halt (ARM7; the ARM9 halts through CP15): until IE & IF is nonzero, whatever IME and the CPSR say
@@ -173,7 +146,10 @@ void bios_swi(Machine& m, Context& c, u32 number, u32 comment, u32 pc) {
             }
             unbound("Halt on the ARM9 is a CP15 wait: the game does not use the SWI");
             break;
-        case 0x07:  // Sleep (ARM7): GBATEK documents no details; treated as a halt that ends when IE & IF is nonzero (the lid and keys wake it)
+        // Sleep (ARM7): a halt that ends when IE & IF is nonzero (the lid and keys wake it). On the console most of the hardware, sound and video included, is paused meanwhile (GBATEK, DS
+        // Power Control, HALTCNT); here virtual time goes on, with its VBlanks and timers. The SDK leaves only the wake-up sources enabled in IE and the game stops its sounds first, so what
+        // the game sees of it is that OS_GetTick has moved on by the length of the sleep.
+        case 0x07:
             if (idx == 1) {
                 m.cpu_halt(1);
                 break;
@@ -228,42 +204,6 @@ void bios_swi(Machine& m, Context& c, u32 number, u32 comment, u32 pc) {
                 std::memcpy(&last, arena_ptr(cpu, start + length - 2), 2);
                 c.r[3] = last;
             }
-            break;
-        }
-        case 0x12: {  // LZ77UnCompReadByCallbackWrite16bit (ARM9): r0 source, r1 destination, r2 callback parameter, r3 callback structure
-            if (idx != 0) {
-                unbound("LZ77UnCompReadByCallbackWrite16bit exists on the ARM9 only");
-                break;
-            }
-            u32 src = c.r[0];
-            const u32 dst = c.r[1], parameter = c.r[2], callbacks = c.r[3];
-            u32 open, close, get8;
-            std::memcpy(&open, arena_ptr(cpu, callbacks), 4);
-            std::memcpy(&close, arena_ptr(cpu, callbacks + 4), 4);
-            std::memcpy(&get8, arena_ptr(cpu, callbacks + 8), 4);
-            const u32 header = call_guest(c, open, pc, src, dst, parameter);
-            if (static_cast<s32>(header) < 0) {
-                c.r[0] = header;  // the open callback's error code
-                break;
-            }
-            src += 4;
-            std::vector<u8> out;
-            const s32 size = bios_lz77(header, [&]() -> u8 { return static_cast<u8>(call_guest(c, get8, pc, src++)); }, out, true);
-            if (size < 0) {
-                unbound(size == -1 ? "LZ77 data with a header that is not type 1" : size == -2 ? "an LZ77 copy from the byte just written to a 16-bit destination (GBATEK: the BIOS misreads it)" : "an LZ77 displacement before the start of the output");
-                break;
-            }
-            if (size & 1) {
-                unbound("LZ77 output of an odd size to a 16-bit destination: GBATEK documents no behaviour for the last byte");
-                break;
-            }
-            std::memcpy(arena_ptr(cpu, dst & ~1u), out.data(), out.size());
-            s32 result = size;
-            if (close) {
-                const s32 r = static_cast<s32>(call_guest(c, close, pc, src));
-                if (r < 0) result = r;
-            }
-            c.r[0] = static_cast<u32>(result);
             break;
         }
         case 0x1A:  // GetSineTable (ARM7)

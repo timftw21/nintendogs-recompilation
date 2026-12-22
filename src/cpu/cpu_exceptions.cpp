@@ -62,8 +62,8 @@ void plan_reference(const TestDesc& d, const Case& k, ReferencePlan& plan) {
         const u32 nb = op.up ? base + 4 * n : base - 4 * n;
         const bool last = (31 - std::countl_zero(static_cast<u32>(op.reglist))) == static_cast<int>(op.rn);
         if (op.load && core == 9) {
-            // ARMv5: writeback when the base is the only register or not the last one (GBATEK); the model keeps the loaded value.
-            if (n == 1 || !last) {
+            // ARMv5 in ARM state: writeback when the base is the only register or not the last one (GBATEK); the model keeps the loaded value, as the core does in Thumb state.
+            if (op.mode == Mode::arm && (n == 1 || !last)) {
                 plan.id = "ldm-base-in-list-arm9";
                 plan.set_base = true;
                 plan.base = op.rn;

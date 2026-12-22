@@ -61,6 +61,7 @@ void register_video(std::vector<IoReg>& regs) {
             x.subword = r.readable && r.offset != 0x060;
             if (r.readable) x.read = [](Machine& m, int, u32 a) -> u32 {
                 const u32 off = a - 0x04000000;
+                if (off == 0x060) geometry_catch_up(m);   // bit 13 (RAM overflow) is set by commands, which run lazily
                 for (const Reg& q : kRegs)
                     if (q.offset == (off & 0xFFF) && (off < 0x1000 || !q.engine_a_only)) return load(m, off, q.width);
                 return 0;
@@ -72,7 +73,9 @@ void register_video(std::vector<IoReg>& regs) {
                         u32 val = v & q.mask;
                         // Engine B has no 3D BG0, VRAM display, large bitmap boundary or base offsets.
                         if (off == 0x1000) val &= 0xC0B1FFF7;
-                        if (off == 0x060) {   // DISP3DCNT: bits 12 and 13 are status flags the game clears by writing 1 (GBATEK, DS 3D Display Control; melonDS GPU3D.cpp Write16)
+                        if (off == 0x060) {
+                            geometry_catch_up(m);   // an overflow before this write is acknowledged by it, not raised after it
+                            // DISP3DCNT: bits 12 and 13 are status flags the game clears by writing 1 (GBATEK, DS 3D Display Control; melonDS GPU3D.cpp Write16)
                             val = (val & 0x4FFF) | (load(m, 0x060, 2) & 0x3000);
                             val &= ~(v & 0x3000);
                         }

@@ -37,9 +37,12 @@ rem The control: the same check against a frame that is not the Home menu (the t
 echo [5/5] a save that cannot be written reaches the player (a read-only blank .sav; the window build keeps trying and reports it)
 powershell -NoProfile -Command "[IO.File]::WriteAllBytes('%DIR%\blocked.sav', (,[byte]255 * 262144))"
 attrib +R "%DIR%\blocked.sav"
-"%GAME%" --script tests\scripts\first_set.txt --frames 5200 --save-file "%DIR%\blocked.sav" --exit --no-save-settings >nul 2>"%DIR%\blocked.log" || (type "%DIR%\blocked.log" & exit /b 1)
+"%GAME%" --script tests\scripts\first_set.txt --frames 5200 --save-file "%DIR%\blocked.sav" --exit --no-save-settings >nul 2>"%DIR%\blocked.log"
+rem 3: the game ended with its last save not written.
+if not "%ERRORLEVEL%"=="3" (type "%DIR%\blocked.log" & echo the game's exit code does not say that the last save was not written & exit /b 1)
 powershell -NoProfile -Command "$j=Get-Content '%ROOT%\data\local\reports\nintendogs.json' -Raw | ConvertFrom-Json; if ($j.save.failures -ge 1 -and $j.save.failing_at_exit -and $j.save.last_error -like '*blocked.sav*') { Write-Host \"the failure was reported: $($j.save.failures) failed writes, '$($j.save.last_error)'\" } else { Write-Host 'the failed save was not reported'; exit 1 }" || exit /b 1
 findstr /c:"NOT written" "%DIR%\blocked.log" >nul || (echo the writer thread did not log the failure & exit /b 1)
 attrib -R "%DIR%\blocked.sav"
+if not exist "%DIR%\blocked.unsaved.sav" (echo the save that could not be written was not kept beside the file & exit /b 1)
 echo OK: the second start shows the same dog at home (the portrait matches; the same check on the title screen fails, as it must).
 exit /b 0

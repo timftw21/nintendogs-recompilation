@@ -85,6 +85,7 @@ add_library(ndogs_core STATIC
     src/recompiler/ops_selftest.cpp
     src/recompiler/program.cpp
     src/recompiler/recompile.cpp
+    src/recompiler/spins.cpp
     src/system/arm7.cpp
     src/system/audio_command.cpp
     src/system/audio_wav.cpp
@@ -92,6 +93,7 @@ add_library(ndogs_core STATIC
     src/graphics/ppu_gpu.cpp
     src/graphics/present_ring.cpp
     src/graphics/presenter.cpp
+    src/graphics/scale_tests.cpp
     src/graphics/vk_device.cpp
     src/graphics/vk_vma.cpp
     src/video/compare.cpp
@@ -122,6 +124,8 @@ add_library(ndogs_core STATIC
     src/system/live_input.cpp
     src/system/pacer.cpp
     src/system/save_file.cpp
+    src/setup/install_steps.cpp
+    src/setup/setup_selftest.cpp
     src/ui/layout.cpp
     src/ui/mic_capture.cpp
     src/ui/pen_track.cpp

@@ -123,19 +123,28 @@ uint blendColours(uint a, uint b, uint eva, uint evb) {
 
 uint mmemPixel(uint i) { return (mmem[i >> 1] >> ((i & 1u) * 16u)) & 0xFFFFu; }
 
-// The display mode of a line (DISPCNT bits 16-17, engine B has two modes; bit 7 forces the white screen like mode 0) and whether the graphics screen is composed at all:
-// display mode 1, or engine A while a capture runs (the capture reads the graphics screen whatever is displayed).
-uint displayPixel(uint c, uint mode, uint mb) {
-    uint mbMode = (mb >> 14) & 3u;
+// The 3D layer's pixel at column x of the screen. GBATEK, DS 3D Final 2D Output: BG0HOFS scrolls the layer through 512 columns, the image and then 256 transparent ones; display capture takes
+// the scrolled image too (melonDS GPU3D.cpp GetLine).
+uint pixel3d(uint x, uint y) {
+    uint column = (x + LR(0u, y, LW_BGOFS)) & 511u;
+    return column < 256u ? r3dOut[y * 256u + column] : 0u;
+}
+
+// The colour an engine's LCD shows on a line, in 8 bits: after the master brightness, which leaves display mode 0 alone, or black while POWCNT1 bit 0 has the LCDs off.
+uint displayPixel(uint c, uint mode, uint e, uint y) {
+    if ((lineInfo[y].w & 1u) == 0u) return 0xFF000000u;
+    uint mb = LR(e, y, LW_MASTERBRIGHT), mbMode = (mb >> 14) & 3u;
     if (mode != 0u && (mbMode == 1u || mbMode == 2u)) c = brightnessEffect(c, mbMode, mb & 0x1Fu, true);
     return 0xFF000000u | widen6(chan(c, 0u)) | (widen6(chan(c, 1u)) << 8) | (widen6(chan(c, 2u)) << 16);
 }
 
 // POWCNT1 bit 15 puts A on top. Route only the displayed colour, never the source of display capture.
 uint screenBase(uint e, uint y) { return (e ^ ((lineInfo[y].w & 0x8000u) != 0u ? 0u : 1u)) * 49152u; }
+// The display mode of a line (DISPCNT bits 16-17, engine B has two modes and shows white like mode 0 while it is off) and whether the graphics screen is composed at all:
+// display mode 1, or engine A while a capture runs (the capture reads the graphics screen whatever is displayed). Forced blank (DISPCNT bit 7) composes no layer: that screen is white.
 uint displayMode(uint e, uint y, uint dispcnt) {
-    uint m = e == 0u ? (dispcnt >> 16) & 3u : (dispcnt >> 16) & 1u;
-    if ((dispcnt & 0x80u) != 0u || (e == 1u && (lineInfo[y].w & 0x200u) == 0u)) m = 0u;
-    return m;
+    if (e == 1u && (lineInfo[y].w & 0x200u) == 0u) return 0u;
+    return e == 0u ? (dispcnt >> 16) & 3u : (dispcnt >> 16) & 1u;
 }
 bool wantGraphics(uint e, uint y, uint dispcnt) { return displayMode(e, y, dispcnt) == 1u || (e == 0u && pc.capture != 0u); }
+bool forcedBlank(uint dispcnt) { return (dispcnt & 0x80u) != 0u; }

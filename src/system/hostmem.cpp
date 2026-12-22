@@ -79,6 +79,7 @@ HostMemory::HostMemory() {
     base_ = static_cast<u8*>(p);
 #endif
     std::memset(base_ + phys::kEmptySlot, 0xFF, phys::kEmptySlotSize);
+    std::memset(base_ + phys::kBiosArea, 0xFF, phys::kBiosAreaSize);
 }
 
 void HostMemory::unmap_all() {
@@ -176,6 +177,36 @@ bool HostMemory::protect_physical(u32 offset, u32 size, bool no_access) {
     return true;
 }
 
+bool HostMemory::step_over_ignored_store(void* exception_pointers) {
+#ifdef _WIN32
+    constexpr DWORD kTrapFlag = 0x100;   // EFLAGS.TF: an exception after the next instruction
+    const auto* info = static_cast<PEXCEPTION_POINTERS>(exception_pointers);
+    const EXCEPTION_RECORD& record = *info->ExceptionRecord;
+    DWORD old = 0;
+    if (record.ExceptionCode == static_cast<DWORD>(EXCEPTION_SINGLE_STEP) && stepping_.size) {
+        std::memset(base_ + stepping_.offset, 0xFF, stepping_.size);
+        VirtualProtect(arena_ptr(stepping_cpu_, stepping_.guest), stepping_.size, PAGE_READONLY, &old);
+        stepping_ = {};
+        return true;
+    }
+    if (record.ExceptionCode != static_cast<DWORD>(EXCEPTION_ACCESS_VIOLATION) || record.ExceptionInformation[0] != 1 || stepping_.size) return false;
+    for (int c = 0; c < 2; ++c) {
+        const Cpu cpu = c == 0 ? Cpu::arm9 : Cpu::arm7;
+        const u64 guest = record.ExceptionInformation[1] - reinterpret_cast<u64>(arena_ptr(cpu, 0));
+        for (const View& v : views_[c]) {
+            if (!v.ignores_stores || guest < v.guest || guest - v.guest >= v.size) continue;
+            if (!VirtualProtect(arena_ptr(cpu, v.guest), v.size, PAGE_READWRITE, &old)) return false;
+            stepping_ = v, stepping_cpu_ = cpu;
+            info->ContextRecord->EFlags |= kTrapFlag;
+            return true;
+        }
+    }
+#else
+    (void)exception_pointers;
+#endif
+    return false;
+}
+
 void HostMemory::set_zone(Cpu cpu, u32 begin, u32 end, const std::vector<View>& views) {
     if (!arena_reserved(cpu)) fail("set_zone: the {} address space is not reserved", cpu_name(cpu));
     if (begin & 0xFFF || end & 0xFFF || end <= begin) fail("set_zone: the range 0x{:08x}-0x{:08x} is not page aligned", begin, end);
@@ -212,8 +243,11 @@ void HostMemory::set_zone(Cpu cpu, u32 begin, u32 end, const std::vector<View>& 
     }
     for (const View& v : views) {
         isolate(arena_ptr(cpu, v.guest), v.size, "set_zone");
-        void* mapped = MapViewOfFile3(section_of(section_), process, arena_ptr(cpu, v.guest), v.offset, v.size, MEM_REPLACE_PLACEHOLDER, v.writable ? PAGE_READWRITE : PAGE_READONLY, nullptr, 0);
+        // A view mapped read only cannot be made writable later, not even for one instruction: one that ignores stores is mapped writable and then protected.
+        void* mapped = MapViewOfFile3(section_of(section_), process, arena_ptr(cpu, v.guest), v.offset, v.size, MEM_REPLACE_PLACEHOLDER, v.writable || v.ignores_stores ? PAGE_READWRITE : PAGE_READONLY, nullptr, 0);
         if (!mapped) fail("cannot map 0x{:x} bytes at 0x{:08x} of the {} space (Windows error {})", v.size, v.guest, cpu_name(cpu), GetLastError());
+        DWORD writable = 0;
+        if (v.ignores_stores && !VirtualProtect(mapped, v.size, PAGE_READONLY, &writable)) fail("cannot protect the view at 0x{:08x} of the {} space (Windows error {})", v.guest, cpu_name(cpu), GetLastError());
         ++map_calls_;
     }
 #else

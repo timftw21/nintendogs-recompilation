@@ -225,7 +225,9 @@ void main() {
     uint composed = 0u;
     // At an internal resolution above 1, how the 3D layer enters engine A's pixel (upscale.comp): bit 31 set when it is the top layer wherever it is opaque.
     uint info0 = 0u, info1 = 0u, info2 = 0u;
-    if (graphics && bgmode != 7u && !(gE == 1u && bgmode == 6u)) {
+    if (graphics && forcedBlank(dispcnt)) {
+        composed = 63u | (63u << 8) | (63u << 16);
+    } else if (graphics && bgmode != 7u && !(gE == 1u && bgmode == 6u)) {
         lBg = uint[4](0u, 0u, 0u, 0u);
         uint alpha3d = 0u;
         bool is3d = false;
@@ -235,7 +237,7 @@ void main() {
             if (type == 0u) continue;
             if (type == 5u || (n == 0u && gE == 0u && (dispcnt & 8u) != 0u)) {
                 is3d = true;
-                uint c3 = r3dOut[y * 256u + x];
+                uint c3 = pixel3d(x, y);
                 if ((c3 >> 24) != 0u) { lBg[n] = OPAQUE | (c3 & 0xFFFFFFu); alpha3d = c3 >> 24; }
                 continue;
             }
@@ -293,5 +295,5 @@ void main() {
         c = pc.hasMmem != 0u ? from555(mmemPixel(y * 256u + x)) & 0xFFFFFFu : 0u;
     }
     if (gE == 0u) outPixels[2u * 49152u + y * 256u + x] = graphics ? composed : c;
-    outPixels[screenBase(gE, y) + y * 256u + x] = displayPixel(c, mode, LR(gE, y, LW_MASTERBRIGHT));
+    outPixels[screenBase(gE, y) + y * 256u + x] = displayPixel(c, mode, gE, y);
 }

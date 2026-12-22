@@ -2,7 +2,7 @@
 // for each rule); the two must agree bit for bit at SCALE 1. Needs ppu_common.glsl first (VRAM, page maps) and GL_ARB_gpu_shader_int64.
 //
 // SCALE (a specialisation constant, 1 to 4) is the internal resolution enhancement: the passes draw a 256*SCALE x 192*SCALE image from the polygons' sub-pixel positions
-// (graphics/ppu_gpu.cpp pack_polygon). At SCALE 1 every rule is the hardware's; above it the same rules run on the finer grid, with 64-bit arithmetic where the longer spans need it.
+// (graphics/ppu_gpu.cpp pack_polygon). At SCALE 1 every rule is the hardware's; above it the same rules run on the finer grid, with 64-bit arithmetic and a finer perspective factor for its longer spans.
 
 layout(constant_id = 0) const int SCALE = 1;
 
@@ -41,7 +41,9 @@ uint tex8(uint addr) { return rbyte(8u, addr); }
 uint tex16(uint addr) { return rhalf(8u, addr); }
 uint pal16(uint addr) { return rhalf(9u, addr); }
 
-// ---- the interpolator
+// ---- the interpolator. Its perspective factor has the hardware's 9 bits along Y and 8 along X (a step a pixel of the widest span); the longer spans of a finer grid need more, or they
+// would be sampled in blocks of several pixels. The largest product, a 16-bit difference times 4096, stays within 32 bits.
+const int kShiftY = SCALE == 1 ? 9 : 12, kShiftX = SCALE == 1 ? 8 : 12;
 struct Interp {
     int x0, x1, xdiff, x, shift;
     bool linear, wbuffer, dir;
@@ -62,12 +64,12 @@ void interpSetup(inout Interp I, int ax0, int ax1, int w0, int w1, bool wbuf, bo
         I.w0n = w0 >> 1;
         I.w0d = (w0 + ((w0 & ~w1) & 1)) >> 1;
         I.w1d = w1 >> 1;
-        I.shift = 9;
+        I.shift = kShiftY;
     } else {
         I.w0n = w0;
         I.w0d = w0;
         I.w1d = w1;
-        I.shift = 8;
+        I.shift = kShiftX;
     }
     I.x = 0;
     I.yfactor = 0u;

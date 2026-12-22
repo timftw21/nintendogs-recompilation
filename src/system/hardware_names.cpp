@@ -160,6 +160,16 @@ std::string_view swi_name(Cpu cpu, u32 number) {
         case 0x1C: return cpu == Cpu::arm7 ? "GetVolumeTable" : "";
         case 0x1D: return cpu == Cpu::arm7 ? "GetBootProcs" : "";
         case 0x1F: return "CustomPost";
+        case kSemihosting: return "semihosting";
+        default: return "";
+    }
+}
+
+std::string_view semihosting_operation(u32 r0) {
+    switch (r0) {
+        case 0x03: return "SYS_WRITEC";
+        case 0x07: return "SYS_READC";
+        case 0x18: return "SYS_EXIT";
         default: return "";
     }
 }

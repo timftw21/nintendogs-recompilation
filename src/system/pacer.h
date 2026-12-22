@@ -24,7 +24,7 @@ public:
     // A VBlank fired at virtual `cycles`: its lateness against its host time is recorded (no allocation: the series is reserved).
     void note_vblank(u64 cycles);
     s64 ns_from_virtual(u64 cycles) const;
-    u64 virtual_from_ns(s64 ns) const;
+    u64 virtual_from_ns(s64 ns) const;   // while paused no later than the pause: the guest's clock stands still
     // The overlay or a hotkey stops the guest's clock: the virtual time that has passed stays, host time that passes meanwhile is not counted.
     void pause();
     void resume();
@@ -33,7 +33,7 @@ public:
     // The run is ending: every wait returns at once (a paused or sleeping emulation thread wakes and stops).
     void abort() { aborting_.store(true, std::memory_order_release); }
     // Counters another thread may read: VBlanks the machine has passed, and a beat while the emulation thread waits (the hang watchdog counts a wait as progress).
-    u64 vblank_count() const { return vblanks_.load(std::memory_order_relaxed); }
+    u64 vblank_count() const { return vblanks_.load(std::memory_order_acquire); }
     u64 heartbeat() const { return beats_.load(std::memory_order_relaxed); }
 
     struct Stats {
@@ -45,25 +45,24 @@ public:
         } worst[5];   // the five latest VBlanks, worst first
     };
     Stats stats() const;
-    // The lateness of every VBlank so far, microseconds (host time minus due time), for a trace file.
-    const std::vector<float>& series() const { return lateness_us_; }
-    // The same from another thread while the game runs: the count written so far and the (reserved, never moving) storage.
-    u64 lateness_published() const { return published_.load(std::memory_order_acquire); }
-    const float* lateness_data() const { return lateness_us_.data(); }
+    // The lateness of each VBlank after `after` up to `last` (at most vblank_count()), microseconds (host time minus due time), oldest first; empty for an unpaced run. The newest kSeries
+    // VBlanks are kept, so the first ones of a longer span are missing: the last entry is always that of `last`. Any thread, while the game runs too (F10).
+    static constexpr u64 kSeries = 1 << 20;   // 4.9 hours
+    std::vector<float> lateness(u64 after, u64 last) const;
 
 private:
     std::atomic<s64> origin_ns_{0};   // the host time of virtual cycle 0
     bool paced_ = true;
     s64 horizon_ns_ = 0;   // events due before this host time fire without a wait (the batch)
     std::atomic<bool> paused_{false}, aborting_{false}, started_{false};
-    std::atomic<u64> vblanks_{0}, beats_{0}, published_{0};
-    s64 paused_at_ = 0;
+    std::atomic<u64> vblanks_{0}, beats_{0};
+    std::atomic<s64> paused_at_{0};
     u64 resyncs_ = 0, waits_ = 0;
-    std::vector<float> lateness_us_;
+    std::vector<float> lateness_us_;   // a ring: VBlank n at (n - 1) % kSeries
     struct Late {
         u64 vblank = 0;
         float us = -1e9f;
-    } worst_[5];   // per VBlank (host - due), reserved up front; the first 1 << 20 are kept
+    } worst_[5];
 };
 
 }  // namespace ndogs

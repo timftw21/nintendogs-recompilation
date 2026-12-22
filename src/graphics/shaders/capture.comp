@@ -25,9 +25,8 @@ void main() {
         if (displayMode(0u, y, display) == 2u && displayBank == writeBank) {
             uint pixel = y * 256u + t * 2u;
             uint word = vram[(kBankOffset[writeBank] >> 2) + pixel / 2u];
-            uint mb = LR(0u, y, LW_MASTERBRIGHT);
-            outPixels[screenBase(0u, y) + pixel] = displayPixel(from555(word), 2u, mb);
-            outPixels[screenBase(0u, y) + pixel + 1u] = displayPixel(from555(word >> 16), 2u, mb);
+            outPixels[screenBase(0u, y) + pixel] = displayPixel(from555(word), 2u, 0u, y);
+            outPixels[screenBase(0u, y) + pixel + 1u] = displayPixel(from555(word >> 16), 2u, 0u, y);
         }
         uint b0 = 0u, b1 = 0u;
         if (t < pairs && usesB) {
@@ -48,7 +47,7 @@ void main() {
             uint result = 0u;
             for (uint k = 0u; k < 2u; ++k) {
                 uint x = t * 2u + k;
-                uint a6 = mode == 1u ? 0u : sourceA != 0u ? r3dOut[y * 256u + x] : outPixels[2u * 49152u + y * 256u + x];
+                uint a6 = mode == 1u ? 0u : sourceA != 0u ? pixel3d(x, y) : outPixels[2u * 49152u + y * 256u + x];
                 uint aa = sourceA != 0u ? ((a6 >> 24) != 0u ? 1u : 0u) : 1u;
                 uint ar = chan(a6, 0u) >> 1, ag = chan(a6, 1u) >> 1, ab = chan(a6, 2u) >> 1;
                 uint b = k == 0u ? b0 : b1;

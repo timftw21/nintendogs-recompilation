@@ -1,5 +1,5 @@
 #pragma once
-// The generated CPU test tables (nintendogs-tool recompile --stage tests writes them to data/local/generated_tests/, and the
+// The generated CPU test tables (nintendogs-tool recompile --stage all, or tests, writes them to data/local/generated_tests/, and the
 // ndogs_guest_tests library defines guest_test_tables()). nintendogs-tool cpu --unicorn and --unicorn-functions run them against Unicorn.
 
 #include <cstddef>
@@ -49,6 +49,7 @@ struct GuestTestTables {
     size_t form_count;
     const FunctionTest* functions;  // by CPU, overlay and address
     size_t function_count;
+    const char* emitted = "";       // as GuestTables::emitted: the emitter these tests come from
 };
 
 // Defined by the generated tables.cpp (the ndogs_guest_tests library).

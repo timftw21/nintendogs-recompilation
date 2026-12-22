@@ -27,7 +27,7 @@ public:
     OverlayLayer(const OverlayLayer&) = delete;
     OverlayLayer& operator=(const OverlayLayer&) = delete;
 
-    // Main thread. Process SDL events while the event's storage is still valid.
+    // Main thread. Process SDL events while the event's storage is still valid. The gamepads arriving and leaving belong here even while the overlay is closed: ImGui lists them only then.
     void process_event(const SDL_Event& e);
     void prepare();
     void clear_input();
@@ -40,6 +40,7 @@ public:
 
 private:
     void init_platform();
+    void apply_scale(float scale);
     void init_renderer(VkFormat format, u32 image_count);
     void flush_copy();
 
@@ -49,6 +50,7 @@ private:
     std::mutex lock_;
     bool platform_ = false, ready_ = false, prepared_ = false;
     VkFormat format_ = VK_FORMAT_UNDEFINED;
+    float scale_ = 0;
     std::string paste_;
     std::optional<std::string> copy_;
 };

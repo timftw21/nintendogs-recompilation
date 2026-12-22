@@ -23,7 +23,7 @@ reg	arm7	lr	$entry	as above
 reg	arm7	sp_sys	0x0380fd80	The ARM7's BIOS stacks in its WRAM (melonDS SetupDirectBoot): system 0x0380fd80, IRQ 0x0380ff80, SVC 0x0380ffc0; the start-up code sets its own (0x0238002c-0x02380058).
 reg	arm7	sp_irq	0x0380ff80	as above
 reg	arm7	sp_svc	0x0380ffc0	as above
-cp15	arm9	control	0x00052078	The control register the firmware leaves (melonDS SetupDirectBoot CP15Write 0x100): ITCM and DTCM enabled (bits 18 and 16), caches and the protection unit as the BIOS sets them.
+cp15	arm9	control	0x00012078	The control register the firmware leaves (melonDS NDS::SetupDirectBoot, CP15Write 0x100): DTCM on (bit 16, the BIOS stacks are in it), exception vectors at 0xFFFF0000 (bit 13), ITCM, the caches and the protection unit off. The start-up code sets all of them itself (0x02000a14, its first call) before it uses the ITCM.
 cp15	arm9	itcm	0x00000020	ITCM at 0, 32 MB region (melonDS: CP15Write 0x911, 0x00000020).
 cp15	arm9	dtcm	0x0300000a	DTCM at 0x03000000, 16 KiB (melonDS: CP15Write 0x910, 0x0300000a); the BIOS stacks above are in it.
 io	both	postflg	1	POSTFLG is 1 after the firmware's boot (melonDS SetupDirectBoot: PostFlag9 = PostFlag7 = 1).

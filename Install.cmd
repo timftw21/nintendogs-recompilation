@@ -16,7 +16,7 @@ echo [2/5] Checking and unpacking your game
 echo [3/5] Recording what the game contains
 "%TOOL%" census >nul || goto :failed
 echo [4/5] Translating the game (several minutes)
-"%TOOL%" recompile --stage all >nul || goto :failed
+"%TOOL%" recompile --stage generate >nul || goto :failed
 echo [5/5] Building the game from the translated code (several minutes)
 call "%~dp0Build.cmd" || goto :failed
 "%TOOL%" selftest >nul || goto :failed

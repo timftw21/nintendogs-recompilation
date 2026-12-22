@@ -1,5 +1,5 @@
 cpu	image	base	size	arm_bytes	thumb_bytes	literal_bytes	table_bytes	other_bytes	code_share	functions
-arm9	static	0x02000000	1362912	1152040	148	43500	0	167224	84.5%	5966
+arm9	static	0x02000000	1362912	1153164	148	43500	0	166100	84.6%	5964
 arm9	itcm	0x01ff8000	27392	26604	82	688	0	18	97.4%	57
 arm9	dtcm	0x027c0000	3040	0	0	0	0	3040	0.0%	0
 arm7	static	0x02380000	368	296	0	48	0	24	80.4%	4

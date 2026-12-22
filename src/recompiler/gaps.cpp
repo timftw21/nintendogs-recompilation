@@ -82,6 +82,15 @@ std::string gap_table(const ImageSet& set, const Explored& x, GapSummary& summar
                         break;
                     }
                 }
+                // Nothing but instructions, between two instructions of known code: a literal pool there would be marked by the load that reads it.
+                if (const u32 first = img.base + begin; !best && !(first & 3) && !(bytes.size() & 3) && begin && marks[begin / 2 - 1] == 1 /* ARM */ && end < n && marks[end] == 1) {
+                    bool instructions = true;
+                    for (u32 a = first; instructions && a < first + bytes.size(); a += 4) {
+                        const Insn i = decode(img.bytes, img.base, a, Mode::arm, img.isa());
+                        instructions = i.flow != Flow::undefined && !i.unusual;
+                    }
+                    if (instructions) best = first, reason = judge_gap_code(set, x.marks, is_entry, static_cast<int>(index), first).reason;
+                }
                 if (best) {
                     kind = "code-like, unproven";
                     detail = std::format("at 0x{:08x}: {}", best, reason);

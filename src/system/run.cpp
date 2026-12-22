@@ -5,6 +5,7 @@
 #include "system/run.h"
 
 #include "common/frame_list.h"
+#include "common/option_value.h"
 #include "system/compare_command.h"
 
 #include "system/devices.h"
@@ -27,6 +28,7 @@
 #include "cpu/arena.h"
 #include "cpu/dispatch.h"
 #include "cpu/stop.h"
+#include "graphics/vk_device.h"
 #include "system/boot.h"
 #include "system/hardware_names.h"
 #include "system/audio_wav.h"
@@ -209,7 +211,8 @@ std::map<std::string, DeviceCoverage> coverage_by_device(const Machine* m, const
         const IoReg* found = nullptr;
         for (const IoReg& r : regs)
             if ((r.cpus & (1u << cpu)) && address >= r.address && address < r.address + r.width) found = &r;
-        if (cpu == 1 && address >= 0x04800000 && address < 0x04810000 && wifi_models(address)) {  // the wireless window is modelled outside the table (wifi.cpp)
+        if (cpu == 1 && address >= 0x04800000 && address < 0x04810000 && (!parse_number(row[c_loads]) || wifi_models(address, false)) &&
+            (!parse_number(row[c_stores]) || wifi_models(address, true))) {  // the wireless window is modelled outside the table (wifi.cpp)
             ++d.implemented;
             if (m && wifi_touched(*const_cast<Machine*>(m), address)) ++d.hit;
         } else if (found && (!parse_number(row[c_loads]) || found->read) && (!parse_number(row[c_stores]) || found->write)) {
@@ -270,7 +273,7 @@ void write_report(JsonWriter& json, const RunState& rs, const char* outcome, con
     json.end_object();
     json.key("host").begin_object();
     json.field("seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - rs.start).count());
-    json.field("scheduler_seconds", m.host_seconds).field("peak_private_bytes", host_peak_bytes()).field("private_bytes", host_private_bytes());
+    json.field("scheduler_seconds", m.host_seconds).field("peak_private_bytes", host_peak_bytes()).field("private_bytes", host_private_bytes()).field("video_memory_bytes", vk_vram_use().allocated);
     json.field("view_map_calls", m.mem.map_calls()).field("memory_view_rebuilds", m.remap_calls);
     json.end_object();
     json.key("cpus").begin_array();
@@ -325,7 +328,7 @@ void write_report(JsonWriter& json, const RunState& rs, const char* outcome, con
             .field("card_rom_blocks", d.card_blocks).field("card_rom_bytes", d.card_bytes)
             .field("backup_spi_bytes", d.backup_bytes).field("backup_programs", d.backup_programs).field("backup_erases", d.backup_erases)
             .field("geometry_commands", d.geometry_commands).field("geometry_swap_buffers", d.geometry_swaps).field("swaps_with_w_buffering", m.stats.swaps_w_buffering).field("swap_depth_mode_changes", m.stats.swap_depth_mode_changes).field("swap_depth_mode_first_change", m.stats.swap_depth_mode_changes ? std::format("swap {} (frame {})", m.stats.swap_depth_mode_first_change_swap, m.stats.swap_depth_mode_first_change_frame) : std::string("none")).field("geometry_fifo_high_water", d.geometry_fifo_high)
-            .field("wifi_baseband_transfers", d.wifi_bb).field("wifi_rf_transfers", d.wifi_rf)
+            .field("wifi_baseband_transfers", d.wifi_bb).field("wifi_rf_transfers", d.wifi_rf).field("wifi_frames_sent", d.wifi_frames)
             .field("mirror_canary_violations", m.mirror_canary_violations())
             .end_object();
         json.key("microphone").begin_object().field("aux_conversions", m.mic->conversions()).field("first_conversion_cycle", m.mic->first_conversion_cycle()).field("last_conversion_cycle", m.mic->last_conversion_cycle())
@@ -448,8 +451,10 @@ void stop_hook(const std::string& report) {
 // function that made it (DESIGN.txt section 2: faults become structured guest crash reports).
 #ifdef _WIN32
 LONG CALLBACK fault_handler(PEXCEPTION_POINTERS info) {
-    if (info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || !g_run || !g_run->machine) return EXCEPTION_CONTINUE_SEARCH;
+    if (!g_run || !g_run->machine) return EXCEPTION_CONTINUE_SEARCH;
     Machine& m = *g_run->machine;
+    if (m.mem.step_over_ignored_store(info)) return EXCEPTION_CONTINUE_EXECUTION;   // the ARM7 stored to its BIOS
+    if (info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
     const u64 address = info->ExceptionRecord->ExceptionInformation[1];
     const bool write = info->ExceptionRecord->ExceptionInformation[0] == 1;
     int cpu = -1;
@@ -478,7 +483,10 @@ LONG CALLBACK fault_handler(PEXCEPTION_POINTERS info) {
 
 // ---- the hang watchdog -----------------------------------------------------------------------------------------------------------------------
 
-u64 progress_of(const Machine& m) { return m.heartbeat.load(std::memory_order_relaxed) + (m.pacer ? m.pacer->heartbeat() : 0); }
+std::atomic<u64> g_beats{0};   // run_beat
+
+// Virtual time has moved on, or the emulation thread is in a host wait that says so (the pacer's, which includes the pause, and the GPU's).
+u64 progress_of(const Machine& m) { return m.heartbeat.load(std::memory_order_relaxed) + (m.pacer ? m.pacer->heartbeat() : 0) + g_beats.load(std::memory_order_relaxed); }
 
 void watchdog_main(RunState& rs) {
     const Machine& m = *rs.machine;
@@ -534,7 +542,7 @@ void watchdog_main(RunState& rs) {
         }
 #endif
         StopDetail d;
-        d.text = "no progress: the guest spins in code that never waits (a polling loop the analysis missed?) or the scheduler cannot go on";
+        d.text = "no progress: virtual time stands still while the guest spins in code that never waits (a polling loop the analysis missed?), the two CPUs' polling loops keep waking each other, or the scheduler cannot go on";
         // Build the report by hand: the running CPU's context is the one the stop report prints; the dump adds both CPUs.
         JsonWriter report;
         report.begin_object().key("hang").begin_object();
@@ -611,7 +619,8 @@ void write_static_frontier(JsonWriter& json, const InstallPaths& paths) {
         bool implemented = false;
         for (const IoReg& r : table)
             if ((r.cpus & (1u << cpu)) && address >= r.address && address < r.address + r.width && (!parse_number(row[c_loads]) || r.read) && (!parse_number(row[c_stores]) || r.write)) implemented = true;
-        if (cpu == 1 && address >= 0x04800000 && address < 0x04810000 && wifi_models(address)) implemented = true;
+        if (cpu == 1 && address >= 0x04800000 && address < 0x04810000 && (!parse_number(row[c_loads]) || wifi_models(address, false)) && (!parse_number(row[c_stores]) || wifi_models(address, true)))
+            implemented = true;
         if (implemented) continue;
         Row& d = devices[io_device_of(cpu, address)];
         d.device = io_device_of(cpu, address);
@@ -632,6 +641,24 @@ void write_static_frontier(JsonWriter& json, const InstallPaths& paths) {
     json.end_array();
 }
 
+void run_beat() { g_beats.fetch_add(1, std::memory_order_relaxed); }
+
+std::vector<std::pair<u64, fs::path>> parse_ram_dumps(const std::string& spec, u64 frames) {
+    std::vector<std::pair<u64, fs::path>> dumps;
+    for (size_t at = 0; at < spec.size();) {
+        size_t end = spec.find(',', at);
+        if (end == std::string::npos) end = spec.size();
+        const std::string item = spec.substr(at, end - at);
+        at = end + 1;
+        const size_t colon = item.find(':');
+        if (colon == std::string::npos || colon == 0 || colon + 1 >= item.size()) fail_usage("--ram-dump wants FRAME:FILE, not '{}'", item);
+        const u64 frame = option_number<u64>("--ram-dump's frame", std::string_view(item).substr(0, colon), 1, ~u64{0});
+        if (frames && frame >= frames) fail_usage("--ram-dump {}: frame {} ends after the run's last VBlank, so --frames must be above {}", item, frame, frame);
+        dumps.emplace_back(frame, utf8_path(item.substr(colon + 1)));
+    }
+    return dumps;
+}
+
 int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter& result) {
     RunState rs;
     rs.paths = &paths;
@@ -639,6 +666,7 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
     rs.start = std::chrono::steady_clock::now();
     build_symbols();
     dispatch_trace_enable();
+    vk_set_wait_hook(run_beat);
 
     // A headless run saves to a scratch backup image of its own, blank (0xFF: erased flash), never the player's save: the card device (phase 2) serves it.
     // (--save starts it from a given .sav instead: a copy, the file itself is never touched. Play serves the player's own save instead, kept by its SaveWriter.)
@@ -651,8 +679,6 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         mo.save_image = play->save_image;
         mo.present_ring = play->ring;
         mo.rtc_host_clock = play->rtc_host_clock;
-        mo.rtc_host_offset_seconds = play->rtc_offset_seconds;
-        mo.rtc_live_offset = play->rtc_live_offset;
         mo.owner_profile = play->owner_profile;
         mo.frame_capture_request = play->frame_capture_request;
         mo.debug_pixel = play->debug_pixel;
@@ -679,26 +705,14 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
     mo.screenshot_dir = options.screenshot_dir.empty() ? paths.local / "screenshots" : utf8_path(options.screenshot_dir);
     mo.script_file = options.script;
     if (!options.frame_hashes.empty()) mo.frame_hashes_file = utf8_path(options.frame_hashes);
-    for (size_t at = 0; at < options.ram_dump.size();) {
-        size_t end = options.ram_dump.find(',', at);
-        if (end == std::string::npos) end = options.ram_dump.size();
-        const std::string item = options.ram_dump.substr(at, end - at);
-        at = end + 1;
-        const size_t colon = item.find(':');
-        if (colon == std::string::npos || colon == 0 || colon + 1 >= item.size()) fail("--ram-dump wants FRAME:FILE, not '{}'", item);
-        const u64 frame = parse_number(item.substr(0, colon));
-        if (!frame) fail("--ram-dump requires a positive frame number");
-        mo.ram_dumps.emplace_back(frame, utf8_path(item.substr(colon + 1)));
-    }
+    mo.ram_dumps = parse_ram_dumps(options.ram_dump, options.frames);
     for (size_t at = 0; at < options.vram_hashes.size();) {
         size_t end = options.vram_hashes.find(',', at);
         if (end == std::string::npos) end = options.vram_hashes.size();
         const std::string token = options.vram_hashes.substr(at, end - at);
         at = end + 1;
         if (token.empty()) continue;
-        const u64 frame = parse_number(token);
-        if (!frame) fail("--vram-hashes: '{}' is not a frame number", token);
-        mo.vram_hash_frames.push_back(frame);
+        mo.vram_hash_frames.push_back(option_number<u64>("--vram-hashes", token, 1, ~u64{0}));
     }
     if (options.screenshots == "refs") {   // the frames the reference catalogue wants for this script (its scenes' search windows)
         for (u64 f : reference_windows(paths.knowledge / "references.json", options.script)) mo.screenshot_frames.push_back(f);
@@ -712,10 +726,10 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         if (!options.touch_trace_frames.empty()) {
             const std::string_view range = options.touch_trace_frames;
             const size_t dash = range.find('-');
-            if (dash == range.npos) fail("--touch-trace-frames wants A-B");
-            mo.touch_trace_first = parse_number(range.substr(0, dash));
-            mo.touch_trace_last = parse_number(range.substr(dash + 1));
-            if (mo.touch_trace_first > mo.touch_trace_last) fail("--touch-trace-frames range is reversed");
+            if (dash == range.npos) fail_usage("--touch-trace-frames wants A-B");
+            mo.touch_trace_first = option_number<u64>("--touch-trace-frames", range.substr(0, dash), 0, ~u64{0});
+            mo.touch_trace_last = option_number<u64>("--touch-trace-frames", range.substr(dash + 1), 0, ~u64{0});
+            if (mo.touch_trace_first > mo.touch_trace_last) fail_usage("--touch-trace-frames range is reversed");
         }
     }
     {
@@ -724,11 +738,11 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         const bool with_time = t.size() == 19;
         if ((t.size() != 10 && !with_time) || t[4] != '-' || t[7] != '-' ||
             (with_time && (t[10] != 'T' || t[13] != ':' || t[16] != ':')) || !t.starts_with("20"))
-            fail("--rtc wants YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS between 2000 and 2099");
-        auto two = [&](size_t pos) { return static_cast<unsigned>(parse_number(t.substr(pos, 2))); };
+            fail_usage("--rtc wants YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS between 2000 and 2099");
+        auto two = [&](size_t pos) { return option_number<unsigned>("--rtc", t.substr(pos, 2), 0, 99); };
         const year_month_day date{year{2000 + static_cast<int>(two(2))}, month{two(5)}, day{two(8)}};
         const unsigned h = with_time ? two(11) : 0, mi = with_time ? two(14) : 0, s = with_time ? two(17) : 0;
-        if (!date.ok() || h >= 24 || mi >= 60 || s >= 60) fail("--rtc invalid date or time '{}'", t);
+        if (!date.ok() || h >= 24 || mi >= 60 || s >= 60) fail_usage("--rtc invalid date or time '{}'", t);
         mo.rtc_start_seconds = static_cast<u64>((sys_days{date} - sys_days{year{2000}/1/1}).count()) * 86400 + h * 3600 + mi * 60 + s;
     }
     if (!options.frames && !play) mo.max_cycles = 30 * kMasterClockHz;  // no frame target: thirty virtual seconds (play runs until the player quits)
@@ -840,7 +854,8 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         write_wav(utf8_path(options.audio_wav), wav->samples(), 2, kWavRate);
     }
     const bool done = why == Machine::Exit::FramesDone;
-    write_report(result, rs, done ? "frames_completed" : play ? "player_exit" : "virtual_time_limit", nullptr);
+    const bool powered_off = machine_ptr->powered_off;
+    write_report(result, rs, done ? "frames_completed" : powered_off ? "powered_off" : play ? "player_exit" : "virtual_time_limit", nullptr);
     u64 unchecked = 0;
     for (size_t i = 0; i < machine_ptr->overlay_loads.size(); ++i)
         if (i >= machine_ptr->overlay_checked.size() || !machine_ptr->overlay_checked[i]) ++unchecked;
@@ -852,10 +867,11 @@ int command_run(const InstallPaths& paths, const RunOptions& options, JsonWriter
         }()).end_object();
     }
     const auto& video = machine_ptr->video->stats;
-    const bool ok = (done || (play && !options.frames)) && !options.survey && machine_ptr->frontier.empty() && unchecked == 0 &&
+    const bool ok = (done || (play && (!options.frames || powered_off))) && !options.survey && machine_ptr->frontier.empty() && unchecked == 0 &&
                     !machine_ptr->mirror_canary_violations() && !video.frames_with_problems && !video.mismatches;
     result.field("ok", ok);
-    std::println(stderr, "run: {} frames, {:.3f} virtual s, {:.2f} host s", machine_ptr->frames, static_cast<double>(machine_ptr->now) / static_cast<double>(kMasterClockHz), machine_ptr->host_seconds);
+    std::println(stderr, "run: {} frames, {:.3f} virtual s, {:.2f} host s{}", machine_ptr->frames, static_cast<double>(machine_ptr->now) / static_cast<double>(kMasterClockHz), machine_ptr->host_seconds,
+                 powered_off ? "; the game powered the console off" : "");
     return ok ? 0 : 1;
 }
 

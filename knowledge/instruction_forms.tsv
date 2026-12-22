@@ -1,29 +1,29 @@
 form	arm9.arm	arm9.thumb	overlays.arm	overlays.thumb	arm7.arm	arm7.thumb	total
-mov r, #	24184	0	12197	0	3182	0	39563
-bl #	21707	0	13069	0	3232	0	38008
-mov r, r	21610	0	12189	0	2193	0	35992
-cmp r, #	16887	0	6153	0	2001	0	25041
+mov r, #	24210	0	12197	0	3182	0	39589
+bl #	21713	0	13069	0	3232	0	38014
+mov r, r	21616	0	12189	0	2193	0	35998
+cmp r, #	16910	0	6153	0	2001	0	25064
 ldr r, [pc, #]	14966	0	6726	0	2095	0	23787
-b<c> #	15947	0	4763	0	2512	0	23222
+b<c> #	16045	0	4763	0	2512	0	23320
 add r, r, #	10589	0	6540	0	1955	0	19084
 ldr r, [r, #]	10703	0	3820	0	936	0	15459
 b #	9928	0	2524	0	1476	0	13928
 bx lr	9137	12	3598	0	937	9	13693
-ldr r, [r]	7407	0	3712	0	911	0	12030
+ldr r, [r]	7410	0	3712	0	911	0	12033
 str r, [r, #]	7972	28	2351	0	616	0	10967
-pop {list,lr}	5960	0	3019	0	531	0	9510
+pop {list,lr}	5966	0	3019	0	531	0	9516
 strh r, [r, #]	4591	0	1890	0	1543	0	8024
 lsl r, r, #	5052	0	1786	0	499	0	7337
 add sp, sp, #	4903	0	1661	0	457	0	7021
-mov<c> r, #	4617	0	1538	0	539	0	6694
+mov<c> r, #	4646	0	1538	0	539	0	6723
 str r, [sp, #]	4361	0	1862	0	251	0	6474
 lsr r, r, #	4114	0	1777	0	377	0	6268
-push {list,lr}	3309	0	1909	0	527	0	5745
+push {list,lr}	3318	0	1909	0	527	0	5754
 add r, sp, #	3640	0	1792	0	225	0	5657
 ldr r, [sp, #]	4187	0	1060	0	340	0	5587
 cmp r, r	3863	0	804	0	397	0	5064
 ldrh r, [r, #]	2303	0	897	0	1581	0	4781
-bx<c> lr	3419	0	1252	0	75	0	4746
+bx<c> lr	3420	0	1252	0	75	0	4747
 ldrsh r, [r, #]	3247	0	986	0	17	0	4250
 asr r, r, #	2972	0	1086	0	48	0	4106
 sub sp, sp, #	2539	0	870	0	455	0	3864
@@ -54,7 +54,7 @@ rsb r, r, #	909	0	230	0	33	0	1172
 sub r, r, #	806	0	190	0	157	0	1153
 add<c> r, r, #	530	0	504	0	81	0	1115
 stmdb sp!, {list,lr}	767	0	171	0	147	0	1085
-mov<c> r, r	788	0	179	0	82	0	1049
+mov<c> r, r	789	0	179	0	82	0	1050
 ldm r, {list}	537	0	470	0	3	0	1010
 strh<c> r, [r, #]	572	0	237	0	141	0	950
 stm r, {list}	478	0	460	0	3	0	941
@@ -80,7 +80,7 @@ ldrsh r, [r]	272	0	105	0	10	0	387
 ldrsh r, [r, r]	293	0	79	0	5	0	377
 ldr<c> r, [r, #]	219	0	74	0	65	0	358
 sub<c> r, r, #	134	0	196	0	20	0	350
-rsb<c> r, r, #	187	0	131	0	18	0	336
+rsb<c> r, r, #	189	0	131	0	18	0	338
 ldrh r, [r, r]	246	0	46	0	43	0	335
 swpb<c> r, r, [r]	132	0	187	0	0	0	319
 adds r, lr, r	189	0	128	0	0	0	317
@@ -101,10 +101,10 @@ strb r, [r, #]	83	0	0	0	126	0	209
 ldrh<c> r, [r, #]	93	0	46	0	68	0	207
 add<c> r, r, r, lsl #	68	0	133	0	5	0	206
 lsl r, r, r	142	0	14	0	46	0	202
+tst r, #	183	0	0	0	17	0	200
 orr<c> r, r, #	128	0	22	0	48	0	198
 ldrb r, [r, r]	131	0	46	0	19	0	196
 ldr lr, [r, #]	135	0	53	0	7	0	195
-tst r, #	174	0	0	0	17	0	191
 orr r, r, r, lsr #	142	0	40	0	8	0	190
 subs r, r, r	163	0	6	0	20	0	189
 add r, r, r, asr #	142	0	26	0	17	0	185
@@ -121,8 +121,8 @@ add<c> r, r, r	116	0	19	0	10	0	145
 adcs r, r, r	73	0	0	0	70	0	143
 strh r, [r, r]	121	0	0	0	21	0	142
 mvn<c> r, #	116	0	15	0	10	0	141
+ldr lr, [r]	78	0	61	0	1	0	140
 mov r, lr	98	0	35	0	7	0	140
-ldr lr, [r]	75	0	61	0	1	0	137
 strh r, [sp]	90	0	20	0	25	0	135
 adcs r, r, r, lsl #	64	0	0	0	64	0	128
 ldr lr, [pc, #]	95	0	17	0	10	0	122
@@ -137,7 +137,7 @@ ldrh r, [sp]	57	0	7	0	41	0	105
 adds r, r, lr	82	0	22	0	0	0	104
 smulbb r, r, r	76	0	26	0	0	0	102
 ldr r, [r, r]	82	0	10	0	9	0	101
-bic<c> r, r, #	61	0	19	0	18	0	98
+bic<c> r, r, #	63	0	19	0	18	0	100
 add r, lr, r	90	0	6	0	1	0	97
 asr<c> r, r, #	67	0	20	0	7	0	94
 add r, lr, #	71	0	15	0	3	0	89
@@ -176,6 +176,7 @@ orr r, r, r, lsl r	34	0	4	0	20	0	58
 ldm lr!, {list}	46	0	7	0	1	0	54
 ldrb r, [sp, #]	27	0	0	0	27	0	54
 cmp r, lr	44	0	3	0	5	0	52
+cmp r, r, lsl #	32	0	19	0	1	0	52
 smull r, r, lr, r	50	0	2	0	0	0	52
 str<c> r, [sp]	42	0	5	0	5	0	52
 smull r, lr, r, r	38	0	13	0	0	0	51
@@ -206,10 +207,10 @@ ldrsh lr, [r, #]	31	0	5	0	0	0	36
 lsl lr, r, #	34	0	2	0	0	0	36
 add lr, sp, #	27	0	8	0	0	0	35
 add<c> r, r, r, lsr #	33	0	0	0	2	0	35
+cmn r, r, lsl #	35	0	0	0	0	0	35
 msr CPSR_c, r	18	0	0	0	17	0	35
 ldrsb r, [r]	27	0	7	0	0	0	34
 lsr r, r, r	25	0	0	0	9	0	34
-cmp r, r, lsl #	13	0	19	0	1	0	33
 sub r, r, r, lsl #	18	0	14	0	1	0	33
 mul r, lr, r	29	0	2	0	1	0	32
 orr r, r, lr, lsl #	25	0	6	0	1	0	32
@@ -288,6 +289,7 @@ rsb lr, r, #	13	0	0	0	0	0	13
 cmp r, r, asr #	10	0	1	0	1	0	12
 orr r, r, r, lsr r	8	0	0	0	4	0	12
 stm<c> r!, {list}	7	0	0	0	5	0	12
+stmdb sp!, {list}	9	0	0	0	3	0	12
 str r, [r], #	9	0	0	0	3	0	12
 adc r, r, lr	11	0	0	0	0	0	11
 and lr, r, #	9	0	0	0	2	0	11
@@ -298,7 +300,6 @@ ldrsb lr, [r, #]	5	0	6	0	0	0	11
 ldrsh r, [sp]	11	0	0	0	0	0	11
 orr r, lr, r	8	0	1	0	2	0	11
 orr r, lr, r, lsl #	7	0	4	0	0	0	11
-stmdb sp!, {list}	8	0	0	0	3	0	11
 str r, [lr, #]	5	0	3	0	3	0	11
 strb r, [sp]	11	0	0	0	0	0	11
 strh lr, [sp, #]	5	0	6	0	0	0	11
@@ -318,13 +319,13 @@ orr r, r, r, asr #	3	0	0	0	7	0	10
 smull r, r, lr, lr	4	0	6	0	0	0	10
 strb r, [sp, #]	6	0	0	0	4	0	10
 adc r, r, r, asr #	9	0	0	0	0	0	9
+ldm sp!, {list}	6	0	0	0	3	0	9
 ldr lr, [lr]	5	0	4	0	0	0	9
 ldrb r, [r, r, lsr #]	8	0	0	0	1	0	9
 ldrsb<c> r, [r, #]	9	0	0	0	0	0	9
 smull r, lr, r, lr	7	0	2	0	0	0	9
 and lr, r, r	5	0	2	0	1	0	8
 ands r, lr, #	8	0	0	0	0	0	8
-ldm sp!, {list}	5	0	0	0	3	0	8
 ldr<c> r, [r, r]	8	0	0	0	0	0	8
 ldrh<c> r, [sp, #]	4	0	0	0	4	0	8
 ldrsb r, [sp, #]	1	0	5	0	2	0	8
@@ -338,7 +339,6 @@ add r, r, r, ror #	5	0	2	0	0	0	7
 add<c> r, lr, #	6	0	1	0	0	0	7
 adds r, r, r, ror #	7	0	0	0	0	0	7
 asr<c> lr, r, #	7	0	0	0	0	0	7
-cmn r, r, lsl #	7	0	0	0	0	0	7
 cmn<c> r, #	7	0	0	0	0	0	7
 ldr r, [lr, #]!	7	0	0	0	0	0	7
 ldrb r, [r, #]!	7	0	0	0	0	0	7
@@ -356,6 +356,7 @@ subs<c> r, r, #	7	0	0	0	0	0	7
 tst r, r	0	0	0	0	7	0	7
 bic lr, lr, #	1	0	5	0	0	0	6
 bic r, r, r	4	0	0	0	2	0	6
+cmp<c> r, r, lsl #	6	0	0	0	0	0	6
 ldr r, [lr, r, lsl #]	5	0	1	0	0	0	6
 ldrh r, [lr, r]	4	0	0	0	2	0	6
 lsl<c> r, r, r	4	0	0	0	2	0	6
@@ -406,6 +407,7 @@ sub<c> r, r, r, asr #	4	0	0	0	0	0	4
 sub<c> r, r, r, lsr #	3	0	0	0	1	0	4
 subs r, lr, r	3	0	0	0	1	0	4
 subs r, r, lr	4	0	0	0	0	0	4
+tst lr, #	4	0	0	0	0	0	4
 add r, lr, r, asr #	2	0	1	0	0	0	3
 add r, r, lr, asr #	3	0	0	0	0	0	3
 add r, sp, r	0	0	1	0	2	0	3
@@ -569,7 +571,6 @@ bics r, r, r, lsr r	1	0	0	0	0	0	1
 bx<c> r	0	0	0	0	1	0	1
 cmn r, lr	1	0	0	0	0	0	1
 cmp<c> r, lr	1	0	0	0	0	0	1
-cmp<c> r, r, lsl #	1	0	0	0	0	0	1
 eor lr, r, r, lsl #	1	0	0	0	0	0	1
 eor r, lr, r	1	0	0	0	0	0	1
 eor r, r, r, lsl r	1	0	0	0	0	0	1
@@ -675,4 +676,3 @@ sub<c> lr, r, r	1	0	0	0	0	0	1
 sub<c> r, r, lr, lsl #	1	0	0	0	0	0	1
 swpb lr, r, [r]	1	0	0	0	0	0	1
 teq r, r	1	0	0	0	0	0	1
-tst lr, #	1	0	0	0	0	0	1

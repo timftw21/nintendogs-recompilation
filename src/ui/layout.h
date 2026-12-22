@@ -56,6 +56,17 @@ void screen_to_window(const ScreenPlacement& placement, float u, float v, float&
 // Like window_to_screen but for a stylus that is held down: the point is clamped into the rectangle, as a stylus cannot leave the screen.
 void window_to_screen_clamped(const ScreenPlacement& placement, float wx, float wy, float& sx, float& sy);
 
+// Where a pointer is, in window pixels, for the functions above. The presenter shows at each window pixel what lies under its centre, so a pointer that names a pixel stands for that pixel's
+// centre (its corner belongs to the neighbour in a rotated layout, and often at a fractional scale). `units` is the position in SDL's window units, `density` the pixels per unit.
+float mouse_pixel(float units, float density);
+// The same for a finger, which SDL gives as 0 (the window's first pixel) to 1 (its last) of `pixels`.
+float finger_pixel(float normalised, int pixels);
+// The rectangle, in window units, of the pixels that show the screen: where the mouse is kept when it is confined.
+struct WindowRect {
+    int x = 0, y = 0, width = 0, height = 0;
+};
+WindowRect screen_window_rect(const ScreenPlacement& placement, float density_x, float density_y);
+
 // The next layout in the hotkey cycle (vertical, horizontal, focus, single, separate), and the text for settings and messages.
 LayoutKind next_layout(LayoutKind kind);
 const char* layout_name(LayoutKind kind);

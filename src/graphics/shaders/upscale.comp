@@ -33,7 +33,9 @@ void main() {
         uint i = (y * 256u + x) * 3u;
         uint info0 = upscaleInfo[i];
         if ((info0 >> 31) != 0u) {
-            uint c3 = r3dOutHi[Y * rw + X];
+            // The layer's horizontal scroll, in finer pixels (ppu_common.glsl pixel3d).
+            uint column = (X + (LR(0u, y, LW_BGOFS) & 0x1FFu) * s) % (2u * rw);
+            uint c3 = column < rw ? r3dOutHi[Y * rw + column] : 0u;
             uint alpha3d = c3 >> 24;
             uint c;
             if (alpha3d == 0u) {
@@ -54,7 +56,7 @@ void main() {
                     }
                 }
             }
-            out_ = displayPixel(c, 1u, LR(0u, y, LW_MASTERBRIGHT));
+            out_ = displayPixel(c, 1u, 0u, y);
         }
     }
     hiScreens[screen * rw * rh + Y * rw + X] = out_;

@@ -1,7 +1,7 @@
-// nintendogs-tool cpu --unicorn-functions: whole game functions whose bodies need no I/O, SWI, CP15 or call outside the set
+// nintendogs-tool cpu --unicorn-functions: whole game functions whose bodies need no SWI, CP15 or call outside the set
 // (insn_tests.h: FunctionTest), run on random arguments by the translated code and by Unicorn executing the original code from
-// the same memory. Registers of every mode, the flags, the returned address, the scratch window and every store into the
-// images are compared.
+// the same memory. Registers of every mode, the flags, the returned address, the scratch window, every store into the
+// images and every I/O access are compared.
 
 #include <algorithm>
 #include <array>
@@ -17,6 +17,7 @@
 #include "cpu/cpu_exceptions.h"
 #include "cpu/cpu_guard.h"
 #include "cpu/dispatch.h"
+#include "cpu/layout.h"
 #include "cpu/runtime.h"
 #include "cpu/unicorn_oracle.h"
 
@@ -26,9 +27,13 @@ namespace {
 
 constexpr u32 kFnWindowBase = 0x0A000000, kFnWindowSize = 0x10000;
 constexpr u32 kLowMemory = 0x10000;
+constexpr u32 kSharedPage = 0x027FF000;
 constexpr u32 kSentinel = 0x0B000000;
 constexpr u64 kInstructionLimit = 300000;
 constexpr u32 kDefaultCases = 40;
+// What a full run must reach. The inputs are deterministic, so these numbers move only with the emitter, the function map or this harness: a harness that no longer maps what
+// the functions read would skip nearly every case and still find no mismatch. Measured: 286 functions without a case, 143,730 cases.
+constexpr u64 kMostNeverCompared = 350, kFewestCases = 130000;
 
 struct Run {
     u32 base = 0, size = 0;
@@ -106,6 +111,8 @@ void build_world(World& w, const ImageSet& images, const fs::path& library) {
     // Zeroed memory at the bottom of the address space: a null object pointer plus a field offset reads zeros on both sides, so the
     // function goes on instead of ending the case.
     spans.emplace_back(0u, kLowMemory);
+    // The last page of main RAM's mirror, where the SDK keeps what both CPUs share. Plain memory on both sides: the mirror itself is not modelled.
+    spans.emplace_back(kSharedPage, 0x1000);
     spans.emplace_back(kSentinel, 0x1000);  // stores through LR must also be checked and reversed
     std::sort(spans.begin(), spans.end());
     for (const auto& [base, size] : spans) commit_run(w, base, size);
@@ -142,6 +149,39 @@ void select_overlay(World& w, const ImageSet& images, int overlay) {
     fail("the CPU checks refer to missing ARM9 overlay {}", overlay);
 }
 
+// The I/O registers of both sides: made-up values, the same for the same access number, and a list of what was asked.
+struct IoTrace : IoHandler {
+    struct Access {
+        u32 address, width, value;
+        bool write;
+        bool operator==(const Access&) const = default;
+    };
+    u64 seed = 0;
+    std::vector<Access> accesses;
+
+    void begin(u64 case_seed) {
+        seed = case_seed;
+        accesses.clear();
+    }
+    static u32 mask(u32 width) { return width >= 4 ? 0xFFFFFFFFu : (1u << (8 * width)) - 1; }
+    u32 read(u32 address, u32 width) override {
+        Rng rng;
+        rng.state = (seed ^ (accesses.size() + 1) * 0xBF58476D1CE4E5B9ull) | 1;
+        // Often all zeros or all ones: the loops that wait for a bit end.
+        const u32 pick = rng.below(4), v = rng.word();
+        const u32 value = (pick == 0 ? 0u : pick == 1 ? 0xFFFFFFFFu : pick == 2 ? v & 0x80008001u : v) & mask(width);
+        accesses.push_back({address, width, value, false});
+        return value;
+    }
+    void write(u32 address, u32 width, u32 value) override { accesses.push_back({address, width, value & mask(width), true}); }
+};
+
+std::string describe_access(const std::vector<IoTrace::Access>& all, size_t at) {
+    if (at >= all.size()) return "none";
+    const IoTrace::Access& a = all[at];
+    return std::format("{} 0x{:08x} width {} value 0x{:x}", a.write ? "store" : "load", a.address, a.width, a.value);
+}
+
 struct Example {
     std::string kind;
     std::string input;
@@ -154,7 +194,11 @@ struct FunctionStats {
     std::vector<Example> examples;
 };
 
-u32 pointer_like(Rng& rng) { return kFnWindowBase + (rng.word() & (kFnWindowSize - 4) & ~3u); }
+// A pointer into the window, now and then to an I/O register (the emitter tests for the I/O range wherever it cannot prove the address).
+u32 pointer_like(Rng& rng) {
+    if (rng.chance(5)) return layout::kIoBegin + (rng.word() & 0x1FFC);
+    return kFnWindowBase + (rng.word() & (kFnWindowSize - 4) & ~3u);
+}
 
 u32 argument_word(Rng& rng) {
     const u32 pick = rng.below(100);
@@ -165,6 +209,12 @@ u32 argument_word(Rng& rng) {
 
 }  // namespace
 
+bool jump_index_wraps(u32 index) { return index >= 0x40000000u; }
+
+bool function_checks_pass(const FunctionTotals& t) {
+    return t.mismatches == 0 && t.functions_run > 0 && (!t.full || (t.never_compared <= kMostNeverCompared && t.cases >= kFewestCases));
+}
+
 bool run_function_checks(const ImageSet& images, const fs::path& library, const GuestTestTables& tests, const GuestTables* game, const CheckFilter& filter, JsonWriter& result) {
     const auto start = std::chrono::steady_clock::now();
     if (!game) {
@@ -172,6 +222,11 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
         return false;
     }
     tables_install(game);
+    IoTrace reference_io, translated_io;
+    io_set_handler(&translated_io);
+    struct HandlerReset {
+        ~HandlerReset() { io_set_handler(nullptr); }
+    } handler_reset;
     World worlds[2];
     worlds[0].cpu = Cpu::arm9;
     worlds[1].cpu = Cpu::arm7;
@@ -205,6 +260,9 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
     u64 cases = 0, mismatches = 0, skipped = 0, functions_run = 0, functions_with_mismatch = 0;
     std::map<std::string, std::array<u64, 4>> by_group;  // functions, functions run, cases, mismatches
     std::vector<FunctionStats> failing;
+    std::vector<std::string> never_compared;
+    std::set<std::string> invalid_msr;  // the functions that stopped at an MSR to a mode no core defines
+    u64 io_accesses = 0, functions_with_io = 0;
     std::vector<u8> ref_window(kFnWindowSize);
     std::vector<Oracle::Range> stores;
 
@@ -213,6 +271,7 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
         World& world = worlds[w];
         if (!built[w]) {
             build_world(world, images, library);
+            world.oracle->map_io(layout::kIoBegin, layout::kIoEnd - layout::kIoBegin, reference_io);
             built[w] = true;
             if (versions.empty()) versions = world.oracle->version_text();
         }
@@ -230,7 +289,7 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
         rng.state = (u64{f->address} * 0xBF58476D1CE4E5B9ull) ^ (u64(f->cpu) << 56) ^ (u64(static_cast<u32>(f->overlay + 1)) << 40) ^ 0x9E3779B97F4A7C15ull;
         if (!rng.state) rng.state = 1;
         const u32 count = filter.cases ? filter.cases : kDefaultCases;
-        u64 ran = 0;
+        u64 ran = 0, io_before = io_accesses;
         for (u32 n = 0; n < count; ++n) {
             watchdog_tick();
             // The input: the arguments, the stack in the window's top, LR at the sentinel, pointer-like words in memory.
@@ -258,6 +317,9 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
                 std::memcpy(window.data() + i, &v, 4);
             }
             // The reference.
+            const u64 io_seed = rng.next();
+            reference_io.begin(io_seed);
+            translated_io.begin(io_seed);
             stores.clear();
             bool unaligned = false;
             oracle.watch_accesses(&stores, &unaligned);
@@ -265,9 +327,11 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
             oracle.write(kFnWindowBase, window.data(), kFnWindowSize);
             const int error = oracle.run(f->address, f->thumb != 0, kSentinel, kInstructionLimit);
             oracle.watch_accesses(nullptr, nullptr);
+            // The window is compared and refilled whole, and the I/O accesses have their own list.
+            auto elsewhere = [](const Oracle::Range& r) { return !(r.address >= kFnWindowBase && r.address < kFnWindowBase + kFnWindowSize) && !layout::is_io(r.address); };
             auto restore_reference = [&]() {
                 for (const Oracle::Range& r : stores) {
-                    if (r.address >= kFnWindowBase && r.address < kFnWindowBase + kFnWindowSize) continue;
+                    if (!elsewhere(r)) continue;
                     // A hook can fire even for a store that faulted partway through.
                     for (u32 done = 0; done < r.size;) {
                         const u32 address = r.address + done;
@@ -308,20 +372,25 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
             // The translated code.
             Context c;
             arch_to_context(in, c, f->cpu);
+            // Every other case takes each interrupt safe point (irq_service does nothing without a machine): a register the write-back or the reload there misses goes wrong.
+            c.pending = n & 1;
             std::memcpy(arena_ptr(world.cpu, kFnWindowBase), window.data(), kFnWindowSize);
             const GuardOutcome out = guarded_call(fn, c);
             std::vector<std::string> differences;
             ArchState got;
-            if (out.kind == GuardOutcome::Kind::stopped && (out.reason == StopReason::JumpTableRange || out.reason == StopReason::InvalidMsrMode)) {
-                // An index outside the recovered table: the hardware runs into whatever follows. Not a case to compare.
+            const bool wrapped_index = out.kind == GuardOutcome::Kind::stopped && out.reason == StopReason::JumpTableRange && jump_index_wraps(stop_info().detail.value);
+            if (wrapped_index || (out.kind == GuardOutcome::Kind::stopped && out.reason == StopReason::InvalidMsrMode)) {
+                // No game value: the hardware runs into whatever code the address wraps to, or into a mode it does not have. Not a case to compare.
+                if (!wrapped_index) invalid_msr.insert(stats.name);
                 restore_reference();
                 for (Run& run : world.runs)
                     if (std::memcmp(arena_ptr(world.cpu, run.base), run.pristine.data(), run.size) != 0) std::memcpy(arena_ptr(world.cpu, run.base), run.pristine.data(), run.size);
                 ++skipped, ++stats.skipped;
-                ++skipped_by[out.reason == StopReason::JumpTableRange ? "a jump table index outside the recovered table" : "MSR to a mode no core defines (the translated code stops by design)"];
+                ++skipped_by[wrapped_index ? "a jump table index that LSL #2 wraps back into the code" : "MSR to a mode no core defines (the translated code stops by design)"];
                 continue;
             }
             ++cases, ++stats.cases, ++ran;
+            io_accesses += reference_io.accesses.size();
             Example example{"difference", {}, {}};
             if (out.kind == GuardOutcome::Kind::faulted) {
                 differences.push_back(std::format("the translated code faulted (host exception 0x{:08x} at 0x{:x})", out.fault_code, out.fault_address));
@@ -343,7 +412,7 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
                 std::sort(stores.begin(), stores.end(), [](const Oracle::Range& a, const Oracle::Range& b) { return a.address < b.address; });
                 std::vector<u8> bytes;
                 for (const Oracle::Range& r : stores) {
-                    if (r.address >= kFnWindowBase && r.address < kFnWindowBase + kFnWindowSize) continue;
+                    if (!elsewhere(r)) continue;
                     bytes.resize(r.size);
                     oracle.read(r.address, bytes.data(), r.size);
                     if (std::memcmp(bytes.data(), arena_ptr(world.cpu, r.address), r.size) != 0 && differences.size() < 12) differences.push_back(std::format("memory at 0x{:08x}: reference and translated differ", r.address));
@@ -359,6 +428,11 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
                         if (!covered) differences.push_back(std::format("the translated code stored at 0x{:08x}, the reference did not", address));
                     }
                 }
+            }
+            if (out.kind == GuardOutcome::Kind::returned && reference_io.accesses != translated_io.accesses) {
+                size_t at = 0;
+                while (at < reference_io.accesses.size() && at < translated_io.accesses.size() && reference_io.accesses[at] == translated_io.accesses[at]) ++at;
+                differences.push_back(std::format("I/O access {}: reference {}, translated {}", at, describe_access(reference_io.accesses, at), describe_access(translated_io.accesses, at)));
             }
             // Put the images back on both sides.
             for (Run& run : world.runs) {
@@ -383,6 +457,9 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
             ++g[1];
             g[2] += ran;
             g[3] += stats.mismatches;
+            functions_with_io += io_accesses != io_before;
+        } else {
+            never_compared.push_back(stats.name);
         }
         if (stats.mismatches) {
             ++functions_with_mismatch;
@@ -391,11 +468,13 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
     }
     watchdog_tick();
 
-    const bool ok = mismatches == 0 && functions_run > 0;
+    const bool ok = function_checks_pass({mismatches, functions_run, never_compared.size(), cases, !filter.narrowed()});
     result.key("functions").begin_object();
     result.field("narrowed", filter.narrowed()).field("unicorn", versions);
     result.field("functions_fit_for_the_check", tests.function_count).field("functions_not_comparable_model_differs", not_comparable).field("functions_selected", order.size()).field("functions_run", functions_run).field("cases", cases);
     result.field("cases_per_function", filter.cases ? filter.cases : kDefaultCases).field("mismatches", mismatches).field("functions_with_a_mismatch", functions_with_mismatch).field("skipped_cases", skipped);
+    result.field("functions_never_compared", never_compared.size()).field("functions_with_an_io_access", functions_with_io).field("io_accesses_compared", io_accesses);
+    result.key("full_run_needs").begin_object().field("functions_never_compared_at_most", kMostNeverCompared).field("cases_at_least", kFewestCases).end_object();
     result.key("skipped_by").begin_object();
     for (const auto& [why, n] : skipped_by) result.field(why, n);
     result.end_object();
@@ -405,6 +484,11 @@ bool run_function_checks(const ImageSet& images, const fs::path& library, const 
     result.key("by_group").begin_object();
     for (const auto& [name, c] : by_group) result.key(name).begin_object().field("selected", c[0]).field("run", c[1]).field("cases", c[2]).field("mismatches", c[3]).end_object();
     result.end_object();
+    result.key("never_compared").begin_array();
+    for (const std::string& name : never_compared) result.value(name);
+    result.end_array().key("stopped_at_an_invalid_msr").begin_array();
+    for (const std::string& name : invalid_msr) result.value(name);
+    result.end_array();
     result.key("failing").begin_array();
     for (const FunctionStats& f : failing) {
         result.begin_object().field("function", f.name).field("cases", f.cases).field("mismatches", f.mismatches).key("examples").begin_array();

@@ -6,7 +6,7 @@
 //                            translated test function against Unicorn executing the same instruction
 //   cpu --unicorn-functions  whole functions with pure call closures, translated against Unicorn executing the original code
 // The options combine. Exit 0 only with zero mismatches. Unicorn is loaded at run time from data/local/unicorn (built by
-// third_party/unicorn/build.cmd); the generated tests come from nintendogs-tool recompile --stage tests.
+// third_party/unicorn/build.cmd); the generated tests come from nintendogs-tool recompile --stage all (or tests) and must be of the same emitter as the game.
 
 #include "cpu/dispatch.h"
 #include "cpu/insn_tests.h"

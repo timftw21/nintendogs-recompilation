@@ -25,6 +25,10 @@ struct VerifiedRom {
     NdsHeader header;
 };
 
+// Checks `rom.bytes` and fills in the rest (`path` only names it in the answer): empty when it is the
+// supported build, else why not.
+std::string rom_mismatch(VerifiedRom& rom);
+
 // Finds and verifies the ROM; fails naming the mismatch when it is not the
 // supported build.
 VerifiedRom verify_rom(const InstallPaths& paths);

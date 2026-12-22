@@ -1709,55 +1709,55 @@ arm9	static	0x0205ae98	arm	call	static:020624dc
 arm9	static	0x0205b588	arm	gap	
 arm9	static	0x0205b5a0	arm	call	static:02062a74
 arm9	static	0x0205bb08	arm	call	static:0211ea8c
-arm9	static	0x0205bf98	arm	gap	
+arm9	static	0x0205bf68	arm	gap	
 arm9	static	0x0205bfd8	arm	gap	
-arm9	static	0x0205c004	arm	gap	
-arm9	static	0x0205c03c	arm	gap	
-arm9	static	0x0205c070	arm	gap	
-arm9	static	0x0205c098	arm	gap	
-arm9	static	0x0205c0d4	arm	gap	
-arm9	static	0x0205c10c	arm	gap	
+arm9	static	0x0205bfec	arm	gap	
+arm9	static	0x0205c024	arm	gap	
+arm9	static	0x0205c05c	arm	gap	
+arm9	static	0x0205c084	arm	gap	
+arm9	static	0x0205c0c0	arm	gap	
+arm9	static	0x0205c0fc	arm	gap	
 arm9	static	0x0205c134	arm	call	static:0211eaa0
-arm9	static	0x0205c184	arm	gap	
-arm9	static	0x0205c1bc	arm	gap	
-arm9	static	0x0205c1fc	arm	gap	
-arm9	static	0x0205c21c	arm	gap	
-arm9	static	0x0205c26c	arm	gap	
-arm9	static	0x0205c298	arm	gap	
-arm9	static	0x0205c2c8	arm	gap	
-arm9	static	0x0205c2f8	arm	gap	
-arm9	static	0x0205c310	arm	gap	
-arm9	static	0x0205c320	arm	gap	
+arm9	static	0x0205c170	arm	gap	
+arm9	static	0x0205c1ac	arm	gap	
+arm9	static	0x0205c1e4	arm	gap	
+arm9	static	0x0205c204	arm	gap	
+arm9	static	0x0205c250	arm	gap	
+arm9	static	0x0205c27c	arm	gap	
+arm9	static	0x0205c2ac	arm	gap	
+arm9	static	0x0205c2dc	arm	gap	
+arm9	static	0x0205c300	arm	gap	
+arm9	static	0x0205c318	arm	gap	
 arm9	static	0x0205c358	arm	gap	
 arm9	static	0x0205c35c	arm	gap	
-arm9	static	0x0205c3b4	arm	gap	
+arm9	static	0x0205c3a8	arm	gap	
 arm9	static	0x0205c3e8	arm	gap	
 arm9	static	0x0205c3ec	arm	gap	
-arm9	static	0x0205c444	arm	gap	
-arm9	static	0x0205c45c	arm	gap	
-arm9	static	0x0205c4cc	arm	gap	
+arm9	static	0x0205c438	arm	gap	
+arm9	static	0x0205c448	arm	gap	
+arm9	static	0x0205c4a4	arm	gap	
 arm9	static	0x0205c4d0	arm	call	static:020603e4
-arm9	static	0x0205c56c	arm	gap	
-arm9	static	0x0205c5b8	arm	gap	
+arm9	static	0x0205c558	arm	gap	
+arm9	static	0x0205c598	arm	gap	
 arm9	static	0x0205c5bc	arm	call	static:0205f898
-arm9	static	0x0205c658	arm	gap	
-arm9	static	0x0205c6c8	arm	gap	
-arm9	static	0x0205c6e0	arm	gap	
-arm9	static	0x0205c730	arm	gap	
-arm9	static	0x0205c748	arm	gap	
-arm9	static	0x0205c7b8	arm	gap	
-arm9	static	0x0205c7d0	arm	gap	
-arm9	static	0x0205c840	arm	gap	
-arm9	static	0x0205c858	arm	gap	
-arm9	static	0x0205c8a8	arm	gap	
-arm9	static	0x0205c8c0	arm	gap	
-arm9	static	0x0205c8f8	arm	gap	
-arm9	static	0x0205c910	arm	gap	
-arm9	static	0x0205c948	arm	gap	
-arm9	static	0x0205c9a0	arm	gap	
-arm9	static	0x0205c9d8	arm	gap	
-arm9	static	0x0205ca14	arm	gap	
-arm9	static	0x0205ca98	arm	gap	
+arm9	static	0x0205c644	arm	gap	
+arm9	static	0x0205c6a0	arm	gap	
+arm9	static	0x0205c6cc	arm	gap	
+arm9	static	0x0205c710	arm	gap	
+arm9	static	0x0205c734	arm	gap	
+arm9	static	0x0205c790	arm	gap	
+arm9	static	0x0205c7bc	arm	gap	
+arm9	static	0x0205c818	arm	gap	
+arm9	static	0x0205c844	arm	gap	
+arm9	static	0x0205c888	arm	gap	
+arm9	static	0x0205c8ac	arm	gap	
+arm9	static	0x0205c8d0	arm	gap	
+arm9	static	0x0205c8fc	arm	gap	
+arm9	static	0x0205c920	arm	gap	
+arm9	static	0x0205c980	arm	gap	
+arm9	static	0x0205c9b8	arm	gap	
+arm9	static	0x0205c9f4	arm	gap	
+arm9	static	0x0205ca68	arm	gap	
 arm9	static	0x0205cad4	arm	gap	
 arm9	static	0x0205cae0	arm	call	static:0211ea80
 arm9	static	0x0205d1d0	arm	call	static:0211eadc
@@ -2782,9 +2782,7 @@ arm9	static	0x02080764	arm	gap
 arm9	static	0x0208078c	arm	gap	
 arm9	static	0x020807a0	arm	gap	
 arm9	static	0x020807b4	arm	gap	
-arm9	static	0x020807b8	arm	gap	
 arm9	static	0x02080844	arm	gap	
-arm9	static	0x02080848	arm	gap	
 arm9	static	0x020808b0	arm	call	static:02003174
 arm9	static	0x020808cc	arm	call	static:020802a0
 arm9	static	0x0208095c	arm	call	static:02080b74
